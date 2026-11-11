@@ -414,6 +414,12 @@ endif()
 if(USE_BLE)
     list(APPEND MAIN_SOURCES src/midi/PcBleMidi.cpp)
     list(APPEND MAIN_LIBS simpleble::simpleble)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        # PcBleMidi asks the system bus for BlueZ before SimpleBLE does.
+        find_package(PkgConfig REQUIRED)
+        pkg_check_modules(DBUS1 REQUIRED IMPORTED_TARGET dbus-1)
+        list(APPEND MAIN_LIBS PkgConfig::DBUS1)
+    endif()
 endif()
 
 # Audio sources and libraries

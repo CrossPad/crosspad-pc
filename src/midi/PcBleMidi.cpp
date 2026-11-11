@@ -17,7 +17,42 @@
 #include <cctype>
 #include <thread>
 
+#ifdef __linux__
+#include <dbus/dbus.h>
+#endif
+
 /* ── Helpers ─────────────────────────────────────────────────────────── */
+
+#ifdef __linux__
+// SimpleBLE 0.7.3 ends the process when BlueZ is not on the system bus: its
+// Bluez constructor throws, and the destructor that runs during that unwind
+// throws again (std::terminate, nothing to catch). So ask the bus first.
+static bool bluezOnSystemBus() {
+    DBusError err;
+    dbus_error_init(&err);
+    DBusConnection* conn = dbus_bus_get_private(DBUS_BUS_SYSTEM, &err);
+    if (!conn) {
+        printf("[BLE MIDI] No system D-Bus: %s\n", err.message);
+        dbus_error_free(&err);
+        return false;
+    }
+    dbus_connection_set_exit_on_disconnect(conn, FALSE);
+
+    bool up = dbus_bus_name_has_owner(conn, "org.bluez", &err);
+    if (!up && !dbus_error_is_set(&err)) {
+        // Not running yet; BlueZ may be bus-activated.
+        dbus_uint32_t reply = 0;
+        up = dbus_bus_start_service_by_name(conn, "org.bluez", 0, &reply, &err);
+    }
+    if (dbus_error_is_set(&err)) {
+        printf("[BLE MIDI] BlueZ not available: %s\n", err.message);
+        dbus_error_free(&err);
+    }
+    dbus_connection_close(conn);
+    dbus_connection_unref(conn);
+    return up;
+}
+#endif
 
 static bool uuidMatch(const std::string& a, const std::string& b) {
     if (a.size() != b.size()) return false;
@@ -48,17 +83,26 @@ PcBleMidi::~PcBleMidi() {
 
 bool PcBleMidi::initAdapter() {
     if (adapter_) return true;
+#ifdef __linux__
+    if (!bluezOnSystemBus()) return false;
+#endif
 
-    auto adapters = SimpleBLE::Adapter::get_adapters();
-    if (adapters.empty()) {
-        printf("[BLE MIDI] No Bluetooth adapters found\n");
+    try {
+        auto adapters = SimpleBLE::Adapter::get_adapters();
+        if (adapters.empty()) {
+            printf("[BLE MIDI] No Bluetooth adapters found\n");
+            return false;
+        }
+
+        adapter_ = std::make_unique<SimpleBLE::Adapter>(std::move(adapters[0]));
+        printf("[BLE MIDI] Using adapter: %s [%s]\n",
+               adapter_->identifier().c_str(),
+               adapter_->address().c_str());
+    } catch (const std::exception& e) {
+        printf("[BLE MIDI] Bluetooth unavailable: %s\n", e.what());
+        adapter_.reset();
         return false;
     }
-
-    adapter_ = std::make_unique<SimpleBLE::Adapter>(std::move(adapters[0]));
-    printf("[BLE MIDI] Using adapter: %s [%s]\n",
-           adapter_->identifier().c_str(),
-           adapter_->address().c_str());
     return true;
 }
 
