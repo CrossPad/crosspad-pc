@@ -1,0 +1,11 @@
+{
+  "kit": "sdr",
+  "display_name": "SDR",
+  "version": "0.1.2",
+  "apps": [
+    "crosspad-sdr"
+  ],
+  "standalone": "Sdr",
+  "top_bar": false,
+  "description": "The 2.4 GHz band as a spectrum, a waterfall or an I/Q constellation, settings on the encoder. In the simulator the receiver is a model of the band."
+}
