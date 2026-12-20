@@ -62,11 +62,13 @@ endif()
 # Apps a board has installed beside its firmware's own (the app manager puts
 # them in components/ untracked): a twin of that board builds them too.
 set(CROSSPAD_EXTRA_APPS "" CACHE STRING "More app directories to build (;-separated)")
+set(_extra_app_dirs "")
 foreach(_extra ${CROSSPAD_EXTRA_APPS})
     get_filename_component(_extra "${_extra}" ABSOLUTE BASE_DIR "${CMAKE_SOURCE_DIR}")
     get_filename_component(_extra_name "${_extra}" NAME)
     list(FILTER CP_APP_DIRS EXCLUDE REGEX "/${_extra_name}$")
     list(APPEND CP_APP_DIRS "${_extra}")
+    list(APPEND _extra_app_dirs "${_extra}")
 endforeach()
 # ... and the ones not to build (directory names, ;-separated): a public build leaves out what a
 # board installed for itself (crosspad-web-twin's CROSSPAD_PUBLIC=1).
@@ -601,7 +603,8 @@ endif()
 # apps. A leftover checkout of an app the repo no longer carries (untracked,
 # so it survives a branch switch) would otherwise be compiled in and appear in
 # the launcher. A firmware's apps (CROSSPAD_FIRMWARE_DIR) and a board's
-# installed ones (CROSSPAD_EXTRA_APPS) are taken as they are.
+# installed ones (CROSSPAD_EXTRA_APPS) are taken as they are, also when they
+# sit in src/apps/ (crosspad-examples' tools/install.py puts them there).
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/.gitmodules")
 file(STRINGS "${CMAKE_SOURCE_DIR}/.gitmodules" _gitmodule_paths REGEX "^[ \t]*path[ \t]*=[ \t]*src/apps/crosspad-")
 set(_registered_app_names "")
@@ -619,7 +622,8 @@ foreach(_app_dir ${CP_APP_DIRS})
     endif()
     get_filename_component(_app_name "${_app_dir}" NAME)
     get_filename_component(_app_parent "${_app_dir}" DIRECTORY)
-    if(NOT _app_parent STREQUAL "${CMAKE_SOURCE_DIR}/src/apps" OR _app_name IN_LIST _registered_app_names)
+    if(NOT _app_parent STREQUAL "${CMAKE_SOURCE_DIR}/src/apps" OR _app_name IN_LIST _registered_app_names
+       OR _app_dir IN_LIST _extra_app_dirs)
         list(APPEND _app_submodule_dirs "${_app_dir}")
     else()
         list(APPEND _stray_app_names "${_app_name}")
