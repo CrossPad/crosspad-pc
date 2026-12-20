@@ -1,0 +1,11 @@
+{
+  "kit": "acid",
+  "display_name": "ACID",
+  "version": "0.1.2",
+  "apps": [
+    "crosspad-acid"
+  ],
+  "standalone": "Acid",
+  "top_bar": false,
+  "description": "A synthesised 808-style drum machine and acid bass, each with its step sequencer on one clock. No samples, no sampler, no radio."
+}

@@ -1,0 +1,11 @@
+{
+  "kit": "grain",
+  "display_name": "GRAIN",
+  "version": "0.2.0",
+  "apps": [
+    "crosspad-grain"
+  ],
+  "standalone": "Grain",
+  "top_bar": false,
+  "description": "A granular synth and Repeater over one sample from the card, the inputs or the demo, with filter, crush, delay and reverb. No radio."
+}
