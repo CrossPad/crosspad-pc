@@ -1,0 +1,11 @@
+{
+  "kit": "drift",
+  "display_name": "Drift",
+  "version": "0.1.2",
+  "apps": [
+    "crosspad-drift"
+  ],
+  "standalone": "Drift",
+  "top_bar": false,
+  "description": "An ambient machine that plays itself: drones, melodies, textures and pulses on the pads, all in key, steered by XY and scenes. No sampler, no radio."
+}

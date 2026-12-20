@@ -23,6 +23,7 @@
 #include "board/usb_config_manager.h"
 #include "fw_flow_overlay.h"
 #include "crosspad/settings/ISettingsUI.hpp"
+#include "stm32_hal_init.h"
 
 void crosspad_app_go_home();
 
@@ -196,6 +197,9 @@ void twin_board_set_ble(const char* state, const char* peer)
 void twin_board_set_imu(uint32_t sent) { s_imuSent = sent; }
 void twin_board_attach() { crosspad::setSettingsUI(&s_twinUI); }
 
+/** settings_usb_power.h: the USB power panel reads the STM's monitor; none here, so no panel. */
+void settings_usb_power_register(void) {}
+
 extern "C" {
 
 /** The board's TWIN_INFO replies, one per line ("TWIN_INFO P …", "… C …", "… <n> <i> …"). */
@@ -292,5 +296,8 @@ EMSCRIPTEN_KEEPALIVE void wasm_twin_fw(const char* text) {
     f.gen = twin_fw().gen + 1;
     twin_fw() = f;
 }
+
+/** stm32_hal_init.h: no charger to ask, so Settings -> Info shows no battery rows. */
+esp_err_t stm32_hal_get_charger_telemetry(stm32_charger_telemetry_t*) { return ESP_FAIL; }
 
 } // extern "C"

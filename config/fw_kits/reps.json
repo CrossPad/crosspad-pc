@@ -1,0 +1,11 @@
+{
+  "kit": "reps",
+  "display_name": "REPS",
+  "version": "0.1.0",
+  "apps": [
+    "crosspad-reps"
+  ],
+  "standalone": "Reps",
+  "top_bar": false,
+  "description": "Finger-drumming lessons: 117 looping grooves in 15 courses, every hit judged, reps, tempo and stars. A built-in drum kit. No sampler, no radio."
+}
