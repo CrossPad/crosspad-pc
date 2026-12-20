@@ -610,7 +610,8 @@ endif()
 # so it survives a branch switch) would otherwise be compiled in and appear in
 # the launcher. A firmware's apps (CROSSPAD_FIRMWARE_DIR) and a board's
 # installed ones (CROSSPAD_EXTRA_APPS) are taken as they are, also when they
-# sit in src/apps/ (crosspad-examples' tools/install.py puts them there).
+# sit in src/apps/; so is a folder crosspad-examples' tools/install.py put
+# there (it carries a .crosspad-example marker).
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/.gitmodules")
 file(STRINGS "${CMAKE_SOURCE_DIR}/.gitmodules" _gitmodule_paths REGEX "^[ \t]*path[ \t]*=[ \t]*src/apps/crosspad-")
 set(_registered_app_names "")
@@ -629,7 +630,7 @@ foreach(_app_dir ${CP_APP_DIRS})
     get_filename_component(_app_name "${_app_dir}" NAME)
     get_filename_component(_app_parent "${_app_dir}" DIRECTORY)
     if(NOT _app_parent STREQUAL "${CMAKE_SOURCE_DIR}/src/apps" OR _app_name IN_LIST _registered_app_names
-       OR _app_dir IN_LIST _extra_app_dirs)
+       OR _app_dir IN_LIST _extra_app_dirs OR EXISTS "${_app_dir}/.crosspad-example")
         list(APPEND _app_submodule_dirs "${_app_dir}")
     else()
         list(APPEND _stray_app_names "${_app_name}")
