@@ -95,6 +95,12 @@ uint16_t build_pad(PcSampleSource& source, SampleStore& store, const char* kitPa
     kp.pan   = SamplerKit::panToBalance(tp.pan + kPanCentre);
     kp.semitones = tp.pitch;
     kp.roundRobin = tp.cycle;
+    /* The drum synthesizer: no file, no head, nothing on the card. */
+    if (tp.synth) {
+        kp.synth = true;
+        kp.drum  = tp.drum;
+        return 1;
+    }
 
     uint16_t loaded = 0;
     for (uint8_t i = 0; i < tp.layerCount && i < KitPad::kMaxLayers; ++i) {

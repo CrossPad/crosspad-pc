@@ -137,7 +137,8 @@ void* heap_alloc(size_t bytes, void*);
 void  heap_free(void* p, void*);
 
 /// Pad @p p from a copy of the kit model into @p kp, its samples loaded into
-/// @p store through @p source. @return layers that found their file.
+/// @p store through @p source. @return layers that found their file; 1 for a
+/// synth pad, which reads none and always plays.
 uint16_t build_pad(PcSampleSource& source, crosspad::SampleStore& store, const char* kitPath,
                    const crosspad::TakePad& tp, const crosspad::TakeLayer* layers, uint8_t p,
                    uint32_t headBytes, crosspad::KitPad& kp);

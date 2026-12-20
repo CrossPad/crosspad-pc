@@ -593,7 +593,7 @@ void native_sampler_release() {
 }
 
 bool native_sampler_pad_ready(uint8_t pad) {
-    return holds_current(pad) && st().kit.pad[pad].layerCount > 0;
+    return holds_current(pad) && st().kit.pad[pad].playable();
 }
 
 void native_sampler_note_on(uint8_t pad, uint8_t velocity, int8_t transpose, uint8_t key) {
