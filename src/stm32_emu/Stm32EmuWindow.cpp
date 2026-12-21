@@ -42,7 +42,7 @@ static int sdlEventWatcher(void* userdata, SDL_Event* event)
         _Exit(0);
     }
 
-    // Encoder: mouse wheel + middle click
+    // Encoder: mouse wheel + middle click. Right button: the power button.
     switch (event->type) {
         case SDL_MOUSEWHEEL:
             self->handleEncoderWheel(event->wheel.y);
@@ -50,10 +50,14 @@ static int sdlEventWatcher(void* userdata, SDL_Event* event)
         case SDL_MOUSEBUTTONDOWN:
             if (event->button.button == SDL_BUTTON_MIDDLE)
                 self->handleEncoderPress(true);
+            else if (event->button.button == SDL_BUTTON_RIGHT)
+                self->getKeyboardCapture().power(true);
             break;
         case SDL_MOUSEBUTTONUP:
             if (event->button.button == SDL_BUTTON_MIDDLE)
                 self->handleEncoderPress(false);
+            else if (event->button.button == SDL_BUTTON_RIGHT)
+                self->getKeyboardCapture().power(false);
             break;
     }
     return 1;

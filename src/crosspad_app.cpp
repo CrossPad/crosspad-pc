@@ -2185,6 +2185,9 @@ void crosspad_app_init()
      * slot are still what the rest of the simulator talks to). */
     s_lcdContainer = s_lcdOnly ? (stm32Emu.init(lv_obj_create(nullptr)), lv_screen_active())
                                : stm32Emu.init();
+    /* With no body drawn there is no keyboard button to switch the pad keys
+     * on: they play whenever the window has the focus. */
+    if (s_lcdOnly) stm32Emu.getKeyboardCapture().setMode(KeyboardCapture::Mode::Focus);
 
     /* Virtual SD card slot — auto-mount from saved preferences */
 #ifdef __EMSCRIPTEN__

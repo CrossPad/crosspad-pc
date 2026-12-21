@@ -38,6 +38,10 @@ public:
     /// Cycle to next mode: Off → Focus → Global → Off.
     void cycleMode();
 
+    /// The power button from another input (the right mouse button): pressed,
+    /// then released -- a tap is back, a hold the drawer, as with Space.
+    void power(bool pressed);
+
     /// Set mode directly.
     void setMode(Mode m);
 

@@ -130,6 +130,12 @@ void KeyboardCapture::setMode(Mode m)
     printf("[KeyboardCapture] Mode: %s\n", names[(int)m]);
 }
 
+void KeyboardCapture::power(bool pressed)
+{
+    if (pressed) { if (onPower_) onPower_(); }
+    else         { if (onPowerRelease_) onPowerRelease_(); }
+}
+
 /* ── Key event handling ──────────────────────────────────────────────── */
 
 bool KeyboardCapture::handleKey(int keycode, bool pressed, bool isRepeat)
