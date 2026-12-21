@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "pc_stubs/PcHostStats.hpp"
 
+#include <algorithm>
 #include <chrono>
 
 #if defined(_WIN32)
@@ -8,55 +9,70 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
-#include <psapi.h>
 #else
-#include <sys/resource.h>
+#include <ctime>
 #if defined(__APPLE__)
 #include <mach/mach.h>
+#include <sys/sysctl.h>
 #else
 #include <cstdio>
-#include <unistd.h>
 #endif
 #endif
 
 namespace {
 
-/// Processor time of all threads so far, in microseconds.
-uint64_t cpuTimeUs()
+struct CpuTime {
+    uint64_t processUs = 0;   ///< all threads so far
+    uint64_t threadUs  = 0;   ///< the calling one
+};
+
+CpuTime cpuTime()
 {
+    CpuTime t;
 #if defined(_WIN32)
     FILETIME created, ended, kernel, user;
-    if (!GetProcessTimes(GetCurrentProcess(), &created, &ended, &kernel, &user)) return 0;
-    const auto us = [](const FILETIME& t) {
-        return (((uint64_t)t.dwHighDateTime << 32) | t.dwLowDateTime) / 10;
+    const auto us = [](const FILETIME& f) {
+        return (((uint64_t)f.dwHighDateTime << 32) | f.dwLowDateTime) / 10;
     };
-    return us(kernel) + us(user);
+    if (GetProcessTimes(GetCurrentProcess(), &created, &ended, &kernel, &user)) t.processUs = us(kernel) + us(user);
+    if (GetThreadTimes(GetCurrentThread(), &created, &ended, &kernel, &user)) t.threadUs = us(kernel) + us(user);
 #else
-    rusage r{};
-    if (getrusage(RUSAGE_SELF, &r) != 0) return 0;
-    const auto us = [](const timeval& t) { return (uint64_t)t.tv_sec * 1000000u + (uint64_t)t.tv_usec; };
-    return us(r.ru_utime) + us(r.ru_stime);
+    const auto us = [](clockid_t clock) {
+        timespec ts{};
+        if (clock_gettime(clock, &ts) != 0) return (uint64_t)0;
+        return (uint64_t)ts.tv_sec * 1000000u + (uint64_t)ts.tv_nsec / 1000u;
+    };
+    t.processUs = us(CLOCK_PROCESS_CPUTIME_ID);
+    t.threadUs = us(CLOCK_THREAD_CPUTIME_ID);
 #endif
+    return t;
 }
 
-uint64_t residentBytes()
+void readMemory(uint64_t& free, uint64_t& total)
 {
 #if defined(_WIN32)
-    PROCESS_MEMORY_COUNTERS m{};
-    if (!K32GetProcessMemoryInfo(GetCurrentProcess(), &m, sizeof m)) return 0;
-    return m.WorkingSetSize;
+    MEMORYSTATUSEX m{};
+    m.dwLength = sizeof m;
+    if (!GlobalMemoryStatusEx(&m)) return;
+    free = m.ullAvailPhys;
+    total = m.ullTotalPhys;
 #elif defined(__APPLE__)
-    mach_task_basic_info info{};
-    mach_msg_type_number_t n = MACH_TASK_BASIC_INFO_COUNT;
-    if (task_info(mach_task_self(), MACH_TASK_BASIC_INFO, (task_info_t)&info, &n) != KERN_SUCCESS) return 0;
-    return info.resident_size;
+    size_t n = sizeof total;
+    if (sysctlbyname("hw.memsize", &total, &n, nullptr, 0) != 0) return;
+    vm_statistics64_data_t vm{};
+    mach_msg_type_number_t count = HOST_VM_INFO64_COUNT;
+    if (host_statistics64(mach_host_self(), HOST_VM_INFO64, (host_info64_t)&vm, &count) != KERN_SUCCESS) return;
+    free = ((uint64_t)vm.free_count + vm.inactive_count) * (uint64_t)vm_kernel_page_size;
 #else
-    unsigned long total = 0, resident = 0;
-    if (std::FILE* f = std::fopen("/proc/self/statm", "r")) {
-        if (std::fscanf(f, "%lu %lu", &total, &resident) != 2) resident = 0;
-        std::fclose(f);
+    std::FILE* f = std::fopen("/proc/meminfo", "r");
+    if (!f) return;
+    char line[128];
+    unsigned long long kb = 0;
+    while (std::fgets(line, sizeof line, f)) {
+        if (std::sscanf(line, "MemTotal: %llu", &kb) == 1) total = kb * 1024;
+        else if (std::sscanf(line, "MemAvailable: %llu", &kb) == 1) { free = kb * 1024; break; }
     }
-    return (uint64_t)resident * (uint64_t)sysconf(_SC_PAGESIZE);
+    std::fclose(f);
 #endif
 }
 
@@ -67,17 +83,23 @@ PcHostStats pc_host_stats()
     using clock = std::chrono::steady_clock;
     static PcHostStats last;
     static clock::time_point at;
-    static uint64_t cpuAt = 0;
+    static CpuTime before;
 
     const auto now = clock::now();
-    const auto us = std::chrono::duration_cast<std::chrono::microseconds>(now - at).count();
-    if (at != clock::time_point{} && us < 1000000) return last;
+    const bool first = at == clock::time_point{};
+    const auto us = (uint64_t)std::chrono::duration_cast<std::chrono::microseconds>(now - at).count();
+    if (!first && us < 450000) return last;
 
-    const uint64_t cpu = cpuTimeUs();
-    if (at != clock::time_point{} && cpu >= cpuAt)
-        last.cpuPct = (uint32_t)(((cpu - cpuAt) * 100 + (uint64_t)us / 2) / (uint64_t)us);
-    last.ramMb = (uint32_t)(residentBytes() / (1024 * 1024));
+    const CpuTime cpu = cpuTime();
+    if (!first) {
+        const uint64_t ui = cpu.threadUs - std::min(cpu.threadUs, before.threadUs);
+        const uint64_t all = cpu.processUs - std::min(cpu.processUs, before.processUs);
+        const auto pct = [us](uint64_t busy) { return (uint32_t)((busy * 100 + us / 2) / us); };
+        last.uiCpuPct = pct(ui);
+        last.restCpuPct = pct(all - std::min(all, ui));
+    }
+    readMemory(last.ramFree, last.ramTotal);
     at = now;
-    cpuAt = cpu;
+    before = cpu;
     return last;
 }

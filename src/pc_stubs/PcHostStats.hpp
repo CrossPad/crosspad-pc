@@ -3,11 +3,15 @@
 
 #include <cstdint>
 
-/// What this process takes of the computer.
+/// What the simulator takes of the computer's processor, 100 = one core busy,
+/// and what the computer has left of its memory.
 struct PcHostStats {
-    uint32_t cpuPct = 0;   ///< processor time over the last second, 100 = one core busy
-    uint32_t ramMb  = 0;   ///< resident memory
+    uint32_t uiCpuPct   = 0;   ///< the calling (LVGL's) thread
+    uint32_t restCpuPct = 0;   ///< every other thread of the process
+    uint64_t ramFree    = 0;   ///< bytes a program could still take
+    uint64_t ramTotal   = 0;
 };
 
-/// The figures, measured again at most once a second. One thread's (LVGL's).
+/// The figures, measured again at most twice a second. LVGL's thread only: it
+/// is the one told apart.
 PcHostStats pc_host_stats();

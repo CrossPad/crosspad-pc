@@ -977,10 +977,10 @@ static std::string handle_stats() {
     {
         auto heap = guiPlatform.getHeapStats();
         out += ",\"heap\":{";
-        out += json_int("sram_free", (int)heap.sram_free) + ",";
-        out += json_int("sram_total", (int)heap.sram_total) + ",";
-        out += json_int("psram_free", (int)heap.psram_free) + ",";
-        out += json_int("psram_total", (int)heap.psram_total);
+        out += json_int("sram_free", (long long)heap.sram_free) + ",";
+        out += json_int("sram_total", (long long)heap.sram_total) + ",";
+        out += json_int("psram_free", (long long)heap.psram_free) + ",";
+        out += json_int("psram_total", (long long)heap.psram_total);
         out += "}";
     }
 

@@ -35,11 +35,12 @@ void pc_platform_set_audio_input(int index, crosspad::IAudioInput* input);
 /// Get an audio input by index
 crosspad::IAudioInput* pc_platform_get_audio_input(int index);
 
-/// Where the transport bar's voice count and render load come from: the audio
-/// lives in crosspad_app.cpp. Asked on the LVGL thread; unset, nothing is shown.
+/// Where the bars' voice count and render load come from: the audio lives in
+/// crosspad_app.cpp. Asked on the LVGL thread; unset, nothing is shown.
 struct PcMeters {
     unsigned (*voices)() = nullptr;                               ///< voices sounding, all engines
-    bool (*dspLoad)(unsigned* avgPct, unsigned* gaps) = nullptr;  ///< the render's share of a block since the last call; blocks an output missed so far
+    bool (*dspLoad)(unsigned* avgPct, unsigned* gaps) = nullptr;  ///< the render's average share of a block since the last call; blocks an output missed so far
+    bool (*dspPeak)(unsigned* peakPct, unsigned* gaps) = nullptr; ///< the longest pass since the last call, as a share of a block; the same count
 };
 void pc_platform_set_meters(const PcMeters& meters);
 

@@ -21,8 +21,6 @@ The keyboard maps to the 4x4 pad grid:
 | A | S | D | F | Pads 5-8   |
 | Z | X | C | V | Pads 1-4   |
 
-V opens the volume overlay, so pad 4 has no key (in GLOBAL mode V plays pad 4).
-
 ## Navigation
 
 | Key       | Action                  |
@@ -30,7 +28,7 @@ V opens the volume overlay, so pad 4 has no key (in GLOBAL mode V plays pad 4).
 | Enter     | Confirm / click         |
 | Space     | Power: tap = back, hold = drawer |
 | Ctrl      | Power: tap = back, hold = drawer |
-| V         | Volume overlay toggle   |
+| U         | Volume overlay toggle   |
 | PageUp    | Focus previous widget   |
 | PageDown  | Focus next widget       |
 | Arrows    | Navigate within widgets |

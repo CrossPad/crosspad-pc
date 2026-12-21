@@ -102,10 +102,14 @@ F11 (or Settings -> Window) switches between fullscreen and a window in
 then PcHires.cpp follows the window's size), else by restarting with the other
 flag. Quitting: Alt+F4, Settings -> Window -> *Quit CrossPad*, or Power off.
 
-The transport bar shows the voices sounding in every engine (sampler, pitched,
-FM; no ceiling), and on a wide display a tile with the process's CPU (100 % =
-one core), the audio render's share of its block (DSP) and its memory
-(`src/pc_stubs/PcHostStats.cpp`, `pc_platform_set_meters()`).
+The board's meters show the simulator's counterparts (`PcGuiPlatform`,
+`PcHostStats.cpp`, `pc_platform_set_meters()`). Transport bar: the voices
+sounding in every engine (sampler, pitched, FM; no ceiling) and, as CPU, the
+audio render's share of its block. Status bar (Settings -> Display, the CPU /
+MEM / FPS columns): C1 is the LVGL thread and C0 the process's other threads
+(100 % = one core), DSP the longest render pass and XR the blocks an output
+missed, RAM / MIN the computer's free memory and its lowest, PS / BLK LVGL's
+pool (what PSRAM is to the board's UI), FPS the frames drawn.
 
 ### Compile Defines
 
@@ -255,7 +259,7 @@ MIDI CC64 → encoder button press
 MIDI SysEx → Stm32MessageHandler → PadManager LED updates
 ```
 
-Host input (`src/stm32_emu/`): mouse click on a pad; mouse wheel turns the encoder, middle click presses it; the right mouse button, Space or Ctrl is the power button (tap = back, hold 0.5 s = drawer); V toggles the volume overlay; Escape goes to the home screen (in a `standalone` kit it is the power click). With keyboard capture on (always FOCUS with `--lcd`, `--fullscreen` or `--hires`, which draw no body and so no capture button), `1234 / QWER / ASDF / ZXCV` are the pad rows top to bottom — V is taken by the volume overlay, so pad 4 has no key, except in GLOBAL mode (Windows only), where the low-level hook maps V to pad 4 and the volume key is unreachable. OFF turns only the pad keys off; the shortcuts still work. `docs/instructions.md` (the in-app Help text) has the user-facing version.
+Host input (`src/stm32_emu/`): mouse click on a pad; mouse wheel turns the encoder, middle click presses it; the right mouse button, Space or Ctrl is the power button (tap = back, hold 0.5 s = drawer); U toggles the volume overlay; Escape goes to the home screen (in a `standalone` kit it is the power click). With keyboard capture on (always FOCUS with `--lcd`, `--fullscreen` or `--hires`, which draw no body and so no capture button), `1234 / QWER / ASDF / ZXCV` are the pad rows top to bottom (GLOBAL mode, system-wide, is Windows only). OFF turns only the pad keys off; the shortcuts still work. `docs/instructions.md` (the in-app Help text) has the user-facing version.
 
 ### Audio Pipeline
 

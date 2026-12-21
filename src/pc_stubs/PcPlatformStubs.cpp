@@ -267,12 +267,13 @@ public:
         uint8_t r = 0, p = 0;
         if (wasm_twin_heap(&r, &p)) return {100u - r, 100u, 100u - p, 100u};
 #endif
-#ifdef USE_FREERTOS
-        uint32_t total = configTOTAL_HEAP_SIZE;
-        uint32_t free  = (uint32_t)xPortGetFreeHeapSize();
-        return {free, total, 0, 0};
+        lv_mem_monitor_t ui;
+        lv_mem_monitor(&ui);
+#ifndef __EMSCRIPTEN__
+        const PcHostStats h = pc_host_stats();
+        return {(size_t)h.ramFree, (size_t)h.ramTotal, ui.free_size, ui.total_size};
 #else
-        return {32 * 1024 * 1024, 32 * 1024 * 1024, 0, 0};
+        return {xPortGetFreeHeapSize(), configTOTAL_HEAP_SIZE, ui.free_size, ui.total_size};
 #endif
     }
 
@@ -280,11 +281,6 @@ public:
     crosspad_gui::PowerSource getPowerSource() override {
         const PcPowerReading r = pc_power_source();
         return {r.noBattery, r.onMains};
-    }
-
-    crosspad_gui::HostStats getHostStats() override {
-        const PcHostStats h = pc_host_stats();
-        return {true, h.cpuPct, h.ramMb};
     }
 
     crosspad_gui::VoiceMeter getVoiceMeter() override {
@@ -311,20 +307,37 @@ public:
     crosspad_gui::PerfStats getPerfStats() override {
         crosspad_gui::PerfStats ps = {};
 
-        // CPU: LVGL timer idle percentage
-        ps.cpu0_pct = 100 - lv_timer_get_idle();
+        ps.fps = framesPerSecond();
 
-        // FPS: derive from LVGL display refresh timer period
-        lv_timer_t * refr = lv_display_get_refr_timer(NULL);
-        if (refr && refr->period > 0) {
-            ps.fps = 1000 / refr->period;
-        }
+        /* The board's meters, each fed with its counterpart here. PSRAM is
+         * what LVGL allocates from there; here it has a pool of its own. */
+        const crosspad_gui::HeapStats heap = getHeapStats();
+        const auto usedPct = [](size_t free, size_t total) {
+            return total ? (uint32_t)((uint64_t)(total - free) * 100 / total) : 0u;
+        };
+        ps.sram_pct = usedPct(heap.sram_free, heap.sram_total);
+        ps.psram_pct = usedPct(heap.psram_free, heap.psram_total);
+        ps.sram_free_kb = (uint32_t)(heap.sram_free / 1024);
+        if (!sramMinKb_ || ps.sram_free_kb < sramMinKb_) sramMinKb_ = ps.sram_free_kb;
+        ps.sram_min_kb = sramMinKb_;
+        lv_mem_monitor_t ui;
+        lv_mem_monitor(&ui);
+        ps.psram_free_kb = (uint32_t)(ui.free_size / 1024);
+        ps.psram_block_kb = (uint32_t)(ui.free_biggest_size / 1024);
 
-#ifdef USE_FREERTOS
-        uint32_t total = configTOTAL_HEAP_SIZE;
-        uint32_t free  = (uint32_t)xPortGetFreeHeapSize();
-        ps.sram_pct = total ? ((total - free) * 100 / total) : 0;
+#ifndef __EMSCRIPTEN__
+        /* Core 1 is LVGL's on the board, core 0 has the audio and the rest. */
+        const PcHostStats h = pc_host_stats();
+        ps.cpu0_pct = h.restCpuPct;
+        ps.cpu1_pct = h.uiCpuPct;
+#else
+        ps.cpu1_pct = 100 - lv_timer_get_idle();
 #endif
+        unsigned peak = 0, gaps = 0;
+        if (s_meters.dspPeak && s_meters.dspPeak(&peak, &gaps)) {
+            ps.dsp_pct = peak;
+            ps.dsp_overruns = gaps;
+        }
         return ps;
     }
 
@@ -375,6 +388,27 @@ public:
 private:
     std::chrono::steady_clock::time_point start_;
     std::string assetPrefix_ = "C:/";
+    uint32_t sramMinKb_ = 0;       ///< the lowest free memory seen
+
+    /// Frames drawn a second, since the previous call. A still screen draws none.
+    uint32_t framesPerSecond() {
+        static uint32_t frames = 0;
+        static lv_display_t* counted = nullptr;
+        static uint32_t since = 0, last = 0;
+        lv_display_t* disp = lv_display_get_default();
+        if (disp && disp != counted) {
+            counted = disp;
+            lv_display_add_event_cb(disp, [](lv_event_t*) { ++frames; }, LV_EVENT_RENDER_READY, nullptr);
+            frames = 0;
+            since = lv_tick_get();
+        }
+        const uint32_t ms = lv_tick_elaps(since);
+        if (ms < 200) return last;
+        last = (frames * 1000 + ms / 2) / ms;
+        frames = 0;
+        since = lv_tick_get();
+        return last;
+    }
 
     void initAssetPath() {
         namespace fs = std::filesystem;

@@ -254,6 +254,8 @@ struct DevicePreferences {
     bool        pwTakeoverDefault = false;
     // --fullscreen at the board's 320x240 instead of 16:9.
     bool        fullscreen4x3 = false;
+    // The keys that leave the full screen have been shown (once is enough).
+    bool        fullscreenHintShown = false;
     // Sink name to restore on shutdown. Non-empty at startup means the previous
     // run died before restoring — used for crash recovery, not the live default.
     std::string pwPrevDefaultSink;
@@ -317,6 +319,7 @@ static void loadDevicePrefs() {
     if (doc["ble_mode"].is<uint8_t>())       s_devicePrefs.bleMode    = doc["ble_mode"].as<uint8_t>();
     if (doc["pw_takeover_default"].is<bool>()) s_devicePrefs.pwTakeoverDefault = doc["pw_takeover_default"].as<bool>();
     if (doc["fullscreen_4x3"].is<bool>()) s_devicePrefs.fullscreen4x3 = doc["fullscreen_4x3"].as<bool>();
+    if (doc["fullscreen_hint_shown"].is<bool>()) s_devicePrefs.fullscreenHintShown = doc["fullscreen_hint_shown"].as<bool>();
     if (doc["pw_prev_default_sink"].is<const char*>()) s_devicePrefs.pwPrevDefaultSink = doc["pw_prev_default_sink"].as<const char*>();
 
     printf("[DevPrefs] Loaded: out1='%s' out2='%s' in1='%s' in2='%s' midiOut='%s' midiIn='%s' sd='%s' uart='%s@%u'\n",
@@ -346,6 +349,7 @@ static void saveDevicePrefs() {
     doc["ble_mode"]    = s_devicePrefs.bleMode;
     doc["pw_takeover_default"]  = s_devicePrefs.pwTakeoverDefault;
     doc["fullscreen_4x3"]       = s_devicePrefs.fullscreen4x3;
+    doc["fullscreen_hint_shown"] = s_devicePrefs.fullscreenHintShown;
     doc["pw_prev_default_sink"] = s_devicePrefs.pwPrevDefaultSink;
 
     // Beside it, then over it: a process killed mid-write leaves the old file.
@@ -371,8 +375,11 @@ static void saveDevicePrefs() {
     printf("[DevPrefs] Saved to %s\n", path.c_str());
 }
 
-/// A window with no frame says how to leave it.
+/// A window with no frame says how to leave it, the first time there is one.
 static void fullscreenHint() {
+    if (s_devicePrefs.fullscreenHintShown) return;
+    setDevicePrefs([](DevicePreferences& p) { p.fullscreenHintShown = true; });
+    saveDevicePrefs();
     ui_toast_show("F11: window    Alt+F4: quit", 5000);
 }
 
@@ -1616,6 +1623,11 @@ static void boot_devices()
                    (unsigned)crosspad_pc::pitched_port_instrument().soundingVoices() +
                    (unsigned)FmSynth_SoundingVoices();
         };
+        /* What was heard: a ring ran dry. A late pass alone the ring covers. */
+        static const auto missedBlocks = [] {
+            return (pcAudio.isOpen() ? pcAudio.diagRingShortfalls_.load() : 0) +
+                   (pcAudio2.isOpen() ? pcAudio2.diagRingShortfalls_.load() : 0);
+        };
         meters.dspLoad = [](unsigned* avgPct, unsigned* gaps) {
             static uint32_t cycles = 0;
             static uint64_t busyUs = 0;
@@ -1624,11 +1636,17 @@ static void boot_devices()
             const uint64_t blocksUs = (uint64_t)(c - cycles) * s_audioModule.getConfig().frameCount *
                                       1000000u / s_audioModule.getConfig().sampleRate;
             *avgPct = blocksUs ? (unsigned)(((b - busyUs) * 100 + blocksUs / 2) / blocksUs) : 0;
-            /* What was heard: a ring ran dry. A late pass alone the ring covers. */
-            *gaps = (pcAudio.isOpen() ? pcAudio.diagRingShortfalls_.load() : 0) +
-                    (pcAudio2.isOpen() ? pcAudio2.diagRingShortfalls_.load() : 0);
+            *gaps = missedBlocks();
             cycles = c;
             busyUs = b;
+            return true;
+        };
+        meters.dspPeak = [](unsigned* peakPct, unsigned* gaps) {
+            const uint64_t blockUs = (uint64_t)s_audioModule.getConfig().frameCount * 1000000u /
+                                     s_audioModule.getConfig().sampleRate;
+            const uint64_t busyUs = s_audioModule.diagProcessUsMax_.exchange(0);
+            *peakPct = blockUs ? (unsigned)((busyUs * 100 + blockUs / 2) / blockUs) : 0;
+            *gaps = missedBlocks();
             return true;
         };
         pc_platform_set_meters(meters);
@@ -1730,7 +1748,7 @@ static void boot_finish()
     LoadMainScreen(s_lcdContainer);
 
     /* Wire keyboard shortcuts: Escape→go home, Space/Ctrl→power button
-     * (tap = contextual back, hold 0.5 s = quick settings), V→volume overlay.
+     * (tap = contextual back, hold 0.5 s = quick settings), U→volume overlay.
      * Once there is a launcher to go home to: the splash takes keys while
      * the devices come up, and Escape then rebuilt a launcher whose
      * orchestrator did not exist yet. */

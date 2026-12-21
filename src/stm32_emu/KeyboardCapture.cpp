@@ -163,8 +163,8 @@ bool KeyboardCapture::handleKey(int keycode, bool pressed, bool isRepeat)
         return true;
     }
 
-    // Volume overlay used to live on the power key; it keeps a key of its own.
-    if (pressed && keycode == SDLK_v) {
+    // The volume overlay, on a key no pad has.
+    if (pressed && keycode == SDLK_u) {
         if (onVolume_) onVolume_();
         return true;
     }

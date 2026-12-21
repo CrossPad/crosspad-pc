@@ -20,7 +20,7 @@ inline std::string json_bool(const std::string& key, bool val) {
     return "\"" + key + "\":" + (val ? "true" : "false");
 }
 
-inline std::string json_int(const std::string& key, int val) {
+inline std::string json_int(const std::string& key, long long val) {
     return "\"" + key + "\":" + std::to_string(val);
 }
 
