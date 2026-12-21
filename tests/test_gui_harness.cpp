@@ -1,7 +1,7 @@
 /**
  * @file    test_gui_harness.cpp
  * @brief   GUI integration tests — launches the full simulator and interacts
- *          via the TCP remote control protocol (localhost:19840).
+ *          via the TCP remote control protocol (CROSSPAD_REMOTE_PORT, 19851 when unset).
  *
  * These tests exercise the LVGL interface end-to-end: launch app, click on
  * launcher icons, navigate settings, verify screenshot changes, pad input
@@ -113,7 +113,7 @@ public:
 
         struct sockaddr_in addr = {};
         addr.sin_family = AF_INET;
-        addr.sin_port = htons(19840);
+        addr.sin_port = htons((unsigned short)std::atoi(std::getenv("CROSSPAD_REMOTE_PORT")));
         inet_pton(AF_INET, "127.0.0.1", &addr.sin_addr);
 
         int waited = 0;
@@ -347,6 +347,16 @@ int main(int argc, char* argv[]) {
     WSAStartup(MAKEWORD(2, 2), &wsa);
 #endif
 
+    // Its own port, which the simulator started below inherits: 19840 may belong
+    // to a simulator somebody is using.
+    if (!std::getenv("CROSSPAD_REMOTE_PORT")) {
+#ifdef _WIN32
+        _putenv_s("CROSSPAD_REMOTE_PORT", "19851");
+#else
+        setenv("CROSSPAD_REMOTE_PORT", "19851", 1);
+#endif
+    }
+
     // Launch simulator
     if (!launchSimulator()) {
         printf("[GUI Test] Cannot start simulator — is bin/CrossPad.exe built?\n");
@@ -356,7 +366,7 @@ int main(int argc, char* argv[]) {
     // Connect to remote control
     printf("[GUI Test] Waiting for simulator TCP server...\n");
     if (!g_client.connect(15000)) {
-        printf("[GUI Test] Failed to connect to simulator on port 19840\n");
+        printf("[GUI Test] Failed to connect to simulator on port %s\n", std::getenv("CROSSPAD_REMOTE_PORT"));
         killSimulator();
         return 1;
     }

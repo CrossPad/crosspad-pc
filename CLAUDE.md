@@ -25,6 +25,7 @@ A change that breaks a docs page (command, output, path) opens an issue in Cross
 
 Day to day: `cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug && cmake --build build`, run `bin/CrossPad` (`bin\CrossPad.exe`), test with `ctest --test-dir build --output-on-failure -LE gui`. Gotchas the site does not need:
 
+- `scripts/install_desktop.sh` puts CrossPad into the Linux application list and the dock (window class `CrossPad`); `--remove` takes it out.
 - `scripts/run.sh` builds (Linux/macOS, Ninja, Debug) when `bin/CrossPad` or `build/` is missing or any source under `src/`, `lib/crosspad-core/src` or `lib/crosspad-gui/src` is newer than `bin/CrossPad`, then launches it. CMake also has a `run` target.
 - `bin/CrossPad --versions` prints one `APPVER: <component> id=… commit=… ref=… dirty=…` line per core / gui / app it was built with, then `APPVER: end count=N`, and exits — the simulator's answer to the firmware's APP_VERSIONS, used by the app manager.
 - Windows: `build.bat` calls Visual Studio 2022 **Community**'s `vcvarsall.bat x64`, **wipes `build/` every time**, then configures with the vcpkg toolchain (`C:/vcpkg/scripts/buildsystems/vcpkg.cmake`). For incremental builds run the two cmake lines by hand from an x64 Native Tools prompt. A post-build step copies `SDL2.dll` (from the vcpkg tree) next to the exe.
@@ -89,7 +90,12 @@ gives the display the window's own pixels instead: the UI scale (crosspad-gui's
 1920x1080). Screens pass lengths through `CP_S()` and getters through
 `cp_unscale()`, identities at scale 1; `src/hires/` defines the Montserrat fonts
 (the bitmap fonts at scale 1, TTF at the scale otherwise) and draws the pixel
-faces at a whole multiple. A size change rebuilds the screens after 250 ms.
+faces at a whole multiple. While an edge of the window is
+dragged the last frame follows it stretched, and the screens are built again
+for the new size: continuously where that takes 50 ms or less, else as soon as
+the size rests for 100 ms (`src/hires/PcHires.cpp`). Screens size in pixels, so
+a new area always needs a build; the app in front is started again (its page
+and scroll are not kept).
 
 ### Compile Defines
 
@@ -303,6 +309,8 @@ This simulator must stay compatible with the ESP32-S3 firmware ([platform-idf](h
 ### Remote Control Server
 
 The simulator includes a built-in TCP server (`src/remote/RemoteControl.cpp`) on `localhost:19840` (`CROSSPAD_REMOTE_PORT` overrides) for external automation. Started automatically once the boot has built the launcher (the splash is up before it; a client connecting earlier gets refused, so poll `ping`). Protocol: newline-delimited JSON, one object with a `cmd` per line (anything else gets `malformed request`). It prints `[Remote] Listening on 127.0.0.1:<port>`. If the port cannot be bound (another simulator owns it) the window title reads `NO CONTROL PORT (<port> busy)` and stdout/stderr say `[Remote] !!! NO CONTROL PORT`; `CROSSPAD_REMOTE_REQUIRED=1` makes that exit code 3. Up to 8 clients at once, each on its own thread; the LVGL thread never waits on a socket (a command not answered in 10 s returns `timeout` and is skipped; `ping` and the `audio_*` list/set verbs run on the client's thread, never the LVGL one). `screenshot` reads LVGL's own framebuffer, not the SDL back buffer (which came back black now and then after a present).
+
+Clicks and drags draw a pointer in the window for 1.5 s, so a person sees what the client does (`src/remote/RemoteCursor.cpp`); `screenshot` leaves it out unless `"cursor": true`. The person's own pointer is the system's, in every window mode.
 
 Commands include `ping`, `screenshot`, `click`, `drag` (`x1`,`y1`,`x2`,`y2` in `lcd` space by default, `ms`, optional `steps`, `rest_ms` held still before release -- longer than LVGL's momentum window lets go without a flick; the reply comes at once, the drag takes `ms`+`rest_ms`), `top_bar` (which of the transport/status bars is the page, the row's scroll, the drawer, the encoder's focus and where, the last screen-wide swipe), `pad_press`/`pad_release`, `pad_pressure` (`pad`, `pressure` 0-255, the board's `PAD_PRESSURE`), `pad_pan` (`pad`, `value` 0 left .. 64 centred .. 127 right, the board's `PAD_PAN`; the reply's `pan` is what `onPadPan()` got, -64..63), `app_start` (`name`, case-insensitive, the board's `APP_START`), `app_list`, `power_click`/`power_hold`/`power_press`/`power_release`, `encoder_rotate`/`encoder_press`/`encoder_release`, `key`, `stats`, `settings_get`/`settings_set`, `midi_note_on`/`midi_note_off`, `kit_list`/`kit_load`/`kit_status`, `audio_level`, `audio_out_list`/`audio_in_list`/`audio_out_set`/`audio_in_set`, `mix_lvl`, `led_state`, `pitched_status`, `wave_status`, `smpl_peak`, `smpl_loops`, `seq`, `enc_group`, `ui_find`, `citest_run`/`citest_status` — the dispatch in `RemoteControl.cpp` is the full list. The verbs the board answers too (kit_*, led_state, mix_lvl, pitched_status, wave_status, audio_level, pad_*, app_start) read their state through crosspad-core `crosspad/control/`, the same readers the board's CDC verbs use; their JSON is rendered in `src/remote/ControlJson.cpp` and pinned by `tests/test_control_json.cpp` — a reply change there is a protocol change for the MCP.
 

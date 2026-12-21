@@ -1186,6 +1186,9 @@ if(CMAKE_BUILD_TYPE STREQUAL "Debug")
         )
         # Vendor code: these two are 674 of its 709 Debug warnings and drown the rest.
         target_compile_options(lvgl PRIVATE -Wno-shadow -Wno-unused-parameter)
+        # Drawn in software: unoptimised, a Debug build spends most of a frame of a
+        # large --hires window in here.
+        target_compile_options(lvgl PRIVATE $<$<CONFIG:Debug>:-O2>)
     endif()
 
 if (ASAN)

@@ -23,10 +23,12 @@ uint32_t      s_cost   = 0;       // what the last build of the screens took
 int           s_seenW = 0, s_seenH = 0;
 uint32_t      s_seenAt = 0;       // when the window last changed its size
 
-/* A build this quick is done at every new size of a dragged window; a slower
- * one at each step of the scale, and once the size has rested. */
+/* A build this quick is done at every new size of a dragged window. A slower
+ * one waits for the hand to rest: no event is served while it runs, so in a
+ * moving window the picture would fall behind the edge. The last frame,
+ * stretched, follows meanwhile. */
 constexpr uint32_t kQuickMs = 50;
-constexpr uint32_t kRestMs  = 150;
+constexpr uint32_t kRestMs  = 100;
 
 float scale_for(int32_t hor, int32_t ver)
 {
@@ -100,7 +102,7 @@ void follow(lv_timer_t*)
         s_seenH  = h;
         s_seenAt = now;
     }
-    if (s_cost > kQuickMs && scale_for(w, h) == s_scale && now - s_seenAt < kRestMs) return;
+    if (s_cost > kQuickMs && now - s_seenAt < kRestMs) return;
     if ((int32_t)(now - s_nextAt) < 0) return;
 
     crosspad_app_teardown_ui();
