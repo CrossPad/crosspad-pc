@@ -68,9 +68,10 @@
 
 #if LV_USE_STDLIB_MALLOC == LV_STDLIB_BUILTIN
     /** Size of memory available for `lv_malloc()` in bytes (>= 2kB) */
-    /* A layer as large as a 1920x1080 display is 8 MB (src/hires/). */
+    /* A layer as large as a 1920x1080 display is 8 MB (src/hires/); in the
+     * browser the device front's picture alone is 2.7 MB (src/stm32_emu/). */
     #ifdef __EMSCRIPTEN__
-        #define LV_MEM_SIZE (1024 * 1024)
+        #define LV_MEM_SIZE (8 * 1024 * 1024)
     #else
         #define LV_MEM_SIZE (64 * 1024 * 1024)
     #endif

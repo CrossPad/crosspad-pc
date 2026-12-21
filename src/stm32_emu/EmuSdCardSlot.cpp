@@ -2,7 +2,8 @@
  * @file EmuSdCardSlot.cpp
  * @brief Virtual micro SD card slot for the CrossPad PC emulator.
  *
- * Renders a clickable SD card slot on the right edge of the device body.
+ * Renders a clickable card slot under the device, where it is on the bottom
+ * wall.
  * Clicking it opens a native Win32 folder picker dialog to select a
  * working directory that simulates the physical SD card.
  */
@@ -20,23 +21,21 @@
 
 /* ── Layout constants ────────────────────────────────────────────────── */
 
-// SD card slot — bottom-left corner, positioned relative to window bottom.
-// Sits between bottom-left screw and PAD 1 row.
+// Under the bottom wall, where the socket is: the tab, and under it one line
+// with the card's folder
 #include "Stm32EmuWindow.hpp"
 
-static constexpr int32_t SLOT_X = 36;
-static constexpr int32_t SLOT_Y = Stm32EmuWindow::WIN_H - 40;
-static constexpr int32_t SLOT_W = 50;
-static constexpr int32_t SLOT_H = 10;
+static constexpr int32_t SLOT_W = 76;
+static constexpr int32_t SLOT_H = 14;
+static constexpr int32_t SLOT_X = emu_front::SDCARD_X - SLOT_W / 2;
+static constexpr int32_t SLOT_Y = emu_front::BODY_Y + emu_front::BODY_H + 6;
 
-// "SD" label — above slot bar
-static constexpr int32_t ICON_LBL_X = 38;
-static constexpr int32_t ICON_LBL_Y = SLOT_Y - 12;
+static constexpr int32_t ICON_LBL_X = SLOT_X - 34;
+static constexpr int32_t ICON_LBL_Y = SLOT_Y + 1;
 
-// Path label — to the right of slot bar
-static constexpr int32_t PATH_LBL_X = 36;
-static constexpr int32_t PATH_LBL_Y = SLOT_Y + SLOT_H + 2;
-static constexpr int32_t PATH_LBL_W = 55;
+static constexpr int32_t PATH_LBL_W = 200;
+static constexpr int32_t PATH_LBL_X = emu_front::SDCARD_X - PATH_LBL_W / 2;
+static constexpr int32_t PATH_LBL_Y = SLOT_Y + SLOT_H + 4;
 
 // Colors (matching EmuJackPanel style)
 static constexpr uint32_t COLOR_UNMOUNTED = 0x555555;
@@ -80,7 +79,7 @@ void EmuSdCardSlot::create(lv_obj_t* parent)
     lv_obj_set_style_text_font(pathLabel_, &lv_font_montserrat_10, 0);
     lv_obj_set_style_text_color(pathLabel_, lv_color_hex(COLOR_LBL_OFF), 0);
     lv_obj_set_style_text_opa(pathLabel_, LV_OPA_COVER, 0);
-    lv_obj_set_style_text_align(pathLabel_, LV_TEXT_ALIGN_LEFT, 0);
+    lv_obj_set_style_text_align(pathLabel_, LV_TEXT_ALIGN_CENTER, 0);
     lv_label_set_long_mode(pathLabel_, LV_LABEL_LONG_SCROLL_CIRCULAR);
     lv_obj_remove_flag(pathLabel_, (lv_obj_flag_t)(LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE));
 

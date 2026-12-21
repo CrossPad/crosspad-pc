@@ -9,44 +9,36 @@
  */
 
 #include "EmuJackPanel.hpp"
+#include "front/FrontGeometry.hpp"
 #include <cstdio>
 #include <cmath>
 
 /* ── Layout constants ────────────────────────────────────────────────── */
 
-// Audio OUT jacks — vertical bars on LEFT edge, at LCD height
-static constexpr int32_t AOUT1_BAR_X = 2,   AOUT1_BAR_Y = 110;
-static constexpr int32_t AOUT2_BAR_X = 2,   AOUT2_BAR_Y = 210;
-static constexpr int32_t AOUT_BAR_W  = 12,  AOUT_BAR_H  = 50;
-static constexpr int32_t AOUT_LBL_X  = 26;  // label to the right of bar
-static constexpr int32_t AOUT_LBL_W  = 64;  // width becomes height when rotated 90°
+namespace g = emu_front;
 
-// Audio IN jacks — horizontal bars on TOP edge, left side
-static constexpr int32_t AIN1_BAR_X = 50,   AIN1_BAR_Y = 2;
-static constexpr int32_t AIN2_BAR_X = 120,  AIN2_BAR_Y = 2;
-static constexpr int32_t AIN_BAR_W  = 50,   AIN_BAR_H  = 12;
-static constexpr int32_t AIN_LBL_Y  = 16;
-static constexpr int32_t AIN_LBL_W  = 52;
+// The sockets along the top wall: a tab over each, its name above the tab
+static constexpr int32_t TOP_BAR_W = 46, TOP_BAR_H = 14;
+static constexpr int32_t TOP_BAR_Y = g::BODY_Y - TOP_BAR_H - 5;
+static constexpr int32_t TOP_LBL_W = 72;
+static constexpr int32_t TOP_LBL_Y = TOP_BAR_Y - 17;
 
-// MIDI jacks — horizontal bars on TOP edge, right side
-static constexpr int32_t MIDI_OUT_BAR_X = 320, MIDI_OUT_BAR_Y = 2;
-static constexpr int32_t MIDI_IN_BAR_X  = 385, MIDI_IN_BAR_Y  = 2;
-static constexpr int32_t MIDI_BAR_W     = 50,  MIDI_BAR_H     = 8;
-static constexpr int32_t MIDI_LBL_Y     = 10;
-static constexpr int32_t MIDI_LBL_W     = 60;
+// The two outputs on the left wall
+static constexpr int32_t SIDE_BAR_W = 14, SIDE_BAR_H = 56;
+static constexpr int32_t SIDE_BAR_X = g::BODY_X - SIDE_BAR_W - 9;
+static constexpr int32_t SIDE_LBL_X = 4;
+static constexpr int32_t SIDE_LBL_W = SIDE_BAR_X - SIDE_LBL_X - 6;
 
-// USB-C port — horizontal bar on TOP edge, centered between audio IN and MIDI
-static constexpr int32_t USB_BAR_X  = 220, USB_BAR_Y = 2;
-static constexpr int32_t USB_BAR_W  = 50,  USB_BAR_H = 10;
-static constexpr int32_t USB_LBL_Y  = 13;
-static constexpr int32_t USB_LBL_W  = 52;
+static constexpr int32_t DROPDOWN_W = 200;
 
 // Colors
 static constexpr uint32_t COLOR_DISCONNECTED = 0x555555;
 static constexpr uint32_t COLOR_CONNECTED    = 0x00CC66;
 static constexpr uint32_t COLOR_MIDI_CONN    = 0x3399FF;
 static constexpr uint32_t COLOR_USB_CONN     = 0xFF9900;
-static constexpr uint32_t COLOR_VU_BG        = 0x1A1A1A;
+static constexpr uint32_t COLOR_VU_BG        = 0x0A0A0C;
+static constexpr uint32_t COLOR_NAME         = 0x9C9CA4;
+static constexpr uint32_t COLOR_DEVICE       = 0x6C6C74;
 
 /* ── VU helpers ──────────────────────────────────────────────────────── */
 
@@ -94,47 +86,26 @@ void EmuJackPanel::create(lv_obj_t* parent)
 {
     parent_ = parent;
 
-    // Audio OUT1 (clickable)
+    // Line outputs, left wall (OUT 1 is the lower socket)
     createJack(parent, AUDIO_OUT1,
-               AOUT1_BAR_X, AOUT1_BAR_Y, AOUT_BAR_W, AOUT_BAR_H,
-               AOUT_LBL_X, AOUT1_BAR_Y + 2, AOUT_LBL_W,
-               "OUT 1", true, LV_DIR_RIGHT);
-
-    // Audio OUT2 (clickable)
+               SIDE_BAR_X, g::OUT1_Y - SIDE_BAR_H / 2, SIDE_BAR_W, SIDE_BAR_H,
+               SIDE_LBL_X, g::OUT1_Y, SIDE_LBL_W, "OUT 1", LV_DIR_RIGHT);
     createJack(parent, AUDIO_OUT2,
-               AOUT2_BAR_X, AOUT2_BAR_Y, AOUT_BAR_W, AOUT_BAR_H,
-               AOUT_LBL_X, AOUT2_BAR_Y + 2, AOUT_LBL_W,
-               "OUT 2", true, LV_DIR_RIGHT);
+               SIDE_BAR_X, g::OUT2_Y - SIDE_BAR_H / 2, SIDE_BAR_W, SIDE_BAR_H,
+               SIDE_LBL_X, g::OUT2_Y, SIDE_LBL_W, "OUT 2", LV_DIR_RIGHT);
 
-    // Audio IN1 (clickable)
-    createJack(parent, AUDIO_IN1,
-               AIN1_BAR_X, AIN1_BAR_Y, AIN_BAR_W, AIN_BAR_H,
-               AIN1_BAR_X, AIN_LBL_Y, AIN_LBL_W,
-               "IN 1", true, LV_DIR_BOTTOM);
-
-    // Audio IN2 (clickable)
-    createJack(parent, AUDIO_IN2,
-               AIN2_BAR_X, AIN2_BAR_Y, AIN_BAR_W, AIN_BAR_H,
-               AIN2_BAR_X, AIN_LBL_Y, AIN_LBL_W,
-               "IN 2", true, LV_DIR_BOTTOM);
-
-    // MIDI OUT (clickable)
-    createJack(parent, MIDI_OUT,
-               MIDI_OUT_BAR_X, MIDI_OUT_BAR_Y, MIDI_BAR_W, MIDI_BAR_H,
-               MIDI_OUT_BAR_X, MIDI_LBL_Y, MIDI_LBL_W,
-               "MIDI OUT", true, LV_DIR_BOTTOM);
-
-    // MIDI IN (clickable)
-    createJack(parent, MIDI_IN,
-               MIDI_IN_BAR_X, MIDI_IN_BAR_Y, MIDI_BAR_W, MIDI_BAR_H,
-               MIDI_IN_BAR_X, MIDI_LBL_Y, MIDI_LBL_W,
-               "MIDI IN", true, LV_DIR_BOTTOM);
-
-    // USB-C / UART (clickable, top edge center)
-    createJack(parent, USB,
-               USB_BAR_X, USB_BAR_Y, USB_BAR_W, USB_BAR_H,
-               USB_BAR_X, USB_LBL_Y, USB_LBL_W,
-               "USB-C", true, LV_DIR_BOTTOM);
+    // Top wall, left to right as seen from the front
+    const struct { JackId id; int32_t cx; const char* name; } top[] = {
+        { AUDIO_IN1, g::IN1_X,      "IN 1" },
+        { AUDIO_IN2, g::IN2_X,      "IN 2" },
+        { USB,       g::USB_X,      "USB-C" },
+        { MIDI_IN,   g::MIDI_IN_X,  "MIDI IN" },
+        { MIDI_OUT,  g::MIDI_OUT_X, "MIDI OUT" },
+    };
+    for (const auto& t : top) {
+        createJack(parent, t.id, t.cx - TOP_BAR_W / 2, TOP_BAR_Y, TOP_BAR_W, TOP_BAR_H,
+                   t.cx - TOP_LBL_W / 2, TOP_LBL_Y, TOP_LBL_W, t.name, LV_DIR_BOTTOM);
+    }
 
     // Click anywhere on screen closes all open dropdowns
     lv_obj_add_flag(parent, LV_OBJ_FLAG_CLICKABLE);
@@ -147,8 +118,7 @@ void EmuJackPanel::create(lv_obj_t* parent)
 void EmuJackPanel::createJack(lv_obj_t* parent, JackId id,
                                int32_t barX, int32_t barY, int32_t barW, int32_t barH,
                                int32_t lblX, int32_t lblY, int32_t lblW,
-                               const char* defaultLabel, bool clickable,
-                               lv_dir_t dropdownDir)
+                               const char* name, lv_dir_t dropdownDir)
 {
     Jack& jack = jacks_[id];
     jack.id = id;
@@ -160,7 +130,7 @@ void EmuJackPanel::createJack(lv_obj_t* parent, JackId id,
     jack.bar = lv_obj_create(parent);
     lv_obj_set_pos(jack.bar, barX, barY);
     lv_obj_set_size(jack.bar, barW, barH);
-    lv_obj_set_style_radius(jack.bar, 3, 0);
+    lv_obj_set_style_radius(jack.bar, 4, 0);
     lv_obj_set_style_border_width(jack.bar, 0, 0);
     lv_obj_set_style_pad_all(jack.bar, 0, 0);
     lv_obj_remove_flag(jack.bar, LV_OBJ_FLAG_SCROLLABLE);
@@ -230,22 +200,28 @@ void EmuJackPanel::createJack(lv_obj_t* parent, JackId id,
         }
     }
 
-    // --- Label ---
-    jack.label = lv_label_create(parent);
-    lv_label_set_text(jack.label, defaultLabel);
-    lv_obj_set_pos(jack.label, lblX, lblY);
-    lv_obj_set_width(jack.label, lblW);
-    lv_obj_set_style_text_font(jack.label, &lv_font_montserrat_10, 0);
-    lv_obj_set_style_text_color(jack.label, lv_color_hex(0x999999), 0);
-    lv_obj_set_style_text_opa(jack.label, LV_OPA_COVER, 0);
-    lv_obj_set_style_text_align(jack.label, LV_TEXT_ALIGN_LEFT, 0);
-    lv_label_set_long_mode(jack.label, LV_LABEL_LONG_SCROLL_CIRCULAR);
-    lv_obj_remove_flag(jack.label, (lv_obj_flag_t)(LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE));
-
-    if (rotatedLabel) {
-        lv_obj_set_style_transform_rotation(jack.label, 900, 0);
-        lv_obj_set_style_transform_pivot_x(jack.label, 0, 0);
-        lv_obj_set_style_transform_pivot_y(jack.label, 0, 0);
+    // --- Labels: the socket's name, and under it (beside a side socket) the
+    // device picked for it ---
+    auto makeLabel = [&](int32_t y, const char* text, uint32_t color) {
+        lv_obj_t* l = lv_label_create(parent);
+        lv_label_set_text(l, text);
+        lv_obj_set_pos(l, lblX, y);
+        lv_obj_set_width(l, lblW);
+        lv_obj_set_style_text_font(l, &lv_font_montserrat_10, 0);
+        lv_obj_set_style_text_color(l, lv_color_hex(color), 0);
+        lv_obj_set_style_text_align(l, jack.vertical ? LV_TEXT_ALIGN_RIGHT : LV_TEXT_ALIGN_CENTER, 0);
+        lv_obj_remove_flag(l, (lv_obj_flag_t)(LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE));
+        return l;
+    };
+    // Side: name above the centre line, device below. Top: name, then device.
+    makeLabel(lblY - 13, name, COLOR_NAME);
+    jack.label = makeLabel(jack.vertical ? lblY + 1 : lblY, "", COLOR_DEVICE);
+    if (jack.vertical) {
+        // two lines beside the socket, the rest behind dots
+        lv_obj_set_height(jack.label, 2 * lv_font_get_line_height(&lv_font_montserrat_10) + 1);
+        lv_label_set_long_mode(jack.label, LV_LABEL_LONG_DOT);
+    } else {
+        lv_label_set_long_mode(jack.label, LV_LABEL_LONG_SCROLL_CIRCULAR);
     }
 
     // --- Dropdown (all jacks are clickable) ---
@@ -257,7 +233,7 @@ void EmuJackPanel::createJack(lv_obj_t* parent, JackId id,
     lv_dropdown_set_options(jack.dropdown, "(None)");
     lv_obj_set_style_text_font(jack.dropdown, &lv_font_montserrat_10, 0);
     lv_obj_set_style_text_font(jack.dropdown, &lv_font_montserrat_10, LV_PART_INDICATOR);
-    lv_obj_set_size(jack.dropdown, 200, 24);
+    lv_obj_set_size(jack.dropdown, DROPDOWN_W, 24);
     lv_obj_set_style_pad_all(jack.dropdown, 4, 0);
     lv_obj_set_style_bg_color(jack.dropdown, lv_color_hex(0x2A2A2A), 0);
     lv_obj_set_style_bg_opa(jack.dropdown, LV_OPA_COVER, 0);
@@ -274,7 +250,9 @@ void EmuJackPanel::createJack(lv_obj_t* parent, JackId id,
     // Position dropdown near the bar
     switch (dropdownDir) {
     case LV_DIR_BOTTOM:
-        lv_obj_set_pos(jack.dropdown, barX, barY + barH + 2);
+        // under its tab, kept inside the window
+        lv_obj_set_pos(jack.dropdown, LV_CLAMP(4, barX + barW / 2 - DROPDOWN_W / 2,
+                                               g::WIN_W - DROPDOWN_W - 4), barY + barH + 2);
         break;
     case LV_DIR_RIGHT:
         lv_obj_set_pos(jack.dropdown, barX + barW + 4, barY);
@@ -308,7 +286,7 @@ void EmuJackPanel::applyBarStyle(Jack& jack)
         lv_obj_set_style_bg_color(jack.bar, lv_color_hex(COLOR_VU_BG), 0);
         lv_obj_set_style_bg_opa(jack.bar, LV_OPA_COVER, 0);
         lv_obj_set_style_border_width(jack.bar, 1, 0);
-        lv_obj_set_style_border_color(jack.bar, lv_color_hex(0x333333), 0);
+        lv_obj_set_style_border_color(jack.bar, lv_color_hex(COLOR_CONNECTED), 0);
         lv_obj_set_style_shadow_width(jack.bar, 8, 0);
         lv_obj_set_style_shadow_spread(jack.bar, 1, 0);
         lv_obj_set_style_shadow_color(jack.bar, lv_color_hex(COLOR_CONNECTED), 0);
@@ -395,18 +373,7 @@ void EmuJackPanel::setDeviceName(JackId id, const std::string& name)
 {
     if (id < 0 || id >= JACK_COUNT) return;
     Jack& jack = jacks_[id];
-    if (jack.label) {
-        if (name.empty()) {
-            static const char* defaults[] = {
-                "OUT 1", "OUT 2", "IN 1", "IN 2", "MIDI OUT", "MIDI IN", "USB-C"
-            };
-            lv_label_set_text(jack.label, defaults[id]);
-            lv_obj_set_style_text_color(jack.label, lv_color_hex(0x999999), 0);
-        } else {
-            lv_label_set_text(jack.label, name.c_str());
-            lv_obj_set_style_text_color(jack.label, lv_color_hex(0xCCCCCC), 0);
-        }
-    }
+    if (jack.label) lv_label_set_text(jack.label, name.c_str());
 }
 
 void EmuJackPanel::setConnected(JackId id, bool connected)

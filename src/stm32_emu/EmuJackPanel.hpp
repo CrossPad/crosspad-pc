@@ -4,7 +4,8 @@
  * @file EmuJackPanel.hpp
  * @brief Visual audio/MIDI/USB jack connectors for the CrossPad PC emulator.
  *
- * Renders bar-shaped jack connectors on the device body edges.
+ * Renders a tab for each connector beside the device, where its socket is on
+ * the side walls.
  * Audio jacks show VU meter bars when connected.
  * MIDI jacks use colored bars. USB uses a rectangular port shape
  * with COM port selection for UART host/device (OTG) functionality.
@@ -70,7 +71,7 @@ private:
         lv_obj_t* label      = nullptr;   // type/device name label
         lv_obj_t* dropdown   = nullptr;
         bool      connected  = false;
-        bool      vertical   = false;     // true for audio OUT (left edge)
+        bool      vertical   = false;     // true for audio OUT (left wall)
         JackId    id         = AUDIO_OUT1;
         int16_t   levelL     = 0;
         int16_t   levelR     = 0;
@@ -83,8 +84,7 @@ private:
     void createJack(lv_obj_t* parent, JackId id,
                     int32_t barX, int32_t barY, int32_t barW, int32_t barH,
                     int32_t lblX, int32_t lblY, int32_t lblW,
-                    const char* defaultLabel, bool clickable,
-                    lv_dir_t dropdownDir);
+                    const char* name, lv_dir_t dropdownDir);
 
     void applyBarStyle(Jack& jack);
     void updateVuBars(Jack& jack);

@@ -395,9 +395,23 @@ else()
     set(WIN_RESOURCES "")
 endif()
 
+# The device front's pictures (src/stm32_emu/front/, made by scripts/device_front/),
+# embedded: a kit's binary in a firmware slot has them with it.
+set(EMU_FRONT_SOURCES "")
+foreach(_name front pad_face pad_hot pad_glow knob knob_light)
+    set(_in "${CMAKE_SOURCE_DIR}/src/stm32_emu/front/${_name}.png")
+    set(_out "${CMAKE_BINARY_DIR}/emu_front/${_name}.c")
+    add_custom_command(OUTPUT "${_out}"
+        COMMAND ${CMAKE_COMMAND} -DIN=${_in} -DOUT=${_out} -DNAME=cp_front_${_name}
+                -P "${CMAKE_SOURCE_DIR}/cmake/embed_file.cmake"
+        DEPENDS "${_in}" "${CMAKE_SOURCE_DIR}/cmake/embed_file.cmake" VERBATIM)
+    list(APPEND EMU_FRONT_SOURCES "${_out}")
+endforeach()
+
 set(MAIN_SOURCES ${WIN_RESOURCES} src/hal/hal.c
     src/stm32_emu/Stm32EmuWindow.cpp
     src/stm32_emu/EmuJackPanel.cpp
+    src/stm32_emu/DeviceFront.cpp
     src/stm32_emu/EmuSdCardSlot.cpp
     src/stm32_emu/KeyboardCapture.cpp
     src/crosspad_app.cpp
@@ -405,6 +419,7 @@ set(MAIN_SOURCES ${WIN_RESOURCES} src/hal/hal.c
     ${CROSSPAD_GUI_SOURCES}
     ${PC_STUB_SOURCES}
     ${HIRES_SOURCES}
+    ${EMU_FRONT_SOURCES}
 )
 if(EMSCRIPTEN)
     # The page's side door (LCD out, the board's inputs in), Web MIDI/Audio, Web Serial.

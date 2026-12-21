@@ -28,6 +28,8 @@
 #include <cstring>
 #include <atomic>
 
+#include "../src/stm32_emu/front/FrontGeometry.hpp"
+
 #ifdef _WIN32
 #  ifndef WIN32_LEAN_AND_MEAN
 #    define WIN32_LEAN_AND_MEAN
@@ -404,12 +406,9 @@ TEST_CASE("GUI: Screenshot returns valid image data", "[gui]") {
     int width = json_get_int(resp, "width");
     int height = json_get_int(resp, "height");
 
-    // Window = 320x240 LCD + emulator body. Width (490) is the fixed invariant;
-    // body height drifts with layout (660→680→714…), so assert a sane band
-    // instead of an exact pixel count that rots on every cosmetic body tweak.
-    REQUIRE(width == 490);
-    REQUIRE(height >= 600);
-    REQUIRE(height <= 900);
+    // The whole window: the device's front with the controls round it
+    REQUIRE(width == emu_front::WIN_W);
+    REQUIRE(height == emu_front::WIN_H);
 
     std::string format = json_get_string(resp, "format");
     REQUIRE(format == "png");  // RemoteControl now encodes PNG (was BMP)
@@ -533,7 +532,6 @@ TEST_CASE("GUI: Screenshot changes after pad press", "[gui]") {
 TEST_CASE("GUI: Launch app by clicking its launcher icon", "[gui]") {
     // The launcher shows app icons in the LCD area (320x240, offset in emulator window)
     // Exact positions depend on theme/layout — we click roughly where the first app tile is
-    // LCD area in emulator: x=85..405, y=39..279 (320x240 LCD)
     // First app tile is roughly at LCD center-ish
 
     // Take screenshot before click
@@ -541,8 +539,8 @@ TEST_CASE("GUI: Launch app by clicking its launcher icon", "[gui]") {
     std::string data1 = json_get_string(shot1, "data");
 
     // Click on approximate first app tile position in the launcher grid
-    // Launcher grid typically starts below status bar (~y=70 in LCD, +39 offset = ~109 in window)
-    g_client.click(170, 150);
+    // A point of the grid below the top bar, from the panel's corner
+    g_client.click(emu_front::LCD_X + 85, emu_front::LCD_Y + 92);
     g_client.waitFrames(10); // Give app time to load
 
     // Take screenshot after click
