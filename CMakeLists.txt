@@ -381,6 +381,7 @@ set(PC_STUB_SOURCES
     src/pc_stubs/PcHttpClient.cpp
     src/pc_stubs/GuiThread.cpp
     src/pc_stubs/ShutdownSignals.cpp
+    src/pc_stubs/CrashHandler.cpp
     src/pc_stubs/PcSubprocess.cpp
 )
 if(NOT EMSCRIPTEN)

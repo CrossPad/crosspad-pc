@@ -29,7 +29,9 @@
 #include "remote/RemoteControl.hpp"
 #include "crosspad-gui/components/touch_gesture.h"
 #include "pc_stubs/GuiThread.hpp"
+#include "pc_stubs/CrashHandler.hpp"
 #include "pc_stubs/ShutdownSignals.hpp"
+#include "pc_stubs/pc_platform.h"
 
 #include "crosspad/app/AppVersions.hpp"
 
@@ -202,6 +204,7 @@ int main(int argc, char** argv)
 
     // Before the first thread: every thread inherits the mask it leaves.
     pc_install_shutdown_signals();
+    pc_install_crash_handler((pc_platform_resolve_profile_dir() + "/crash.log").c_str());
 #endif
 
     if (xTaskCreate(lvgl_task, "LVGL", 8192, NULL, 1, NULL) != pdPASS) {
