@@ -2297,6 +2297,19 @@ void crosspad_app_go_home()
     LoadMainScreen(s_lcdContainer);
 }
 
+void crosspad_app_rebuild_ui()
+{
+    if (!s_booted) return;
+    // Built at the old UI scale: the styles, the main screen and the app in
+    // front are made again at the new one.
+    auto& orch = crosspad_gui::AppOrchestrator::getInstance();
+    std::string running;
+    if (auto* app = orch.getRunningApp()) running = app->getName();
+    initStyles();
+    LoadMainScreen(s_lcdContainer);
+    if (!running.empty()) crosspad_app_start(running.c_str());
+}
+
 void crosspad_app_refresh_apps()
 {
     crosspad_gui::AppOrchestrator::getInstance().populateApps(app_c);
