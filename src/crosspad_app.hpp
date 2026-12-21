@@ -35,6 +35,19 @@ bool crosspad_app_tick();
 void crosspad_app_set_lcd_only(bool on);
 bool crosspad_app_lcd_only();
 
+/**
+ * @brief --fullscreen: the LCD alone over the whole monitor (implies lcd-only).
+ *        Its display is 16:9 (480x270, CROSSPAD_FULLSCREEN_RES) unless the
+ *        saved "force 4:3" preference asks for the board's 320x240.
+ */
+void crosspad_app_set_fullscreen(bool on);
+bool crosspad_app_fullscreen();
+/// The saved "force 4:3" (device_preferences.json, fullscreen_4x3); readable
+/// before the display is made.
+bool crosspad_app_fullscreen_4x3();
+/// Saves it; in a fullscreen run the simulator restarts to apply it.
+void crosspad_app_set_fullscreen_4x3(bool on);
+
 /** The container apps are started in (the launcher's app area). */
 lv_obj_t* crosspad_app_container();
 

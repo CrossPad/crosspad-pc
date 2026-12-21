@@ -33,6 +33,9 @@ namespace pc_fw {
 
 namespace {
 
+/* The command line after the program's name, for restartSelf(). */
+std::vector<std::string> s_args;
+
 constexpr const char* kProject = "crosspad-pc";
 constexpr const char* kSlotArg = "--fw-slot=";
 constexpr const char* kRecoveryArg = "--recovery";
@@ -368,6 +371,7 @@ ImageDesc ownDesc() {
 }
 
 void parseArgs(int argc, char** argv) {
+    s_args.assign(argv + 1, argv + argc);
     for (int i = 1; i < argc; ++i) {
         if (std::strncmp(argv[i], kSlotArg, std::strlen(kSlotArg)) == 0) {
             const char c = argv[i][std::strlen(kSlotArg)];
@@ -587,5 +591,19 @@ bool installAndSwitch(const std::string& pkg, bool allowUnknownBuild) {
 }
 
 bool switchToOther(bool clearRollback) { return switchTo(other(s_running), clearRollback, false); }
+
+bool restartSelf() {
+    std::vector<std::string> argv{PcUpdater::getCurrentExePath()};
+    argv.insert(argv.end(), s_args.begin(), s_args.end());
+    shareAssets();
+    if (!launch(argv)) {
+        std::printf("[Firmware] could not restart %s\n", argv[0].c_str());
+        return false;
+    }
+    std::printf("[Firmware] restarting\n");
+    std::fflush(stdout);
+    crosspad_app_shutdown();
+    std::_Exit(0);
+}
 
 } // namespace pc_fw

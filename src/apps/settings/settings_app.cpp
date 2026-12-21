@@ -7,6 +7,7 @@
 #include "crosspad-gui/platform/IGuiPlatform.h"
 #include "crosspad/settings/CrosspadSettings.hpp"
 #include "pc_stubs/pc_platform.h"
+#include "crosspad_app.hpp"
 #include <cstdio>
 
 #ifdef USE_BLE
@@ -62,6 +63,48 @@ static void cat_build_usb(lv_obj_t* parent, lv_group_t* group) {
     // Info label
     lv_obj_t* info = lv_label_create(parent);
     lv_label_set_text(info, "Detect CrossPad by USB VID:PID\n(0x303A:0x1001) and auto-connect");
+    lv_obj_set_style_text_font(info, &lv_font_montserrat_10, 0);
+    lv_obj_set_style_text_color(info, lv_color_hex(0x888888), 0);
+    lv_obj_set_width(info, LV_PCT(100));
+}
+
+/* ── PC-specific settings: the window ────────────────────────────────── */
+
+static void onForce4x3Changed(lv_event_t* e) {
+    lv_obj_t* sw = (lv_obj_t*)lv_event_get_target(e);
+    /* In a fullscreen run this restarts the simulator and does not return. */
+    crosspad_app_set_fullscreen_4x3(lv_obj_has_state(sw, LV_STATE_CHECKED));
+}
+
+static void cat_build_window(lv_obj_t* parent, lv_group_t* group) {
+    (void)group;
+    crosspad_gui::settings_section_header(parent, "Window");
+
+    lv_obj_t* row = lv_obj_create(parent);
+    lv_obj_set_size(row, LV_PCT(100), LV_SIZE_CONTENT);
+    lv_obj_set_style_bg_opa(row, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_border_width(row, 0, 0);
+    lv_obj_set_style_pad_ver(row, 2, 0);
+    lv_obj_set_style_pad_hor(row, 0, 0);
+    lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(row, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_remove_flag(row, LV_OBJ_FLAG_SCROLLABLE);
+
+    lv_obj_t* lbl = lv_label_create(row);
+    lv_label_set_text(lbl, "Fullscreen: force 4:3");
+    lv_obj_set_style_text_font(lbl, &lv_font_montserrat_12, 0);
+    lv_obj_set_style_text_color(lbl, lv_color_hex(0xDDDDDD), 0);
+    lv_obj_set_flex_grow(lbl, 1);
+
+    lv_obj_t* sw = lv_switch_create(row);
+    lv_obj_set_size(sw, 40, 20);
+    if (crosspad_app_fullscreen_4x3()) lv_obj_add_state(sw, LV_STATE_CHECKED);
+    lv_obj_add_event_cb(sw, onForce4x3Changed, LV_EVENT_VALUE_CHANGED, nullptr);
+
+    lv_obj_t* info = lv_label_create(parent);
+    lv_label_set_text(info, crosspad_app_fullscreen()
+        ? "The board's 320x240 instead of 16:9.\nThe simulator restarts to apply it."
+        : "The board's 320x240 instead of 16:9\nwhen started with --fullscreen.");
     lv_obj_set_style_text_font(info, &lv_font_montserrat_10, 0);
     lv_obj_set_style_text_color(info, lv_color_hex(0x888888), 0);
     lv_obj_set_width(info, LV_PCT(100));
@@ -219,6 +262,7 @@ lv_obj_t * lv_CreateSettings(lv_obj_t * parent, App * a) {
 
     // Register PC-specific settings categories
     crosspad_gui::settings_ui_clear_extra_categories();
+    crosspad_gui::settings_ui_add_category({"Window", LV_SYMBOL_IMAGE, cat_build_window});
     crosspad_gui::settings_ui_add_category({"USB / UART", LV_SYMBOL_USB, cat_build_usb});
 #ifdef USE_BLE
     register_ble_category();

@@ -67,11 +67,14 @@ void vApplicationTickHook(void) {}
 
 // --fullscreen: --lcd, the panel scaled over the whole monitor (hal.h).
 // Its display is 16:9, 480x270 unless CROSSPAD_FULLSCREEN_RES=<w>x<h> says
-// otherwise: 4x on a 1920x1080 monitor, every pixel a 4x4 square.
-static bool s_fullscreen = false;
-
+// otherwise: 4x on a 1920x1080 monitor, every pixel a 4x4 square. Settings'
+// "force 4:3" makes it the board's 320x240 (4x, 1280x960, bars all round).
 static void fullscreen_res(int32_t* w, int32_t* h)
 {
+    if (crosspad_app_fullscreen_4x3()) {
+        *w = Stm32EmuWindow::LCD_W; *h = Stm32EmuWindow::LCD_H;
+        return;
+    }
     *w = 480; *h = 270;
     const char* env = getenv("CROSSPAD_FULLSCREEN_RES");
     int ew = 0, eh = 0;
@@ -92,7 +95,7 @@ static void lvgl_task(void* pvParameters)
     pc_gui::bindThread();
     // --lcd: the display is the board's LCD and nothing else (crosspad_app.hpp).
     lv_display_t* disp;
-    if (s_fullscreen) {
+    if (crosspad_app_fullscreen()) {
         int32_t fw, fh;
         fullscreen_res(&fw, &fh);
         disp = sdl_hal_init(fw, fh);
@@ -101,7 +104,7 @@ static void lvgl_task(void* pvParameters)
             ? sdl_hal_init(Stm32EmuWindow::LCD_W, Stm32EmuWindow::LCD_H)
             : sdl_hal_init(Stm32EmuWindow::WIN_W, Stm32EmuWindow::WIN_H);
     }
-    if (s_fullscreen) sdl_hal_fullscreen(disp);
+    if (crosspad_app_fullscreen()) sdl_hal_fullscreen(disp);
     crosspad_app_init();
 #ifdef __EMSCRIPTEN__
     // The page's side door (src/wasm/wasm_bridge.cpp): its clock, the board's
@@ -173,10 +176,7 @@ int main(int argc, char** argv)
     for (int i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--lcd") == 0) crosspad_app_set_lcd_only(true);
 #ifndef __EMSCRIPTEN__
-        if (std::strcmp(argv[i], "--fullscreen") == 0) {
-            crosspad_app_set_lcd_only(true);
-            s_fullscreen = true;
-        }
+        if (std::strcmp(argv[i], "--fullscreen") == 0) crosspad_app_set_fullscreen(true);
 #endif
     }
 

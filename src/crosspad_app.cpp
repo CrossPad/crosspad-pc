@@ -142,6 +142,10 @@ static bool s_lcdOnly = false;
 
 void crosspad_app_set_lcd_only(bool on) { s_lcdOnly = on; }
 bool crosspad_app_lcd_only() { return s_lcdOnly; }
+
+static bool s_fullscreen = false;
+void crosspad_app_set_fullscreen(bool on) { s_fullscreen = on; if (on) s_lcdOnly = true; }
+bool crosspad_app_fullscreen() { return s_fullscreen; }
 lv_obj_t* crosspad_app_container() { return app_c; }
 
 // Central MIDI router — distributes pad output to USB + BLE + STM32
@@ -240,6 +244,8 @@ struct DevicePreferences {
     // which a fresh mixer does not route to any output, so a new user would
     // hear their desktop go quiet the moment the simulator starts.
     bool        pwTakeoverDefault = false;
+    // --fullscreen at the board's 320x240 instead of 16:9.
+    bool        fullscreen4x3 = false;
     // Sink name to restore on shutdown. Non-empty at startup means the previous
     // run died before restoring — used for crash recovery, not the live default.
     std::string pwPrevDefaultSink;
@@ -263,8 +269,9 @@ static void setDevicePrefs(F&& change) {
 }
 
 static std::string getDevicePrefsPath() {
-    const char* dir = pc_platform_get_profile_dir();
-    return std::string(dir) + "/device_preferences.json";
+    /* Resolved, not the store's: the fullscreen's 4:3 is read before the
+     * store is set up (crosspad_app_fullscreen_4x3()). The same directory. */
+    return pc_platform_resolve_profile_dir() + "/device_preferences.json";
 }
 
 static std::string getMixerStatePath() {
@@ -301,6 +308,7 @@ static void loadDevicePrefs() {
     if (doc["ble_device"].is<const char*>()) s_devicePrefs.bleDevice  = doc["ble_device"].as<const char*>();
     if (doc["ble_mode"].is<uint8_t>())       s_devicePrefs.bleMode    = doc["ble_mode"].as<uint8_t>();
     if (doc["pw_takeover_default"].is<bool>()) s_devicePrefs.pwTakeoverDefault = doc["pw_takeover_default"].as<bool>();
+    if (doc["fullscreen_4x3"].is<bool>()) s_devicePrefs.fullscreen4x3 = doc["fullscreen_4x3"].as<bool>();
     if (doc["pw_prev_default_sink"].is<const char*>()) s_devicePrefs.pwPrevDefaultSink = doc["pw_prev_default_sink"].as<const char*>();
 
     printf("[DevPrefs] Loaded: out1='%s' out2='%s' in1='%s' in2='%s' midiOut='%s' midiIn='%s' sd='%s' uart='%s@%u'\n",
@@ -329,6 +337,7 @@ static void saveDevicePrefs() {
     doc["ble_device"]  = s_devicePrefs.bleDevice;
     doc["ble_mode"]    = s_devicePrefs.bleMode;
     doc["pw_takeover_default"]  = s_devicePrefs.pwTakeoverDefault;
+    doc["fullscreen_4x3"]       = s_devicePrefs.fullscreen4x3;
     doc["pw_prev_default_sink"] = s_devicePrefs.pwPrevDefaultSink;
 
     // Beside it, then over it: a process killed mid-write leaves the old file.
@@ -352,6 +361,23 @@ static void saveDevicePrefs() {
         return;
     }
     printf("[DevPrefs] Saved to %s\n", path.c_str());
+}
+
+bool crosspad_app_fullscreen_4x3() {
+    /* Asked before the display is made, so before crosspad_app_init() reads
+     * the preferences: read them here the first time. */
+    static bool loaded = false;
+    std::lock_guard<std::recursive_mutex> lock(s_prefsMutex);
+    if (!loaded) { loadDevicePrefs(); loaded = true; }
+    return s_devicePrefs.fullscreen4x3;
+}
+
+void crosspad_app_set_fullscreen_4x3(bool on) {
+    setDevicePrefs([on](DevicePreferences& p) { p.fullscreen4x3 = on; });
+    saveDevicePrefs();
+#ifndef __EMSCRIPTEN__
+    if (s_fullscreen) pc_fw::restartSelf();
+#endif
 }
 
 /* ── Audio/MIDI device enumeration helpers ───────────────────────────── */

@@ -39,6 +39,7 @@
 
 // Where the LCD sits inside the window — one copy, shared with the layout
 #include "stm32_emu/Stm32EmuWindow.hpp"
+#include "crosspad_app.hpp"
 
 // crosspad-core
 #include "crosspad/pad/PadManager.hpp"
@@ -230,6 +231,53 @@ static std::atomic<int> s_clients{0};
  * the crop made it likelier. LVGL's DIRECT-mode buffer always holds the whole
  * latest frame. The capture is in window pixels (the layout times the SDL
  * zoom), so the framebuffer is sampled nearest-neighbour at that scale. */
+/* Where the panel is on the display, in LVGL units: inside the device body,
+ * or with --lcd / --fullscreen the whole display (480x270 in a 16:9
+ * fullscreen). */
+static int panel_x() { return crosspad_app_lcd_only() ? 0 : Stm32EmuWindow::LCD_X; }
+static int panel_y() { return crosspad_app_lcd_only() ? 0 : Stm32EmuWindow::LCD_Y; }
+static int panel_w() {
+    return crosspad_app_lcd_only() ? (int)lv_display_get_horizontal_resolution(s_disp)
+                                   : Stm32EmuWindow::LCD_W;
+}
+static int panel_h() {
+    return crosspad_app_lcd_only() ? (int)lv_display_get_vertical_resolution(s_disp)
+                                   : Stm32EmuWindow::LCD_H;
+}
+
+/* A display point as an SDL window point, the way a pushed mouse event must
+ * carry it: times the zoom, or through the renderer's logical size when the
+ * fullscreen letterboxes the display (its event watch maps it back). */
+static bool logical_scaled(SDL_Renderer** ren) {
+    *ren = (SDL_Renderer*)lv_sdl_window_get_renderer(s_disp);
+    int lw = 0, lh = 0;
+    if (*ren) SDL_RenderGetLogicalSize(*ren, &lw, &lh);
+    return lw > 0;
+}
+static void display_to_window(int lx, int ly, int& wx, int& wy) {
+    SDL_Renderer* ren;
+    if (logical_scaled(&ren)) {
+        SDL_RenderLogicalToWindow(ren, (float)lx, (float)ly, &wx, &wy);
+        return;
+    }
+    const float zoom = lv_sdl_window_get_zoom(s_disp);
+    wx = (int)(lx * zoom);
+    wy = (int)(ly * zoom);
+}
+static void window_to_display(int wx, int wy, int& lx, int& ly) {
+    SDL_Renderer* ren;
+    if (logical_scaled(&ren)) {
+        float fx, fy;
+        SDL_RenderWindowToLogical(ren, wx, wy, &fx, &fy);
+        lx = (int)fx;
+        ly = (int)fy;
+        return;
+    }
+    const float zoom = lv_sdl_window_get_zoom(s_disp);
+    lx = (int)(wx / zoom);
+    ly = (int)(wy / zoom);
+}
+
 static bool read_framebuffer(float zoom, const SDL_Rect* rect, int w, int h, uint8_t* bgra) {
     if (zoom <= 0.f) return false;
     lv_refr_now(s_disp);
@@ -291,11 +339,14 @@ static std::string handle_screenshot(const std::string& json = "") {
     // by the SDL zoom (HiDPI), so the panel rectangle is scaled, and the reply
     // says where the panel is in the returned image so a caller can convert a
     // pixel it sees into an LCD coordinate without knowing the layout.
-    const float zoom = lv_sdl_window_get_zoom(s_disp);
-    lcdRect = { (int)(Stm32EmuWindow::LCD_X * zoom), (int)(Stm32EmuWindow::LCD_Y * zoom),
-                (int)(Stm32EmuWindow::LCD_W * zoom), (int)(Stm32EmuWindow::LCD_H * zoom) };
+    /* With --lcd / --fullscreen the display is the panel: the capture is the
+     * display at its own resolution, whatever the window is scaled to. */
+    const bool panelOnly = crosspad_app_lcd_only();
+    const float zoom = panelOnly ? 1.f : lv_sdl_window_get_zoom(s_disp);
+    lcdRect = { (int)(panel_x() * zoom), (int)(panel_y() * zoom),
+                (int)(panel_w() * zoom), (int)(panel_h() * zoom) };
 
-    if (lcdOnly) {
+    if (lcdOnly || panelOnly) {
         captureRect = &lcdRect;
         w = lcdRect.w;
         h = lcdRect.h;
@@ -312,6 +363,10 @@ static std::string handle_screenshot(const std::string& json = "") {
     // BGRA, the byte order the PNG conversion below expects.
     std::vector<uint8_t> pixels((size_t)w * h * 4);
     if (!read_framebuffer(zoom, captureRect, w, h, pixels.data())) {
+        if (panelOnly) {
+            return "{" + json_bool("ok", false) + "," +
+                   json_string("error", "display buffer not readable") + "}";
+        }
         // The LVGL buffer is not in a format we read; fall back to the window.
         if (SDL_RenderReadPixels(renderer, captureRect, SDL_PIXELFORMAT_ARGB8888,
                                  pixels.data(), w * 4) != 0) {
@@ -388,21 +443,19 @@ static std::string handle_click(const std::string& json) {
 
     // LVGL coordinates are the layout's; SDL event coordinates are those times
     // the window zoom, which is what the mouse driver in hal.c divides by.
-    const float zoom = lv_sdl_window_get_zoom(s_disp);
     int lx, ly;
     if (space == "lcd") {
-        lx = x + Stm32EmuWindow::LCD_X;
-        ly = y + Stm32EmuWindow::LCD_Y;
+        lx = x + panel_x();
+        ly = y + panel_y();
     } else {
-        lx = (int)(x / zoom);
-        ly = (int)(y / zoom);
+        window_to_display(x, y, lx, ly);
     }
-    const int wx = (int)(lx * zoom);
-    const int wy = (int)(ly * zoom);
-    const int lcdX = lx - Stm32EmuWindow::LCD_X;
-    const int lcdY = ly - Stm32EmuWindow::LCD_Y;
-    const bool inLcd = lcdX >= 0 && lcdX < Stm32EmuWindow::LCD_W &&
-                       lcdY >= 0 && lcdY < Stm32EmuWindow::LCD_H;
+    int wx, wy;
+    display_to_window(lx, ly, wx, wy);
+    const int lcdX = lx - panel_x();
+    const int lcdY = ly - panel_y();
+    const bool inLcd = lcdX >= 0 && lcdX < panel_w() &&
+                       lcdY >= 0 && lcdY < panel_h();
 
     // What LVGL will deliver the press to — the same search the indev does —
     // so a click on empty background is distinguishable from one on a widget.
@@ -414,8 +467,8 @@ static std::string handle_click(const std::string& json) {
         lv_area_t a;
         lv_obj_get_coords(hit, &a);
         hitJson = "{" + json_string("class", (cls && cls->name) ? cls->name : "?") + "," +
-                  json_int("x", a.x1 - Stm32EmuWindow::LCD_X) + "," +
-                  json_int("y", a.y1 - Stm32EmuWindow::LCD_Y) + "," +
+                  json_int("x", a.x1 - panel_x()) + "," +
+                  json_int("y", a.y1 - panel_y()) + "," +
                   json_int("w", lv_area_get_width(&a)) + "," +
                   json_int("h", lv_area_get_height(&a)) + "}";
     }
@@ -545,11 +598,9 @@ static std::string handle_drag(const std::string& json) {
     if (restMs < 0) restMs = 0;
     if (restMs > 5000) restMs = 5000;
 
-    const float zoom = lv_sdl_window_get_zoom(s_disp);
     auto toWindow = [&](int x, int y, int& wx, int& wy) {
         if (space == "lcd") {
-            wx = (int)((x + Stm32EmuWindow::LCD_X) * zoom);
-            wy = (int)((y + Stm32EmuWindow::LCD_Y) * zoom);
+            display_to_window(x + panel_x(), y + panel_y(), wx, wy);
         } else {
             wx = x;
             wy = y;
@@ -650,8 +701,8 @@ static std::string handle_top_bar() {
     lv_area_t fa = {};
     if (focused) lv_obj_get_coords(focused, &fa);
     return "{" + json_bool("ok", true) + "," +
-           "\"focus_at\":[" + std::to_string(fa.x1 - Stm32EmuWindow::LCD_X) + "," +
-           std::to_string(fa.y1 - Stm32EmuWindow::LCD_Y) + "]," +
+           "\"focus_at\":[" + std::to_string(fa.x1 - panel_x()) + "," +
+           std::to_string(fa.y1 - panel_y()) + "]," +
            json_bool("transport_shown", crosspad_gui::transportbar_shown()) + "," +
            json_int("row_scroll", crosspad_gui::transportbar_row_scroll()) + "," +
            json_bool("drawer_open", crosspad_gui::statusbar_drawer_is_open()) + "," +
