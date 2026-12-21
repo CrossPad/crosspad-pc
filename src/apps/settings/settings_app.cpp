@@ -1,6 +1,7 @@
 #if USE_LVGL
 
 #include "settings_app.h"
+#include "crosspad-gui/design/cp_scale.h"
 #include "crosspad/app/AppRegistrar.hpp"
 #include "crosspad-gui/components/app_icon.h"
 #include "crosspad-gui/components/settings_ui.h"
@@ -43,7 +44,7 @@ static void cat_build_usb(lv_obj_t* parent, lv_group_t* group) {
     lv_obj_set_size(row, LV_PCT(100), LV_SIZE_CONTENT);
     lv_obj_set_style_bg_opa(row, LV_OPA_TRANSP, 0);
     lv_obj_set_style_border_width(row, 0, 0);
-    lv_obj_set_style_pad_ver(row, 2, 0);
+    lv_obj_set_style_pad_ver(row, CP_S(2), 0);
     lv_obj_set_style_pad_hor(row, 0, 0);
     lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(row, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
@@ -56,7 +57,7 @@ static void cat_build_usb(lv_obj_t* parent, lv_group_t* group) {
     lv_obj_set_flex_grow(lbl, 1);
 
     lv_obj_t* sw = lv_switch_create(row);
-    lv_obj_set_size(sw, 40, 20);
+    lv_obj_set_size(sw, CP_S(40), CP_S(20));
     if (s_usbAutoconnect) lv_obj_add_state(sw, LV_STATE_CHECKED);
     lv_obj_add_event_cb(sw, onUsbAutoconnectChanged, LV_EVENT_VALUE_CHANGED, nullptr);
 
@@ -84,7 +85,7 @@ static void cat_build_window(lv_obj_t* parent, lv_group_t* group) {
     lv_obj_set_size(row, LV_PCT(100), LV_SIZE_CONTENT);
     lv_obj_set_style_bg_opa(row, LV_OPA_TRANSP, 0);
     lv_obj_set_style_border_width(row, 0, 0);
-    lv_obj_set_style_pad_ver(row, 2, 0);
+    lv_obj_set_style_pad_ver(row, CP_S(2), 0);
     lv_obj_set_style_pad_hor(row, 0, 0);
     lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(row, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
@@ -97,7 +98,7 @@ static void cat_build_window(lv_obj_t* parent, lv_group_t* group) {
     lv_obj_set_flex_grow(lbl, 1);
 
     lv_obj_t* sw = lv_switch_create(row);
-    lv_obj_set_size(sw, 40, 20);
+    lv_obj_set_size(sw, CP_S(40), CP_S(20));
     if (crosspad_app_fullscreen_4x3()) lv_obj_add_state(sw, LV_STATE_CHECKED);
     lv_obj_add_event_cb(sw, onForce4x3Changed, LV_EVENT_VALUE_CHANGED, nullptr);
 
@@ -241,7 +242,7 @@ lv_obj_t * lv_CreateSettings(lv_obj_t * parent, App * a) {
 
     // Main container
     lv_obj_t * container = lv_obj_create(parent);
-    lv_obj_set_size(container, lv_obj_get_content_width(parent), lv_obj_get_content_height(parent));
+    lv_obj_set_size(container, CP_S(cp_unscale(lv_obj_get_content_width(parent))), CP_S(cp_unscale(lv_obj_get_content_height(parent))));
     lv_obj_set_style_bg_color(container, lv_color_black(), 0);
     lv_obj_set_style_border_width(container, 0, 0);
     lv_obj_set_style_pad_all(container, 0, 0);
@@ -253,8 +254,8 @@ lv_obj_t * lv_CreateSettings(lv_obj_t * parent, App * a) {
     lv_obj_set_size(content, LV_PCT(100), LV_PCT(100));
     lv_obj_set_style_bg_color(content, lv_color_black(), 0);
     lv_obj_set_style_border_width(content, 0, 0);
-    lv_obj_set_style_pad_all(content, 6, 0);
-    lv_obj_set_style_pad_row(content, 4, 0);
+    lv_obj_set_style_pad_all(content, CP_S(6), 0);
+    lv_obj_set_style_pad_row(content, CP_S(4), 0);
     lv_obj_set_style_radius(content, 0, 0);
     lv_obj_set_flex_flow(content, LV_FLEX_FLOW_COLUMN);
     lv_obj_add_flag(content, LV_OBJ_FLAG_SCROLLABLE);

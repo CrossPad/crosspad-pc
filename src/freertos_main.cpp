@@ -20,6 +20,9 @@
 #include "hal/hal.h"
 #include "stm32_emu/Stm32EmuWindow.hpp"
 #include "crosspad_app.hpp"
+#ifdef CROSSPAD_HIRES
+#include "hires/PcHires.hpp"
+#endif
 #ifndef __EMSCRIPTEN__
 #include "fw/PcFirmware.hpp"
 #endif
@@ -95,6 +98,14 @@ static void lvgl_task(void* pvParameters)
     pc_gui::bindThread();
     // --lcd: the display is the board's LCD and nothing else (crosspad_app.hpp).
     lv_display_t* disp;
+#ifdef CROSSPAD_HIRES
+    if (crosspad_app_hires()) {
+        // The window's (or the monitor's) own pixels; 1280x720 to start with.
+        disp = sdl_hal_init(1280, 720);
+        sdl_hal_hires(disp, crosspad_app_fullscreen(), crosspad_app_fullscreen_4x3());
+        pc_hires_attach(disp);
+    } else
+#endif
     if (crosspad_app_fullscreen()) {
         int32_t fw, fh;
         fullscreen_res(&fw, &fh);
@@ -104,7 +115,7 @@ static void lvgl_task(void* pvParameters)
             ? sdl_hal_init(Stm32EmuWindow::LCD_W, Stm32EmuWindow::LCD_H)
             : sdl_hal_init(Stm32EmuWindow::WIN_W, Stm32EmuWindow::WIN_H);
     }
-    if (crosspad_app_fullscreen()) sdl_hal_fullscreen(disp);
+    if (crosspad_app_fullscreen() && !crosspad_app_hires()) sdl_hal_fullscreen(disp);
     crosspad_app_init();
 #ifdef __EMSCRIPTEN__
     // The page's side door (src/wasm/wasm_bridge.cpp): its clock, the board's
@@ -124,9 +135,11 @@ static void lvgl_task(void* pvParameters)
             crosspad_gui::SwipeConfig swipe;
             const int32_t lx = crosspad_app_lcd_only() ? 0 : Stm32EmuWindow::LCD_X;
             const int32_t ly = crosspad_app_lcd_only() ? 0 : Stm32EmuWindow::LCD_Y;
-            swipe.area = { lx, ly,
-                           lx + Stm32EmuWindow::LCD_W - 1,
-                           ly + Stm32EmuWindow::LCD_H - 1 };
+            const int32_t lw = crosspad_app_lcd_only()
+                ? lv_display_get_horizontal_resolution(disp) : Stm32EmuWindow::LCD_W;
+            const int32_t lh = crosspad_app_lcd_only()
+                ? lv_display_get_vertical_resolution(disp) : Stm32EmuWindow::LCD_H;
+            swipe.area = { lx, ly, lx + lw - 1, ly + lh - 1 };
             crosspad_gui::touch_gesture_attach(sdl_hal_get_mouse(), swipe);
 
             // Remote control server (TCP localhost:19840, or
@@ -177,6 +190,7 @@ int main(int argc, char** argv)
         if (std::strcmp(argv[i], "--lcd") == 0) crosspad_app_set_lcd_only(true);
 #ifndef __EMSCRIPTEN__
         if (std::strcmp(argv[i], "--fullscreen") == 0) crosspad_app_set_fullscreen(true);
+        if (std::strcmp(argv[i], "--hires") == 0) crosspad_app_set_hires(true);
 #endif
     }
 

@@ -68,7 +68,12 @@
 
 #if LV_USE_STDLIB_MALLOC == LV_STDLIB_BUILTIN
     /** Size of memory available for `lv_malloc()` in bytes (>= 2kB) */
-    #define LV_MEM_SIZE (1024 * 1024)
+    /* A layer as large as a 1920x1080 display is 8 MB (src/hires/). */
+    #ifdef __EMSCRIPTEN__
+        #define LV_MEM_SIZE (1024 * 1024)
+    #else
+        #define LV_MEM_SIZE (64 * 1024 * 1024)
+    #endif
 
     /** Size of the memory expand for `lv_malloc()` in bytes */
     #define LV_MEM_POOL_EXPAND_SIZE 0
@@ -652,6 +657,9 @@
 /* Montserrat fonts with ASCII range and some symbols using bpp = 4
  * https://fonts.google.com/specimen/Montserrat */
 #define LV_FONT_MONTSERRAT_8  0
+/* src/hires/PcHiresFonts.cpp defines these fonts itself and declares none of
+ * them, so it says CP_HIRES_FONT_DEFS before it includes LVGL. */
+#ifndef CP_HIRES_FONT_DEFS
 #define LV_FONT_MONTSERRAT_10 1
 #define LV_FONT_MONTSERRAT_12 1
 #define LV_FONT_MONTSERRAT_14 1
@@ -672,6 +680,7 @@
 #define LV_FONT_MONTSERRAT_44 1
 #define LV_FONT_MONTSERRAT_46 1
 #define LV_FONT_MONTSERRAT_48 1
+#endif
 
 /* Demonstrate special features */
 #define LV_FONT_MONTSERRAT_28_COMPRESSED    1

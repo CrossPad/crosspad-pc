@@ -146,6 +146,9 @@ bool crosspad_app_lcd_only() { return s_lcdOnly; }
 static bool s_fullscreen = false;
 void crosspad_app_set_fullscreen(bool on) { s_fullscreen = on; if (on) s_lcdOnly = true; }
 bool crosspad_app_fullscreen() { return s_fullscreen; }
+static bool s_hires = false;
+void crosspad_app_set_hires(bool on) { s_hires = on; if (on) s_lcdOnly = true; }
+bool crosspad_app_hires() { return s_hires; }
 lv_obj_t* crosspad_app_container() { return app_c; }
 
 // Central MIDI router — distributes pad output to USB + BLE + STM32

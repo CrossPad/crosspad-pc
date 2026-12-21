@@ -6,6 +6,7 @@
 #if USE_LVGL
 
 #include "UpdateApp.hpp"
+#include "crosspad-gui/design/cp_scale.h"
 #include "pc_stubs/PcApp.hpp"
 #include "pc_stubs/pc_platform.h"
 #include "updater/PcUpdater.hpp"
@@ -96,11 +97,11 @@ static void build_version_list()
         auto& rel = s_releases[i];
 
         lv_obj_t* row = lv_obj_create(s_versionListBox);
-        lv_obj_set_size(row, lv_pct(100), 28);
+        lv_obj_set_size(row, CP_S(lv_pct(100)), CP_S(28));
         lv_obj_set_style_bg_opa(row, LV_OPA_TRANSP, 0);
         lv_obj_set_style_border_width(row, 0, 0);
-        lv_obj_set_style_pad_all(row, 2, 0);
-        lv_obj_set_style_pad_column(row, 4, 0);
+        lv_obj_set_style_pad_all(row, CP_S(2), 0);
+        lv_obj_set_style_pad_column(row, CP_S(4), 0);
         lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
         lv_obj_set_flex_align(row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
         lv_obj_remove_flag(row, LV_OBJ_FLAG_SCROLLABLE);
@@ -124,8 +125,8 @@ static void build_version_list()
 
             // Action button
             lv_obj_t* btn = lv_button_create(row);
-            lv_obj_set_size(btn, 60, 22);
-            lv_obj_set_style_radius(btn, 3, 0);
+            lv_obj_set_size(btn, CP_S(60), CP_S(22));
+            lv_obj_set_style_radius(btn, CP_S(3), 0);
             lv_obj_set_style_shadow_width(btn, 0, 0);
             lv_obj_set_style_pad_all(btn, 0, 0);
 
@@ -392,7 +393,7 @@ static lv_obj_t* create_section_header(lv_obj_t* parent, const char* title)
     lv_label_set_text(lbl, buf);
     lv_obj_set_style_text_color(lbl, lv_color_hex(0x666688), 0);
     lv_obj_set_style_text_font(lbl, &lv_font_montserrat_10, 0);
-    lv_obj_set_width(lbl, lv_pct(100));
+    lv_obj_set_width(lbl, CP_S(lv_pct(100)));
     return lbl;
 }
 
@@ -404,12 +405,12 @@ lv_obj_t* Update_create(lv_obj_t* parent, App* a)
 
     /* Root container */
     lv_obj_t* cont = lv_obj_create(parent);
-    lv_obj_set_size(cont, lv_pct(100), lv_pct(100));
+    lv_obj_set_size(cont, CP_S(lv_pct(100)), CP_S(lv_pct(100)));
     lv_obj_set_style_bg_color(cont, lv_color_black(), 0);
     lv_obj_set_style_bg_opa(cont, LV_OPA_COVER, 0);
     lv_obj_set_style_border_width(cont, 0, 0);
-    lv_obj_set_style_pad_all(cont, 6, 0);
-    lv_obj_set_style_pad_row(cont, 3, 0);
+    lv_obj_set_style_pad_all(cont, CP_S(6), 0);
+    lv_obj_set_style_pad_row(cont, CP_S(3), 0);
     lv_obj_set_style_radius(cont, 0, 0);
     lv_obj_set_flex_flow(cont, LV_FLEX_FLOW_COLUMN);
     lv_obj_add_flag(cont, LV_OBJ_FLAG_SCROLLABLE);
@@ -417,7 +418,7 @@ lv_obj_t* Update_create(lv_obj_t* parent, App* a)
 
     /* ── Title bar ───────────────────────────────────────────── */
     lv_obj_t* titleBar = lv_obj_create(cont);
-    lv_obj_set_size(titleBar, lv_pct(100), 24);
+    lv_obj_set_size(titleBar, CP_S(lv_pct(100)), CP_S(24));
     lv_obj_set_style_bg_opa(titleBar, LV_OPA_TRANSP, 0);
     lv_obj_set_style_border_width(titleBar, 0, 0);
     lv_obj_set_style_pad_all(titleBar, 0, 0);
@@ -427,14 +428,14 @@ lv_obj_t* Update_create(lv_obj_t* parent, App* a)
     lv_label_set_text(titleLabel, "Update");
     lv_obj_set_style_text_color(titleLabel, lv_color_white(), 0);
     lv_obj_set_style_text_font(titleLabel, &lv_font_montserrat_14, 0);
-    lv_obj_align(titleLabel, LV_ALIGN_LEFT_MID, 4, 0);
+    lv_obj_align(titleLabel, LV_ALIGN_LEFT_MID, CP_S(4), 0);
 
     lv_obj_t* closeBtn = lv_button_create(titleBar);
-    lv_obj_set_size(closeBtn, 28, 20);
-    lv_obj_align(closeBtn, LV_ALIGN_RIGHT_MID, -2, 0);
+    lv_obj_set_size(closeBtn, CP_S(28), CP_S(20));
+    lv_obj_align(closeBtn, LV_ALIGN_RIGHT_MID, CP_S(-2), 0);
     lv_obj_set_style_bg_color(closeBtn, lv_color_hex(0x662222), 0);
     lv_obj_set_style_bg_color(closeBtn, lv_color_hex(0xAA3333), LV_STATE_PRESSED);
-    lv_obj_set_style_radius(closeBtn, 4, 0);
+    lv_obj_set_style_radius(closeBtn, CP_S(4), 0);
     lv_obj_set_style_shadow_width(closeBtn, 0, 0);
     lv_obj_t* closeLbl = lv_label_create(closeBtn);
     lv_label_set_text(closeLbl, "X");
@@ -448,7 +449,7 @@ lv_obj_t* Update_create(lv_obj_t* parent, App* a)
     s_versionLabel = lv_label_create(cont);
     lv_obj_set_style_text_font(s_versionLabel, &lv_font_montserrat_10, 0);
     lv_obj_set_style_text_color(s_versionLabel, lv_color_hex(0xBBBBBB), 0);
-    lv_obj_set_width(s_versionLabel, lv_pct(100));
+    lv_obj_set_width(s_versionLabel, CP_S(lv_pct(100)));
     {
         static char verBuf[128];
         snprintf(verBuf, sizeof(verBuf), "PC: v%s  Core: v%s  GUI: v%s",
@@ -458,7 +459,7 @@ lv_obj_t* Update_create(lv_obj_t* parent, App* a)
 
     // Auto-check toggle row
     lv_obj_t* autoRow = lv_obj_create(cont);
-    lv_obj_set_size(autoRow, lv_pct(100), 24);
+    lv_obj_set_size(autoRow, CP_S(lv_pct(100)), CP_S(24));
     lv_obj_set_style_bg_opa(autoRow, LV_OPA_TRANSP, 0);
     lv_obj_set_style_border_width(autoRow, 0, 0);
     lv_obj_set_style_pad_all(autoRow, 0, 0);
@@ -471,8 +472,8 @@ lv_obj_t* Update_create(lv_obj_t* parent, App* a)
     lv_obj_align(autoLbl, LV_ALIGN_LEFT_MID, 0, 0);
 
     lv_obj_t* autoSwitch = lv_switch_create(autoRow);
-    lv_obj_set_size(autoSwitch, 36, 18);
-    lv_obj_align(autoSwitch, LV_ALIGN_RIGHT_MID, -2, 0);
+    lv_obj_set_size(autoSwitch, CP_S(36), CP_S(18));
+    lv_obj_align(autoSwitch, LV_ALIGN_RIGHT_MID, CP_S(-2), 0);
     if (pc_platform_get_auto_check_updates()) {
         lv_obj_add_state(autoSwitch, LV_STATE_CHECKED);
     }
@@ -483,7 +484,7 @@ lv_obj_t* Update_create(lv_obj_t* parent, App* a)
 
     // Show pre-releases toggle row
     lv_obj_t* preRow = lv_obj_create(cont);
-    lv_obj_set_size(preRow, lv_pct(100), 24);
+    lv_obj_set_size(preRow, CP_S(lv_pct(100)), CP_S(24));
     lv_obj_set_style_bg_opa(preRow, LV_OPA_TRANSP, 0);
     lv_obj_set_style_border_width(preRow, 0, 0);
     lv_obj_set_style_pad_all(preRow, 0, 0);
@@ -496,8 +497,8 @@ lv_obj_t* Update_create(lv_obj_t* parent, App* a)
     lv_obj_align(preLbl, LV_ALIGN_LEFT_MID, 0, 0);
 
     lv_obj_t* preSwitch = lv_switch_create(preRow);
-    lv_obj_set_size(preSwitch, 36, 18);
-    lv_obj_align(preSwitch, LV_ALIGN_RIGHT_MID, -2, 0);
+    lv_obj_set_size(preSwitch, CP_S(36), CP_S(18));
+    lv_obj_align(preSwitch, LV_ALIGN_RIGHT_MID, CP_S(-2), 0);
     if (pc_platform_get_show_prereleases()) {
         lv_obj_add_state(preSwitch, LV_STATE_CHECKED);
     }
@@ -510,24 +511,24 @@ lv_obj_t* Update_create(lv_obj_t* parent, App* a)
     s_latestLabel = lv_label_create(cont);
     lv_obj_set_style_text_font(s_latestLabel, &lv_font_montserrat_10, 0);
     lv_obj_set_style_text_color(s_latestLabel, lv_color_hex(0x888888), 0);
-    lv_obj_set_width(s_latestLabel, lv_pct(100));
+    lv_obj_set_width(s_latestLabel, CP_S(lv_pct(100)));
     lv_label_set_text(s_latestLabel, "Latest: (not checked)");
 
     // Button row
     lv_obj_t* btnRow = lv_obj_create(cont);
-    lv_obj_set_size(btnRow, lv_pct(100), 30);
+    lv_obj_set_size(btnRow, CP_S(lv_pct(100)), CP_S(30));
     lv_obj_set_style_bg_opa(btnRow, LV_OPA_TRANSP, 0);
     lv_obj_set_style_border_width(btnRow, 0, 0);
     lv_obj_set_style_pad_all(btnRow, 0, 0);
-    lv_obj_set_style_pad_column(btnRow, 6, 0);
+    lv_obj_set_style_pad_column(btnRow, CP_S(6), 0);
     lv_obj_set_flex_flow(btnRow, LV_FLEX_FLOW_ROW);
     lv_obj_remove_flag(btnRow, LV_OBJ_FLAG_SCROLLABLE);
 
     s_checkBtn = lv_button_create(btnRow);
-    lv_obj_set_size(s_checkBtn, 130, 26);
+    lv_obj_set_size(s_checkBtn, CP_S(130), CP_S(26));
     lv_obj_set_style_bg_color(s_checkBtn, lv_color_hex(0x225588), 0);
     lv_obj_set_style_bg_color(s_checkBtn, lv_color_hex(0x3377AA), LV_STATE_PRESSED);
-    lv_obj_set_style_radius(s_checkBtn, 4, 0);
+    lv_obj_set_style_radius(s_checkBtn, CP_S(4), 0);
     lv_obj_set_style_shadow_width(s_checkBtn, 0, 0);
     lv_obj_t* checkLbl = lv_label_create(s_checkBtn);
     lv_label_set_text(checkLbl, "Check for Updates");
@@ -536,10 +537,10 @@ lv_obj_t* Update_create(lv_obj_t* parent, App* a)
     lv_obj_add_event_cb(s_checkBtn, on_check_update_clicked, LV_EVENT_CLICKED, nullptr);
 
     s_downloadBtn = lv_button_create(btnRow);
-    lv_obj_set_size(s_downloadBtn, 130, 26);
+    lv_obj_set_size(s_downloadBtn, CP_S(130), CP_S(26));
     lv_obj_set_style_bg_color(s_downloadBtn, lv_color_hex(0x226622), 0);
     lv_obj_set_style_bg_color(s_downloadBtn, lv_color_hex(0x338833), LV_STATE_PRESSED);
-    lv_obj_set_style_radius(s_downloadBtn, 4, 0);
+    lv_obj_set_style_radius(s_downloadBtn, CP_S(4), 0);
     lv_obj_set_style_shadow_width(s_downloadBtn, 0, 0);
     lv_obj_t* dlLbl = lv_label_create(s_downloadBtn);
     lv_label_set_text(dlLbl, "Download & Install");
@@ -550,20 +551,20 @@ lv_obj_t* Update_create(lv_obj_t* parent, App* a)
 
     // Progress bar
     s_progressBar = lv_bar_create(cont);
-    lv_obj_set_size(s_progressBar, lv_pct(100), 10);
+    lv_obj_set_size(s_progressBar, CP_S(lv_pct(100)), CP_S(10));
     lv_bar_set_range(s_progressBar, 0, 100);
     lv_bar_set_value(s_progressBar, 0, LV_ANIM_OFF);
     lv_obj_set_style_bg_color(s_progressBar, lv_color_hex(0x333333), 0);
     lv_obj_set_style_bg_color(s_progressBar, lv_color_hex(0x2288AA), LV_PART_INDICATOR);
-    lv_obj_set_style_radius(s_progressBar, 3, 0);
-    lv_obj_set_style_radius(s_progressBar, 3, LV_PART_INDICATOR);
+    lv_obj_set_style_radius(s_progressBar, CP_S(3), 0);
+    lv_obj_set_style_radius(s_progressBar, CP_S(3), LV_PART_INDICATOR);
     lv_obj_add_flag(s_progressBar, LV_OBJ_FLAG_HIDDEN);
 
     // Status label
     s_updateStatusLabel = lv_label_create(cont);
     lv_obj_set_style_text_font(s_updateStatusLabel, &lv_font_montserrat_10, 0);
     lv_obj_set_style_text_color(s_updateStatusLabel, lv_color_hex(0xCCCCCC), 0);
-    lv_obj_set_width(s_updateStatusLabel, lv_pct(100));
+    lv_obj_set_width(s_updateStatusLabel, CP_S(lv_pct(100)));
     lv_label_set_long_mode(s_updateStatusLabel, LV_LABEL_LONG_WRAP);
     lv_label_set_text(s_updateStatusLabel, "");
 
@@ -571,14 +572,14 @@ lv_obj_t* Update_create(lv_obj_t* parent, App* a)
     create_section_header(cont, "Release Notes");
 
     s_releaseNotesBox = lv_obj_create(cont);
-    lv_obj_set_size(s_releaseNotesBox, lv_pct(100), 80);
+    lv_obj_set_size(s_releaseNotesBox, CP_S(lv_pct(100)), CP_S(80));
     lv_obj_set_style_bg_color(s_releaseNotesBox, lv_color_hex(0x111111), 0);
     lv_obj_set_style_bg_opa(s_releaseNotesBox, LV_OPA_COVER, 0);
-    lv_obj_set_style_border_width(s_releaseNotesBox, 1, 0);
+    lv_obj_set_style_border_width(s_releaseNotesBox, CP_S(1), 0);
     lv_obj_set_style_border_color(s_releaseNotesBox, lv_color_hex(0x333333), 0);
-    lv_obj_set_style_pad_all(s_releaseNotesBox, 4, 0);
-    lv_obj_set_style_pad_row(s_releaseNotesBox, 2, 0);
-    lv_obj_set_style_radius(s_releaseNotesBox, 4, 0);
+    lv_obj_set_style_pad_all(s_releaseNotesBox, CP_S(4), 0);
+    lv_obj_set_style_pad_row(s_releaseNotesBox, CP_S(2), 0);
+    lv_obj_set_style_radius(s_releaseNotesBox, CP_S(4), 0);
     lv_obj_set_flex_flow(s_releaseNotesBox, LV_FLEX_FLOW_COLUMN);
     lv_obj_add_flag(s_releaseNotesBox, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_set_scrollbar_mode(s_releaseNotesBox, LV_SCROLLBAR_MODE_AUTO);
@@ -587,14 +588,14 @@ lv_obj_t* Update_create(lv_obj_t* parent, App* a)
     create_section_header(cont, "Available Versions");
 
     s_versionListBox = lv_obj_create(cont);
-    lv_obj_set_size(s_versionListBox, lv_pct(100), 80);
+    lv_obj_set_size(s_versionListBox, CP_S(lv_pct(100)), CP_S(80));
     lv_obj_set_style_bg_color(s_versionListBox, lv_color_hex(0x111111), 0);
     lv_obj_set_style_bg_opa(s_versionListBox, LV_OPA_COVER, 0);
-    lv_obj_set_style_border_width(s_versionListBox, 1, 0);
+    lv_obj_set_style_border_width(s_versionListBox, CP_S(1), 0);
     lv_obj_set_style_border_color(s_versionListBox, lv_color_hex(0x333333), 0);
-    lv_obj_set_style_pad_all(s_versionListBox, 2, 0);
-    lv_obj_set_style_pad_row(s_versionListBox, 1, 0);
-    lv_obj_set_style_radius(s_versionListBox, 4, 0);
+    lv_obj_set_style_pad_all(s_versionListBox, CP_S(2), 0);
+    lv_obj_set_style_pad_row(s_versionListBox, CP_S(1), 0);
+    lv_obj_set_style_radius(s_versionListBox, CP_S(4), 0);
     lv_obj_set_flex_flow(s_versionListBox, LV_FLEX_FLOW_COLUMN);
     lv_obj_add_flag(s_versionListBox, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_set_scrollbar_mode(s_versionListBox, LV_SCROLLBAR_MODE_AUTO);
@@ -609,7 +610,7 @@ lv_obj_t* Update_create(lv_obj_t* parent, App* a)
         "developer build (BUILD_TESTING=ON).");
     lv_obj_set_style_text_font(appsInfoLabel, &lv_font_montserrat_10, 0);
     lv_obj_set_style_text_color(appsInfoLabel, lv_color_hex(0xFFAA33), 0);
-    lv_obj_set_width(appsInfoLabel, lv_pct(100));
+    lv_obj_set_width(appsInfoLabel, CP_S(lv_pct(100)));
     lv_label_set_long_mode(appsInfoLabel, LV_LABEL_LONG_WRAP);
 
     // List registered apps
@@ -617,18 +618,18 @@ lv_obj_t* Update_create(lv_obj_t* parent, App* a)
     lv_label_set_text(appsInfoLabel2, "Installed apps:");
     lv_obj_set_style_text_font(appsInfoLabel2, &lv_font_montserrat_10, 0);
     lv_obj_set_style_text_color(appsInfoLabel2, lv_color_hex(0x888888), 0);
-    lv_obj_set_width(appsInfoLabel2, lv_pct(100));
-    lv_obj_set_style_pad_top(appsInfoLabel2, 4, 0);
+    lv_obj_set_width(appsInfoLabel2, CP_S(lv_pct(100)));
+    lv_obj_set_style_pad_top(appsInfoLabel2, CP_S(4), 0);
 
     auto& registry = crosspad::AppRegistry::getInstance();
     for (int i = 0; i < registry.getAppCount(); i++) {
         const auto* entry = &registry.getApps()[i];
         lv_obj_t* appRow = lv_obj_create(cont);
-        lv_obj_set_size(appRow, lv_pct(100), 20);
+        lv_obj_set_size(appRow, CP_S(lv_pct(100)), CP_S(20));
         lv_obj_set_style_bg_opa(appRow, LV_OPA_TRANSP, 0);
         lv_obj_set_style_border_width(appRow, 0, 0);
         lv_obj_set_style_pad_all(appRow, 0, 0);
-        lv_obj_set_style_pad_left(appRow, 8, 0);
+        lv_obj_set_style_pad_left(appRow, CP_S(8), 0);
         lv_obj_remove_flag(appRow, LV_OBJ_FLAG_SCROLLABLE);
 
         lv_obj_t* appLbl = lv_label_create(appRow);

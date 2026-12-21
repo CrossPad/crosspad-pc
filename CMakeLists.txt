@@ -309,6 +309,46 @@ target_include_directories(lvgl PUBLIC ${PROJECT_SOURCE_DIR} ${SDL2_INCLUDE_DIRS
 include(${CP_GUI_DIR}/cmake/crosspad_gui_fonts.cmake)
 crosspad_gui_replace_lvgl_fonts(lvgl)
 
+# Hi-res (src/hires/): the Montserrat fonts the UI names are defined by
+# PcHiresFonts.cpp, which holds a copy of the bitmap font at UI scale 1 and the
+# TTF at that many times the size at any other. The bitmap fonts are compiled
+# here under cp_px_montserrat_<n>, LVGL's own sizes moved out of its target.
+set(HIRES_SOURCES "")
+if(NOT EMSCRIPTEN AND NOT CROSSPAD_FIRMWARE_DIR)
+    set(CROSSPAD_HIRES ON)
+    crosspad_gui_font_sizes(_gui_font_sizes)
+    get_target_property(_lvgl_srcs lvgl SOURCES)
+    foreach(_n 10 12 14 16 18 20 22 24 26 28 30 32 34 36 38 40 42 44 46 48)
+        if(_n IN_LIST _gui_font_sizes)
+            set(_src "${CP_GUI_DIR}/src/fonts/lv_font_montserrat_${_n}.c")
+        else()
+            set(_src "${CP_LVGL_DIR}/src/font/lv_font_montserrat_${_n}.c")
+            list(FILTER _lvgl_srcs EXCLUDE REGEX "/lv_font_montserrat_${_n}\\.c$")
+            list(APPEND HIRES_SOURCES "${_src}")
+        endif()
+        set_source_files_properties("${_src}" PROPERTIES
+            COMPILE_DEFINITIONS "lv_font_montserrat_${_n}=cp_px_montserrat_${_n}")
+    endforeach()
+    set_property(TARGET lvgl PROPERTY SOURCES ${_lvgl_srcs})
+    foreach(_f pixel_8 body_8)
+        set_source_files_properties("${CP_GUI_DIR}/src/design/cp_font_${_f}.c" PROPERTIES
+            COMPILE_DEFINITIONS "cp_font_${_f}=cp_px_font_${_f}")
+    endforeach()
+    foreach(_ttf "montserrat|${CP_GUI_DIR}/tools/fonts/Montserrat-Medium.ttf"
+                 "symbols|${CMAKE_SOURCE_DIR}/src/hires/fonts/FontAwesome5-symbols.ttf")
+        string(REPLACE "|" ";" _ttf "${_ttf}")
+        list(GET _ttf 0 _name)
+        list(GET _ttf 1 _in)
+        set(_out "${CMAKE_BINARY_DIR}/hires/ttf_${_name}.c")
+        add_custom_command(OUTPUT "${_out}"
+            COMMAND ${CMAKE_COMMAND} -DIN=${_in} -DOUT=${_out} -DNAME=cp_ttf_${_name}
+                    -P "${CMAKE_SOURCE_DIR}/cmake/embed_file.cmake"
+            DEPENDS "${_in}" "${CMAKE_SOURCE_DIR}/cmake/embed_file.cmake" VERBATIM)
+        list(APPEND HIRES_SOURCES "${_out}")
+    endforeach()
+    list(APPEND HIRES_SOURCES src/hires/PcHiresFonts.cpp src/hires/PcHires.cpp)
+endif()
+
 # Restore warning level for project code
 if(MSVC)
     set(CMAKE_C_FLAGS "${_SAVED_C_FLAGS}")
@@ -360,6 +400,7 @@ set(MAIN_SOURCES ${WIN_RESOURCES} src/mouse_cursor_icon.c src/hal/hal.c
     ${CROSSPAD_CORE_SOURCES}
     ${CROSSPAD_GUI_SOURCES}
     ${PC_STUB_SOURCES}
+    ${HIRES_SOURCES}
 )
 if(EMSCRIPTEN)
     # The page's side door (LCD out, the board's inputs in), Web MIDI/Audio, Web Serial.
@@ -913,6 +954,9 @@ target_compile_definitions(CrossPad PRIVATE
     CROSSPAD_GUI_REV="${CROSSPAD_GUI_REV}"
     CROSSPAD_PC_VERSION="${CP_VERSION}"
 )
+if(CROSSPAD_HIRES)
+    target_compile_definitions(CrossPad PRIVATE CROSSPAD_HIRES=1)
+endif()
 target_include_directories(CrossPad PRIVATE
     ${PROJECT_SOURCE_DIR}/src
     ${CP_CORE_DIR}/include

@@ -125,6 +125,28 @@ void sdl_hal_fullscreen(lv_display_t * disp)
   SDL_ShowCursor(SDL_DISABLE);   /* LVGL draws its own cursor on the panel */
 }
 
+void sdl_hal_hires(lv_display_t * disp, bool fullscreen, bool force_4x3)
+{
+  SDL_Window * win = sdl_hal_window(disp);
+  SDL_Renderer * ren = (SDL_Renderer *)lv_sdl_window_get_renderer(disp);
+  if (!win || !ren) return;
+  if (!fullscreen) {
+    lv_sdl_window_set_resizeable(disp, true);
+    return;
+  }
+  SDL_DisplayMode mode;
+  if (SDL_GetDesktopDisplayMode(SDL_GetWindowDisplayIndex(win), &mode) != 0) return;
+  int32_t w = mode.w, h = mode.h;
+  if (force_4x3 && w * 3 > h * 4) w = h * 4 / 3;
+  /* The window's RESIZED would set the display to the whole monitor again:
+   * the filter keeps it off, and the logical size (one to one) adds the bars. */
+  SDL_SetEventFilter(fullscreen_filter, NULL);
+  SDL_RenderSetLogicalSize(ren, w, h);
+  SDL_SetWindowFullscreen(win, SDL_WINDOW_FULLSCREEN_DESKTOP);
+  SDL_ShowCursor(SDL_DISABLE);
+  lv_display_set_resolution(disp, w, h);
+}
+
 lv_display_t * sdl_hal_init(int32_t w, int32_t h)
 {
 

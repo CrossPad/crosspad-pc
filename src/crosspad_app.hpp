@@ -42,6 +42,14 @@ bool crosspad_app_lcd_only();
  */
 void crosspad_app_set_fullscreen(bool on);
 bool crosspad_app_fullscreen();
+/**
+ * @brief --hires (with --lcd or --fullscreen): the display has the window's or
+ *        the monitor's own pixels and the UI is drawn at that scale
+ *        (crosspad-gui's cp_scale.h, src/hires/): sharp at any size. A
+ *        windowed run's window can be resized.
+ */
+void crosspad_app_set_hires(bool on);
+bool crosspad_app_hires();
 /// The saved "force 4:3" (device_preferences.json, fullscreen_4x3); readable
 /// before the display is made.
 bool crosspad_app_fullscreen_4x3();
