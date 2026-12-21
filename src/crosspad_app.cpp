@@ -1635,6 +1635,8 @@ static void boot_devices()
 #ifndef CROSSPAD_BOARD_FIRMWARE   /* the board's desk names and routes its own */
     // The pads alone on the capture bus a bounce records, whatever an older
     // saved state (two outputs) said about routes it did not know.
+    s_mixerEngine.setOutputName(0, "OUT 1");   // as the sockets are called
+    s_mixerEngine.setOutputName(1, "OUT 2");
     s_mixerEngine.setOutputName(crosspad_pc::PcAudioModule::CAPTURE_BUS, "Rec (pads)");
     if (s_samplerNode) {
         s_mixerEngine.setRouteEnabled(static_cast<MixerInput>(3),
