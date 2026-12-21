@@ -123,6 +123,17 @@ void pixel_apply(float scale)
     }
 }
 
+/* The icons are the fallback face's (FontAwesome, in the private use area).
+ * tiny_ttf logs an error for every look-up of a glyph a face does not have,
+ * so the text face is not asked for them. */
+bool (*s_ttf_glyph_dsc)(const lv_font_t*, lv_font_glyph_dsc_t*, uint32_t, uint32_t) = nullptr;
+
+bool text_glyph_dsc(const lv_font_t* font, lv_font_glyph_dsc_t* g, uint32_t letter, uint32_t next)
+{
+    if (letter >= 0xE000 && letter <= 0xF8FF) return false;
+    return s_ttf_glyph_dsc(font, g, letter, next);
+}
+
 }  // namespace
 
 void pc_hires_fonts_apply(float scale)
@@ -145,6 +156,10 @@ void pc_hires_fonts_apply(float scale)
         if (!f.text) {  // no TTF: the bitmap, small but readable
             *f.slot = *f.bitmap;
             continue;
+        }
+        if (f.text->get_glyph_dsc != text_glyph_dsc) {
+            s_ttf_glyph_dsc = f.text->get_glyph_dsc;
+            f.text->get_glyph_dsc = text_glyph_dsc;
         }
         f.text->fallback = f.symbols;
         *f.slot = *f.text;
