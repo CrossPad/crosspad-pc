@@ -1,44 +1,53 @@
 /**
  * @file EmuJackPanel.cpp
- * @brief Visual audio/MIDI jack connectors for the CrossPad PC emulator.
+ * @brief The plugs in the CrossPad's sockets, for the PC emulator.
  *
- * Jack bars act as live VU meters when connected: the bar fills with a
- * green-yellow-red gradient proportional to audio level. When disconnected,
- * the bar is a solid gray rectangle. All jacks are clickable for device
- * selection via dropdown.
+ * A connected socket has a cable in it, an empty one only the outline of the
+ * plug that would go there. The audio plugs have the level of their two
+ * channels in the barrel. A click on a cable or an outline opens the list of
+ * devices.
  */
 
 #include "EmuJackPanel.hpp"
+#include "FrontPicture.hpp"
 #include "front/FrontGeometry.hpp"
 #include <cstdio>
 #include <cmath>
+
+CP_FRONT_PNG(cable_in1)
+CP_FRONT_PNG(cable_in2)
+CP_FRONT_PNG(cable_usb)
+CP_FRONT_PNG(cable_midi_in)
+CP_FRONT_PNG(cable_midi_out)
+CP_FRONT_PNG(cable_out1)
+CP_FRONT_PNG(cable_out2)
+CP_FRONT_PNG(ghost_jack)
+CP_FRONT_PNG(ghost_usb)
+CP_FRONT_PNG(ghost_side)
 
 /* ── Layout constants ────────────────────────────────────────────────── */
 
 namespace g = emu_front;
 
-// The sockets along the top wall: a tab over each, its name above the tab
-static constexpr int32_t TOP_BAR_W = 46, TOP_BAR_H = 14;
-static constexpr int32_t TOP_BAR_Y = g::BODY_Y - TOP_BAR_H - 5;
-static constexpr int32_t TOP_LBL_W = 72;
-static constexpr int32_t TOP_LBL_Y = TOP_BAR_Y - 17;
+// The strips of the level in an audio plug's barrel: how far from the wall
+// they start, their length, their width and the space from the plug's middle
+static constexpr int32_t VU_FROM = 13, VU_LEN = 34, VU_W = 5, VU_OFF = 2, VU_FRAME = 2;
 
-// The two outputs on the left wall
-static constexpr int32_t SIDE_BAR_W = 14, SIDE_BAR_H = 56;
-static constexpr int32_t SIDE_BAR_X = g::BODY_X - SIDE_BAR_W - 9;
-static constexpr int32_t SIDE_LBL_X = 4;
-static constexpr int32_t SIDE_LBL_W = SIDE_BAR_X - SIDE_LBL_X - 6;
+// Top wall: the name and the device on a flag round the cable
+static constexpr int32_t FLAG_W = 72, FLAG_H = 28, FLAG_Y = 12;
+// Left wall: the same under the cable, before the plug's barrel
+static constexpr int32_t SIDE_TEXT_X = 8, SIDE_TEXT_W = 74, SIDE_TEXT_DY = 13;
+
+static constexpr int32_t HIT_W = 72;             // a socket's click area, across its cable
+static constexpr int32_t PLUG_TRAVEL = 18;       // how far out a cable starts when it goes in
 
 static constexpr int32_t DROPDOWN_W = 200;
 
 // Colors
-static constexpr uint32_t COLOR_DISCONNECTED = 0x555555;
-static constexpr uint32_t COLOR_CONNECTED    = 0x00CC66;
-static constexpr uint32_t COLOR_MIDI_CONN    = 0x3399FF;
-static constexpr uint32_t COLOR_USB_CONN     = 0xFF9900;
-static constexpr uint32_t COLOR_VU_BG        = 0x0A0A0C;
-static constexpr uint32_t COLOR_NAME         = 0x9C9CA4;
-static constexpr uint32_t COLOR_DEVICE       = 0x6C6C74;
+static constexpr uint32_t COLOR_NAME       = 0xB4B4BC;
+static constexpr uint32_t COLOR_NAME_OFF   = 0x85858D;
+static constexpr uint32_t COLOR_DEVICE     = 0x85858D;
+static constexpr uint32_t COLOR_GHOST      = 0x8A8A94;
 
 /* ── VU helpers ──────────────────────────────────────────────────────── */
 
@@ -86,26 +95,24 @@ void EmuJackPanel::create(lv_obj_t* parent)
 {
     parent_ = parent;
 
-    // Line outputs, left wall (OUT 1 is the lower socket)
-    createJack(parent, AUDIO_OUT1,
-               SIDE_BAR_X, g::OUT1_Y - SIDE_BAR_H / 2, SIDE_BAR_W, SIDE_BAR_H,
-               SIDE_LBL_X, g::OUT1_Y, SIDE_LBL_W, "OUT 1", LV_DIR_RIGHT);
-    createJack(parent, AUDIO_OUT2,
-               SIDE_BAR_X, g::OUT2_Y - SIDE_BAR_H / 2, SIDE_BAR_W, SIDE_BAR_H,
-               SIDE_LBL_X, g::OUT2_Y, SIDE_LBL_W, "OUT 2", LV_DIR_RIGHT);
+    static lv_draw_buf_t* ghostJack = CP_FRONT_DECODE(ghost_jack, LV_COLOR_FORMAT_A8);
+    static lv_draw_buf_t* ghostUsb  = CP_FRONT_DECODE(ghost_usb, LV_COLOR_FORMAT_A8);
+    static lv_draw_buf_t* ghostSide = CP_FRONT_DECODE(ghost_side, LV_COLOR_FORMAT_A8);
 
-    // Top wall, left to right as seen from the front
-    const struct { JackId id; int32_t cx; const char* name; } top[] = {
-        { AUDIO_IN1, g::IN1_X,      "IN 1" },
-        { AUDIO_IN2, g::IN2_X,      "IN 2" },
-        { USB,       g::USB_X,      "USB-C" },
-        { MIDI_IN,   g::MIDI_IN_X,  "MIDI IN" },
-        { MIDI_OUT,  g::MIDI_OUT_X, "MIDI OUT" },
+#define CABLE(name) CP_FRONT_DECODE(cable_##name, LV_COLOR_FORMAT_ARGB8888)
+    static const struct { JackId id; int32_t at; const char* name; const lv_draw_buf_t *cable, *ghost; } jacks[] = {
+        // left wall (OUT 1 is the lower socket)
+        { AUDIO_OUT1, g::OUT1_Y,     "OUT 1",    CABLE(out1),     ghostSide },
+        { AUDIO_OUT2, g::OUT2_Y,     "OUT 2",    CABLE(out2),     ghostSide },
+        // top wall, left to right as seen from the front
+        { AUDIO_IN1,  g::IN1_X,      "IN 1",     CABLE(in1),      ghostJack },
+        { AUDIO_IN2,  g::IN2_X,      "IN 2",     CABLE(in2),      ghostJack },
+        { USB,        g::USB_X,      "USB-C",    CABLE(usb),      ghostUsb },
+        { MIDI_IN,    g::MIDI_IN_X,  "MIDI IN",  CABLE(midi_in),  ghostJack },
+        { MIDI_OUT,   g::MIDI_OUT_X, "MIDI OUT", CABLE(midi_out), ghostJack },
     };
-    for (const auto& t : top) {
-        createJack(parent, t.id, t.cx - TOP_BAR_W / 2, TOP_BAR_Y, TOP_BAR_W, TOP_BAR_H,
-                   t.cx - TOP_LBL_W / 2, TOP_LBL_Y, TOP_LBL_W, t.name, LV_DIR_BOTTOM);
-    }
+#undef CABLE
+    for (const auto& j : jacks) createJack(parent, j.id, j.at, j.name, j.cable, j.ghost);
 
     // Click anywhere on screen closes all open dropdowns
     lv_obj_add_flag(parent, LV_OBJ_FLAG_CLICKABLE);
@@ -115,116 +122,117 @@ void EmuJackPanel::create(lv_obj_t* parent)
 
 /* ── Single jack creation ────────────────────────────────────────────── */
 
-void EmuJackPanel::createJack(lv_obj_t* parent, JackId id,
-                               int32_t barX, int32_t barY, int32_t barW, int32_t barH,
-                               int32_t lblX, int32_t lblY, int32_t lblW,
-                               const char* name, lv_dir_t dropdownDir)
+/** A plain filled box that lets the mouse through. */
+static lv_obj_t* box(lv_obj_t* parent, int32_t x, int32_t y, int32_t w, int32_t h, uint32_t color, int32_t radius)
+{
+    lv_obj_t* o = lv_obj_create(parent);
+    lv_obj_remove_style_all(o);
+    lv_obj_set_pos(o, x, y);
+    lv_obj_set_size(o, w, h);
+    lv_obj_set_style_bg_color(o, lv_color_hex(color), 0);
+    lv_obj_set_style_bg_opa(o, LV_OPA_COVER, 0);
+    lv_obj_set_style_radius(o, radius, 0);
+    lv_obj_remove_flag(o, (lv_obj_flag_t)(LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE));
+    return o;
+}
+
+void EmuJackPanel::createJack(lv_obj_t* parent, JackId id, int32_t at, const char* name,
+                              const lv_draw_buf_t* cable, const lv_draw_buf_t* ghost)
 {
     Jack& jack = jacks_[id];
     jack.id = id;
-    jack.vertical = (id == AUDIO_OUT1 || id == AUDIO_OUT2);
-    bool rotatedLabel = jack.vertical;
-    bool isAudio = (id <= AUDIO_IN2);
+    jack.side = (id == AUDIO_OUT1 || id == AUDIO_OUT2);
 
-    // --- Bar (thick line on device edge) ---
-    jack.bar = lv_obj_create(parent);
-    lv_obj_set_pos(jack.bar, barX, barY);
-    lv_obj_set_size(jack.bar, barW, barH);
-    lv_obj_set_style_radius(jack.bar, 4, 0);
-    lv_obj_set_style_border_width(jack.bar, 0, 0);
-    lv_obj_set_style_pad_all(jack.bar, 0, 0);
-    lv_obj_remove_flag(jack.bar, LV_OBJ_FLAG_SCROLLABLE);
+    // A picture ends at the wall, its middle at the socket's.
+    auto picture = [&](const lv_draw_buf_t* pic) {
+        lv_obj_t* img = lv_image_create(parent);
+        if (!pic) return img;
+        lv_image_set_src(img, pic);
+        const int32_t w = pic->header.w, h = pic->header.h;
+        if (jack.side) lv_obj_set_pos(img, g::BODY_X - w, at - h / 2);
+        else           lv_obj_set_pos(img, at - w / 2, g::BODY_Y - h);
+        return img;
+    };
+    jack.ghost = picture(ghost);
+    lv_obj_set_style_image_recolor(jack.ghost, lv_color_hex(COLOR_GHOST), 0);
+    lv_obj_set_style_image_recolor_opa(jack.ghost, LV_OPA_COVER, 0);
+    lv_obj_set_style_image_opa(jack.ghost, LV_OPA_40, 0);
+    jack.cable = picture(cable);
+    lv_obj_add_flag(jack.cable, LV_OBJ_FLAG_HIDDEN);
 
-    applyBarStyle(jack);
-
-    // All jacks are clickable
-    lv_obj_add_flag(jack.bar, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_remove_flag(jack.bar, LV_OBJ_FLAG_CLICK_FOCUSABLE);
-    lv_group_remove_obj(jack.bar);
-    lv_obj_set_user_data(jack.bar, this);
-    lv_obj_add_event_cb(jack.bar, onBarClicked, LV_EVENT_CLICKED, (void*)(intptr_t)id);
-    lv_obj_set_style_bg_opa(jack.bar, LV_OPA_80, LV_STATE_PRESSED);
-
-    // --- VU meter bars inside the jack bar (only for audio jacks) ---
-    if (isAudio) {
-        if (jack.vertical) {
-            // Vertical bar: two VU channels side-by-side, growing upward
-            int32_t chW = (barW - 2) / 2;
-
-            jack.vuBarL = lv_obj_create(jack.bar);
-            lv_obj_set_style_radius(jack.vuBarL, 0, 0);
-            lv_obj_set_style_border_width(jack.vuBarL, 0, 0);
-            lv_obj_set_style_bg_color(jack.vuBarL, lv_color_hex(0x00FF00), 0);
-            lv_obj_set_style_bg_opa(jack.vuBarL, LV_OPA_COVER, 0);
-            lv_obj_set_style_pad_all(jack.vuBarL, 0, 0);
-            lv_obj_set_size(jack.vuBarL, chW, 0);
-            lv_obj_set_pos(jack.vuBarL, 1, barH - 1);
-            lv_obj_remove_flag(jack.vuBarL, (lv_obj_flag_t)(LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE));
-            lv_obj_add_flag(jack.vuBarL, LV_OBJ_FLAG_HIDDEN);
-
-            jack.vuBarR = lv_obj_create(jack.bar);
-            lv_obj_set_style_radius(jack.vuBarR, 0, 0);
-            lv_obj_set_style_border_width(jack.vuBarR, 0, 0);
-            lv_obj_set_style_bg_color(jack.vuBarR, lv_color_hex(0x00FF00), 0);
-            lv_obj_set_style_bg_opa(jack.vuBarR, LV_OPA_COVER, 0);
-            lv_obj_set_style_pad_all(jack.vuBarR, 0, 0);
-            lv_obj_set_size(jack.vuBarR, chW, 0);
-            lv_obj_set_pos(jack.vuBarR, 1 + chW, barH - 1);
-            lv_obj_remove_flag(jack.vuBarR, (lv_obj_flag_t)(LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE));
-            lv_obj_add_flag(jack.vuBarR, LV_OBJ_FLAG_HIDDEN);
-        } else {
-            // Horizontal bar: two VU channels stacked (top=L, bottom=R), growing rightward
-            int32_t chH = (barH - 2) / 2;
-
-            jack.vuBarL = lv_obj_create(jack.bar);
-            lv_obj_set_style_radius(jack.vuBarL, 0, 0);
-            lv_obj_set_style_border_width(jack.vuBarL, 0, 0);
-            lv_obj_set_style_bg_color(jack.vuBarL, lv_color_hex(0x00FF00), 0);
-            lv_obj_set_style_bg_opa(jack.vuBarL, LV_OPA_COVER, 0);
-            lv_obj_set_style_pad_all(jack.vuBarL, 0, 0);
-            lv_obj_set_size(jack.vuBarL, 0, chH);
-            lv_obj_set_pos(jack.vuBarL, 1, 1);
-            lv_obj_remove_flag(jack.vuBarL, (lv_obj_flag_t)(LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE));
-            lv_obj_add_flag(jack.vuBarL, LV_OBJ_FLAG_HIDDEN);
-
-            jack.vuBarR = lv_obj_create(jack.bar);
-            lv_obj_set_style_radius(jack.vuBarR, 0, 0);
-            lv_obj_set_style_border_width(jack.vuBarR, 0, 0);
-            lv_obj_set_style_bg_color(jack.vuBarR, lv_color_hex(0x00FF00), 0);
-            lv_obj_set_style_bg_opa(jack.vuBarR, LV_OPA_COVER, 0);
-            lv_obj_set_style_pad_all(jack.vuBarR, 0, 0);
-            lv_obj_set_size(jack.vuBarR, 0, chH);
-            lv_obj_set_pos(jack.vuBarR, 1, 1 + chH);
-            lv_obj_remove_flag(jack.vuBarR, (lv_obj_flag_t)(LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE));
-            lv_obj_add_flag(jack.vuBarR, LV_OBJ_FLAG_HIDDEN);
+    // --- The level, in the barrel; part of the cable, so it moves with it ---
+    if (id <= AUDIO_IN2 && cable) {
+        const int32_t mid = (jack.side ? cable->header.h : cable->header.w) / 2;
+        const int32_t end = (jack.side ? cable->header.w : cable->header.h) - VU_FROM;
+        const int32_t across[2] = { mid - VU_OFF - VU_W, mid + VU_OFF };
+        lv_obj_t** vu[2] = { &jack.vuL, &jack.vuR };
+        for (int ch = 0; ch < 2; ch++) {
+            const int32_t a = across[ch] - VU_FRAME / 2, l = end - VU_LEN - VU_FRAME / 2;
+            const int32_t aw = VU_W + VU_FRAME, lw = VU_LEN + VU_FRAME;
+            lv_obj_t* slot = jack.side ? box(jack.cable, l, a, lw, aw, 0x08080A, 2)
+                                       : box(jack.cable, a, l, aw, lw, 0x08080A, 2);
+            *vu[ch] = box(slot, 0, 0, 0, 0, 0x00FF00, 1);
+            lv_obj_align(*vu[ch], jack.side ? LV_ALIGN_RIGHT_MID : LV_ALIGN_BOTTOM_MID,
+                         jack.side ? -VU_FRAME / 2 : 0, jack.side ? 0 : -VU_FRAME / 2);
         }
     }
 
-    // --- Labels: the socket's name, and under it (beside a side socket) the
-    // device picked for it ---
+    // --- The socket's name and the device picked for it ---
+    int32_t textX, textY, textW;
+    if (jack.side) {
+        textX = SIDE_TEXT_X, textY = at + SIDE_TEXT_DY, textW = SIDE_TEXT_W;
+    } else {
+        jack.flag = box(parent, at - FLAG_W / 2, FLAG_Y, FLAG_W, FLAG_H, 0x26262B, 3);
+        lv_obj_set_style_border_width(jack.flag, 1, 0);
+        lv_obj_set_style_border_color(jack.flag, lv_color_hex(0x3C3C43), 0);
+        textX = at - FLAG_W / 2 + 4, textY = FLAG_Y + 2, textW = FLAG_W - 8;
+    }
     auto makeLabel = [&](int32_t y, const char* text, uint32_t color) {
         lv_obj_t* l = lv_label_create(parent);
         lv_label_set_text(l, text);
-        lv_obj_set_pos(l, lblX, y);
-        lv_obj_set_width(l, lblW);
+        lv_obj_set_pos(l, textX, y);
+        lv_obj_set_width(l, textW);
         lv_obj_set_style_text_font(l, &lv_font_montserrat_10, 0);
         lv_obj_set_style_text_color(l, lv_color_hex(color), 0);
-        lv_obj_set_style_text_align(l, jack.vertical ? LV_TEXT_ALIGN_RIGHT : LV_TEXT_ALIGN_CENTER, 0);
+        lv_obj_set_style_text_align(l, jack.side ? LV_TEXT_ALIGN_LEFT : LV_TEXT_ALIGN_CENTER, 0);
         lv_obj_remove_flag(l, (lv_obj_flag_t)(LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE));
         return l;
     };
-    // Side: name above the centre line, device below. Top: name, then device.
-    makeLabel(lblY - 13, name, COLOR_NAME);
-    jack.label = makeLabel(jack.vertical ? lblY + 1 : lblY, "", COLOR_DEVICE);
-    if (jack.vertical) {
-        // two lines beside the socket, the rest behind dots
-        lv_obj_set_height(jack.label, 2 * lv_font_get_line_height(&lv_font_montserrat_10) + 1);
+    const int32_t line = lv_font_get_line_height(&lv_font_montserrat_10);
+    jack.name  = makeLabel(textY, name, COLOR_NAME_OFF);
+    jack.label = makeLabel(textY + line + 1, "", COLOR_DEVICE);
+    if (jack.side) {
+        // two lines, the rest behind dots
+        lv_obj_set_height(jack.label, 2 * line + 1);
         lv_label_set_long_mode(jack.label, LV_LABEL_LONG_DOT);
     } else {
         lv_label_set_long_mode(jack.label, LV_LABEL_LONG_SCROLL_CIRCULAR);
     }
 
-    // --- Dropdown (all jacks are clickable) ---
+    // --- What takes the mouse: the cable's whole length ---
+    jack.hit = lv_obj_create(parent);
+    lv_obj_remove_style_all(jack.hit);
+    if (jack.side) {
+        lv_obj_set_pos(jack.hit, 0, at - HIT_W / 2 + 6);
+        lv_obj_set_size(jack.hit, g::BODY_X, HIT_W);
+    } else {
+        lv_obj_set_pos(jack.hit, at - HIT_W / 2, 0);
+        lv_obj_set_size(jack.hit, HIT_W, g::BODY_Y);
+    }
+    lv_obj_add_flag(jack.hit, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_remove_flag(jack.hit, (lv_obj_flag_t)(LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICK_FOCUSABLE));
+    lv_group_remove_obj(jack.hit);
+    lv_obj_set_user_data(jack.hit, this);
+    lv_obj_add_event_cb(jack.hit, onJackClicked, LV_EVENT_CLICKED, (void*)(intptr_t)id);
+    // the outline answers the mouse: something goes in here
+    auto hover = [](lv_event_t* e) {
+        auto* ghost = static_cast<lv_obj_t*>(lv_event_get_user_data(e));
+        lv_obj_set_style_image_opa(ghost, lv_event_get_code(e) == LV_EVENT_HOVER_OVER ? LV_OPA_COVER : LV_OPA_40, 0);
+    };
+    lv_obj_add_event_cb(jack.hit, hover, LV_EVENT_HOVER_OVER, jack.ghost);
+    lv_obj_add_event_cb(jack.hit, hover, LV_EVENT_HOVER_LEAVE, jack.ghost);
+
+    // --- Dropdown ---
     // Above the body on the top layer; a body built on a screen never shown
     // (--lcd) keeps its dropdowns there too, off the LCD's top layer.
     lv_obj_t* scr = lv_obj_get_screen(parent);
@@ -245,24 +253,13 @@ void EmuJackPanel::createJack(lv_obj_t* parent, JackId id,
     lv_obj_remove_flag(jack.dropdown, LV_OBJ_FLAG_CLICK_FOCUSABLE);
     lv_group_remove_obj(jack.dropdown);
 
-    lv_dropdown_set_dir(jack.dropdown, dropdownDir);
-
-    // Position dropdown near the bar
-    switch (dropdownDir) {
-    case LV_DIR_BOTTOM:
-        // under its tab, kept inside the window
-        lv_obj_set_pos(jack.dropdown, LV_CLAMP(4, barX + barW / 2 - DROPDOWN_W / 2,
-                                               g::WIN_W - DROPDOWN_W - 4), barY + barH + 2);
-        break;
-    case LV_DIR_RIGHT:
-        lv_obj_set_pos(jack.dropdown, barX + barW + 4, barY);
-        break;
-    case LV_DIR_LEFT:
-        lv_obj_set_pos(jack.dropdown, barX - 204, barY);
-        break;
-    default:
-        lv_obj_set_pos(jack.dropdown, barX, barY + barH + 2);
-        break;
+    if (jack.side) {
+        lv_dropdown_set_dir(jack.dropdown, LV_DIR_RIGHT);
+        lv_obj_set_pos(jack.dropdown, g::BODY_X + 4, at - 12);
+    } else {
+        // under its plug, kept inside the window
+        lv_dropdown_set_dir(jack.dropdown, LV_DIR_BOTTOM);
+        lv_obj_set_pos(jack.dropdown, LV_CLAMP(4, at - DROPDOWN_W / 2, g::WIN_W - DROPDOWN_W - 4), g::BODY_Y + 2);
     }
 
     // Hidden by default
@@ -273,97 +270,51 @@ void EmuJackPanel::createJack(lv_obj_t* parent, JackId id,
                         LV_EVENT_VALUE_CHANGED, (void*)(intptr_t)id);
     lv_obj_add_event_cb(jack.dropdown, onDropdownListCreated,
                         LV_EVENT_READY, (void*)(intptr_t)id);
+
+    applyConnected(jack);
 }
 
-/* ── Bar styling ─────────────────────────────────────────────────────── */
+/* ── In or out ───────────────────────────────────────────────────────── */
 
-void EmuJackPanel::applyBarStyle(Jack& jack)
+void EmuJackPanel::applyConnected(Jack& jack)
 {
-    bool isAudio = (jack.id <= AUDIO_IN2);
+    auto show = [](lv_obj_t* o, bool on) {
+        if (!o) return;
+        if (on) lv_obj_remove_flag(o, LV_OBJ_FLAG_HIDDEN);
+        else    lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN);
+    };
+    show(jack.cable, jack.connected);
+    show(jack.flag, jack.connected);
+    show(jack.ghost, !jack.connected);
+    lv_obj_set_style_text_color(jack.name, lv_color_hex(jack.connected ? COLOR_NAME : COLOR_NAME_OFF), 0);
 
-    if (jack.connected && isAudio) {
-        // Connected audio jack: dark background, VU bars will render the level
-        lv_obj_set_style_bg_color(jack.bar, lv_color_hex(COLOR_VU_BG), 0);
-        lv_obj_set_style_bg_opa(jack.bar, LV_OPA_COVER, 0);
-        lv_obj_set_style_border_width(jack.bar, 1, 0);
-        lv_obj_set_style_border_color(jack.bar, lv_color_hex(COLOR_CONNECTED), 0);
-        lv_obj_set_style_shadow_width(jack.bar, 8, 0);
-        lv_obj_set_style_shadow_spread(jack.bar, 1, 0);
-        lv_obj_set_style_shadow_color(jack.bar, lv_color_hex(COLOR_CONNECTED), 0);
-        lv_obj_set_style_shadow_opa(jack.bar, LV_OPA_40, 0);
-
-        // Show VU bars
-        if (jack.vuBarL) lv_obj_clear_flag(jack.vuBarL, LV_OBJ_FLAG_HIDDEN);
-        if (jack.vuBarR) lv_obj_clear_flag(jack.vuBarR, LV_OBJ_FLAG_HIDDEN);
-    } else {
-        uint32_t color;
-        if (jack.connected) {
-            if (jack.id == MIDI_IN || jack.id == MIDI_OUT) color = COLOR_MIDI_CONN;
-            else if (jack.id == USB) color = COLOR_USB_CONN;
-            else color = COLOR_CONNECTED;
-        } else {
-            color = COLOR_DISCONNECTED;
-        }
-
-        lv_obj_set_style_bg_color(jack.bar, lv_color_hex(color), 0);
-        lv_obj_set_style_bg_opa(jack.bar, LV_OPA_COVER, 0);
-        lv_obj_set_style_border_width(jack.bar, 0, 0);
-
-        if (jack.connected) {
-            lv_obj_set_style_shadow_width(jack.bar, 12, 0);
-            lv_obj_set_style_shadow_spread(jack.bar, 2, 0);
-            lv_obj_set_style_shadow_color(jack.bar, lv_color_hex(color), 0);
-            lv_obj_set_style_shadow_opa(jack.bar, LV_OPA_60, 0);
-        } else {
-            lv_obj_set_style_shadow_width(jack.bar, 0, 0);
-            lv_obj_set_style_shadow_opa(jack.bar, LV_OPA_TRANSP, 0);
-        }
-
-        // Hide VU bars for disconnected or MIDI jacks
-        if (jack.vuBarL) lv_obj_add_flag(jack.vuBarL, LV_OBJ_FLAG_HIDDEN);
-        if (jack.vuBarR) lv_obj_add_flag(jack.vuBarR, LV_OBJ_FLAG_HIDDEN);
-    }
+    lv_anim_exec_xcb_t slide = jack.side
+        ? +[](void* o, int32_t v) { lv_obj_set_style_translate_x((lv_obj_t*)o, -v, 0); }
+        : +[](void* o, int32_t v) { lv_obj_set_style_translate_y((lv_obj_t*)o, -v, 0); };
+    lv_anim_delete(jack.cable, slide);
+    if (!jack.connected) return;
+    lv_anim_t a;
+    lv_anim_init(&a);
+    lv_anim_set_var(&a, jack.cable);
+    lv_anim_set_exec_cb(&a, slide);
+    lv_anim_set_values(&a, PLUG_TRAVEL, 0);
+    lv_anim_set_duration(&a, 180);
+    lv_anim_set_path_cb(&a, lv_anim_path_ease_in);
+    lv_anim_start(&a);
 }
 
-/* ── VU meter bar update ─────────────────────────────────────────────── */
+/* ── Level ───────────────────────────────────────────────────────────── */
 
-void EmuJackPanel::updateVuBars(Jack& jack)
+void EmuJackPanel::updateVu(Jack& jack)
 {
-    if (!jack.connected || !jack.vuBarL || !jack.vuBarR) return;
-
-    int32_t barW = lv_obj_get_width(jack.bar);
-    int32_t barH = lv_obj_get_height(jack.bar);
-
-    if (jack.vertical) {
-        // Vertical: bars grow upward from bottom
-        int32_t maxH = barH - 2;
-        int32_t hL = levelToPercent(jack.levelL, maxH);
-        int32_t hR = levelToPercent(jack.levelR, maxH);
-
-        float pctL = (maxH > 0) ? (float)hL / (float)maxH : 0;
-        float pctR = (maxH > 0) ? (float)hR / (float)maxH : 0;
-
-        lv_obj_set_height(jack.vuBarL, hL);
-        lv_obj_set_y(jack.vuBarL, 1 + (maxH - hL));
-        lv_obj_set_style_bg_color(jack.vuBarL, vuColor(pctL), 0);
-
-        lv_obj_set_height(jack.vuBarR, hR);
-        lv_obj_set_y(jack.vuBarR, 1 + (maxH - hR));
-        lv_obj_set_style_bg_color(jack.vuBarR, vuColor(pctR), 0);
-    } else {
-        // Horizontal: bars grow rightward from left
-        int32_t maxW = barW - 2;
-        int32_t wL = levelToPercent(jack.levelL, maxW);
-        int32_t wR = levelToPercent(jack.levelR, maxW);
-
-        float pctL = (maxW > 0) ? (float)wL / (float)maxW : 0;
-        float pctR = (maxW > 0) ? (float)wR / (float)maxW : 0;
-
-        lv_obj_set_width(jack.vuBarL, wL);
-        lv_obj_set_style_bg_color(jack.vuBarL, vuColor(pctL), 0);
-
-        lv_obj_set_width(jack.vuBarR, wR);
-        lv_obj_set_style_bg_color(jack.vuBarR, vuColor(pctR), 0);
+    if (!jack.vuL || !jack.vuR) return;
+    const struct { lv_obj_t* bar; int16_t level; } ch[] = { { jack.vuL, jack.levelL }, { jack.vuR, jack.levelR } };
+    for (const auto& c : ch) {
+        const int32_t len = levelToPercent(c.level, VU_LEN);
+        // away from the device
+        if (jack.side) lv_obj_set_size(c.bar, len, VU_W);
+        else           lv_obj_set_size(c.bar, VU_W, len);
+        lv_obj_set_style_bg_color(c.bar, vuColor((float)len / VU_LEN), 0);
     }
 }
 
@@ -379,8 +330,9 @@ void EmuJackPanel::setDeviceName(JackId id, const std::string& name)
 void EmuJackPanel::setConnected(JackId id, bool connected)
 {
     if (id < 0 || id >= JACK_COUNT) return;
+    if (jacks_[id].connected == connected) return;
     jacks_[id].connected = connected;
-    applyBarStyle(jacks_[id]);
+    applyConnected(jacks_[id]);
 }
 
 void EmuJackPanel::setLevel(JackId id, int16_t left, int16_t right)
@@ -418,10 +370,10 @@ void EmuJackPanel::setOnDeviceSelected(DeviceSelectedCb cb)
 
 void EmuJackPanel::update()
 {
-    // Update VU bars for connected audio jacks
+    // The levels of the connected audio jacks
     for (int i = 0; i <= AUDIO_IN2; i++) {
         if (jacks_[i].connected) {
-            updateVuBars(jacks_[i]);
+            updateVu(jacks_[i]);
         }
     }
 }
@@ -447,13 +399,13 @@ void EmuJackPanel::onScreenClicked(lv_event_t* e)
     auto* self = static_cast<EmuJackPanel*>(lv_event_get_user_data(e));
     if (!self) return;
 
-    // Only close if the click target is the screen itself (not a jack bar)
+    // Only close if the click target is the screen itself (not a jack)
     if (target == self->parent_) {
         self->closeAllDropdowns();
     }
 }
 
-void EmuJackPanel::onBarClicked(lv_event_t* e)
+void EmuJackPanel::onJackClicked(lv_event_t* e)
 {
     lv_obj_t* target = (lv_obj_t*)lv_event_get_target(e);
     auto* self = static_cast<EmuJackPanel*>(lv_obj_get_user_data(target));

@@ -4,6 +4,7 @@
  */
 
 #include "DeviceFront.hpp"
+#include "FrontPicture.hpp"
 #include "front/FrontGeometry.hpp"
 
 #include <cmath>
@@ -11,65 +12,16 @@
 
 #include <crosspad/pad/PadManager.hpp>
 #include "crosspad-gui/components/power_gesture.h"
-/* C only: the header puts its C++ wrappers inside extern "C". */
-#define LODEPNG_NO_COMPILE_CPP
-#include "lvgl/src/libs/lodepng/lodepng.h"
-
-/* The PNGs of src/stm32_emu/front/, embedded by CMake (cmake/embed_file.cmake). */
-#define CP_FRONT_PNG(name) \
-    extern "C" const unsigned char cp_front_##name[]; \
-    extern "C" const size_t cp_front_##name##_len;
 CP_FRONT_PNG(front)
 CP_FRONT_PNG(pad_face)
 CP_FRONT_PNG(pad_hot)
 CP_FRONT_PNG(pad_glow)
 CP_FRONT_PNG(knob)
 CP_FRONT_PNG(knob_light)
-#undef CP_FRONT_PNG
 
 namespace g = emu_front;
 
 /* ── Pictures ─────────────────────────────────────────────────────────── */
-
-/* Decoded once and kept: LVGL's image cache is far smaller than the window's
- * picture, which would be unpacked again on every redraw. */
-static lv_draw_buf_t* decode(const unsigned char* png, size_t len, lv_color_format_t cf)
-{
-    unsigned char* out = nullptr;
-    unsigned w = 0, h = 0;
-    /* LVGL's lodepng hands back a draw buffer: ARGB8888 sized, RGBA ordered. */
-    if (lodepng_decode32(&out, &w, &h, png, len) != 0 || !out) {
-        printf("[STM32 EMU] a picture of the device front does not decode\n");
-        return nullptr;
-    }
-    lv_draw_buf_t* rgba = reinterpret_cast<lv_draw_buf_t*>(out);
-
-    if (cf == LV_COLOR_FORMAT_A8) {
-        lv_draw_buf_t* mask = lv_draw_buf_create(w, h, LV_COLOR_FORMAT_A8, 0);
-        if (mask) {
-            for (unsigned y = 0; y < h; y++) {
-                const uint8_t* src = rgba->data + y * rgba->header.stride;
-                uint8_t* dst = mask->data + y * mask->header.stride;
-                for (unsigned x = 0; x < w; x++) dst[x] = src[x * 4];
-            }
-        }
-        lv_draw_buf_destroy(rgba);
-        return mask;
-    }
-
-    for (unsigned y = 0; y < h; y++) {
-        uint8_t* p = rgba->data + y * rgba->header.stride;
-        for (unsigned x = 0; x < w; x++, p += 4) {
-            const uint8_t r = p[0];
-            p[0] = p[2];
-            p[2] = r;
-        }
-    }
-    rgba->header.cf = cf;
-    return rgba;
-}
-
-#define DECODE(name, cf) decode(cp_front_##name, cp_front_##name##_len, cf)
 
 /** An image (or with no picture, nothing) centred on a window point. It takes
  *  no input: what is clickable lies over it. */
@@ -101,7 +53,7 @@ void DeviceFront::create(lv_obj_t* parent, LedSource leds)
 {
     leds_ = leds;
 
-    static lv_draw_buf_t* front = DECODE(front, LV_COLOR_FORMAT_XRGB8888);
+    static lv_draw_buf_t* front = CP_FRONT_DECODE(front, LV_COLOR_FORMAT_XRGB8888);
     centred(parent, front, g::WIN_W / 2, g::WIN_H / 2);
 
     createPads(parent);
@@ -123,9 +75,9 @@ static void onPadEvent(lv_event_t* e)
 
 void DeviceFront::createPads(lv_obj_t* parent)
 {
-    static lv_draw_buf_t* face = DECODE(pad_face, LV_COLOR_FORMAT_A8);
-    static lv_draw_buf_t* hot  = DECODE(pad_hot, LV_COLOR_FORMAT_A8);
-    static lv_draw_buf_t* glow = DECODE(pad_glow, LV_COLOR_FORMAT_A8);
+    static lv_draw_buf_t* face = CP_FRONT_DECODE(pad_face, LV_COLOR_FORMAT_A8);
+    static lv_draw_buf_t* hot  = CP_FRONT_DECODE(pad_hot, LV_COLOR_FORMAT_A8);
+    static lv_draw_buf_t* glow = CP_FRONT_DECODE(pad_glow, LV_COLOR_FORMAT_A8);
 
     auto layer = [&](const lv_draw_buf_t* pic, int idx) {
         lv_obj_t* img = centred(parent, pic, g::PAD_CX[idx % 4], g::PAD_CY[3 - idx / 4]);
@@ -155,8 +107,8 @@ void DeviceFront::createPads(lv_obj_t* parent)
 
 void DeviceFront::createKnob(lv_obj_t* parent)
 {
-    static lv_draw_buf_t* knob  = DECODE(knob, LV_COLOR_FORMAT_ARGB8888);
-    static lv_draw_buf_t* light = DECODE(knob_light, LV_COLOR_FORMAT_ARGB8888);
+    static lv_draw_buf_t* knob  = CP_FRONT_DECODE(knob, LV_COLOR_FORMAT_ARGB8888);
+    static lv_draw_buf_t* light = CP_FRONT_DECODE(knob_light, LV_COLOR_FORMAT_ARGB8888);
 
     knob_      = centred(parent, knob, g::KNOB_CX, g::KNOB_CY);
     knobLight_ = centred(parent, light, g::KNOB_CX, g::KNOB_CY);
@@ -256,7 +208,15 @@ void DeviceFront::update()
         }
     }
 
-    if (lv_image_get_rotation(knob_) != angle_) lv_image_set_rotation(knob_, angle_);
+    /* Half the way each time: a step at once is nearly the 20 degrees between
+     * two flutes, which reads as a small turn the other way. */
+    int32_t left = (angle_ - drawnAngle_) % 3600;
+    if (left > 1800) left -= 3600;
+    if (left < -1800) left += 3600;
+    if (left != 0) {
+        drawnAngle_ = LV_ABS(left) < 10 ? angle_ : (drawnAngle_ + left / 2 + 3600) % 3600;
+        lv_image_set_rotation(knob_, drawnAngle_);
+    }
 
     const bool down = knobPushed_ || lv_obj_has_state(knobHit_, LV_STATE_PRESSED);
     if (down != knobDown_) {

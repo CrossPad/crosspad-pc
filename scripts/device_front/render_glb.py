@@ -39,7 +39,8 @@ purple = mat('purple', 0x441775, 0.55, 0, 0.2)     # purple solder mask
 silk   = mat('silk',   0xf2f0f5, 0.6,  0, 0.2)
 edge   = mat('edge',   0x2e1150, 0.5,  0, 0.3)     # routed board edge
 black  = mat('glass',  0x040405, 0.35, 0, 0.08)
-screw  = mat('screw',  0xc6c6cc, 0.38, 1.0)
+screw  = mat('screw',  0x121215, 0.45, 0, 0.4)     # black oxide
+metal  = mat('metal',  0xc6c6cc, 0.38, 1.0)
 pads   = mat('pads',   0xdcdce0, 0.55, 0, 0.3)     # translucent silicone, unlit
 button = mat('button', 0x9a9aa2, 0.4,  0.8)
 wall   = mat('wall',   0x35145c, 0.6,  0, 0.2)
@@ -68,8 +69,10 @@ for o in objs:
     if p in ('front_plate', 'top_LCD', 'backplate'):
         for slot in o.material_slots:
             slot.material = board_material(slot.material)
-    elif 'screw' in p or p.startswith('standoff'):
+    elif 'screw' in p:
         override(o, screw)
+    elif p.startswith('standoff'):
+        override(o, metal)
     elif p.startswith(('wall_', 'front_', 'back_', 'lcd_support')):
         override(o, wall)
     elif p == 'rubber_pads':

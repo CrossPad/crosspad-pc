@@ -58,6 +58,7 @@ private:
     lv_obj_t* knobLight_ = nullptr;
     lv_obj_t* knobHit_   = nullptr;
     int32_t   angle_     = 0;        ///< 0.1 degrees
+    int32_t   drawnAngle_ = 0;       ///< on its way to angle_
     int32_t   lastCC_    = -1;
     bool      knobPushed_ = false;
     bool      knobDown_   = false;   ///< as drawn

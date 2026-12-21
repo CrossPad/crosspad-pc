@@ -2,14 +2,12 @@
 
 /**
  * @file EmuJackPanel.hpp
- * @brief Visual audio/MIDI/USB jack connectors for the CrossPad PC emulator.
+ * @brief The plugs in the CrossPad's audio, MIDI and USB sockets, for the PC emulator.
  *
- * Renders a tab for each connector beside the device, where its socket is on
- * the side walls.
- * Audio jacks show VU meter bars when connected.
- * MIDI jacks use colored bars. USB uses a rectangular port shape
- * with COM port selection for UART host/device (OTG) functionality.
- * All jacks are clickable for device selection via styled dropdown menus.
+ * A connected socket shows its cable, with the level in an audio plug's
+ * barrel; an empty one the outline of the plug. The name of the socket and of
+ * the device picked for it are on a flag round the cable. A click opens the
+ * list of devices (for USB the serial ports: the board's UART).
  */
 
 #include "lvgl/lvgl.h"
@@ -43,7 +41,7 @@ public:
     /// Update a jack's device-name label.
     void setDeviceName(JackId id, const std::string& name);
 
-    /// Update a jack's connection status (green = connected, gray = none).
+    /// Plug a jack's cable in or take it out.
     void setConnected(JackId id, bool connected);
 
     /// Set stereo audio levels for a jack (used when connected).
@@ -65,13 +63,17 @@ public:
 
 private:
     struct Jack {
-        lv_obj_t* bar        = nullptr;   // bar shape on device edge
-        lv_obj_t* vuBarL     = nullptr;   // VU left channel bar (audio only)
-        lv_obj_t* vuBarR     = nullptr;   // VU right channel bar (audio only)
-        lv_obj_t* label      = nullptr;   // type/device name label
+        lv_obj_t* cable      = nullptr;   // the plug and its cable, while connected
+        lv_obj_t* ghost      = nullptr;   // the plug's outline, while not
+        lv_obj_t* vuL        = nullptr;   // level, left and right (audio only)
+        lv_obj_t* vuR        = nullptr;
+        lv_obj_t* flag       = nullptr;   // the plate behind the text (top wall only)
+        lv_obj_t* name       = nullptr;
+        lv_obj_t* label      = nullptr;   // the device
+        lv_obj_t* hit        = nullptr;   // what is clicked
         lv_obj_t* dropdown   = nullptr;
         bool      connected  = false;
-        bool      vertical   = false;     // true for audio OUT (left wall)
+        bool      side       = false;     // on the left wall (the outputs)
         JackId    id         = AUDIO_OUT1;
         int16_t   levelL     = 0;
         int16_t   levelR     = 0;
@@ -81,16 +83,15 @@ private:
     lv_obj_t* parent_ = nullptr;
     DeviceSelectedCb deviceSelectedCb_;
 
-    void createJack(lv_obj_t* parent, JackId id,
-                    int32_t barX, int32_t barY, int32_t barW, int32_t barH,
-                    int32_t lblX, int32_t lblY, int32_t lblW,
-                    const char* name, lv_dir_t dropdownDir);
+    /// @param at  the socket's middle along its wall, window pixels
+    void createJack(lv_obj_t* parent, JackId id, int32_t at, const char* name,
+                    const lv_draw_buf_t* cable, const lv_draw_buf_t* ghost);
 
-    void applyBarStyle(Jack& jack);
-    void updateVuBars(Jack& jack);
+    void applyConnected(Jack& jack);
+    void updateVu(Jack& jack);
     void closeAllDropdowns(int exceptJackId = -1);
 
-    static void onBarClicked(lv_event_t* e);
+    static void onJackClicked(lv_event_t* e);
     static void onDropdownChanged(lv_event_t* e);
     static void onScreenClicked(lv_event_t* e);
     static void onDropdownListCreated(lv_event_t* e);

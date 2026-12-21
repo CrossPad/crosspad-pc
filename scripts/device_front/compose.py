@@ -9,6 +9,8 @@ Writes into src/stm32_emu/front/:
   pad_glow.png       and what spills onto the board around it
   knob.png           the encoder knob, turned by the simulator
   knob_light.png     the light on the knob, which does not turn with it
+  cable_<jack>.png   the plug in each socket and its cable, out of the window
+  ghost_*.png        A8 outline of a plug, where a socket is empty
   FrontGeometry.hpp  where all of it sits
 """
 import math, random, sys
@@ -72,31 +74,41 @@ for y in g.PAD_Y_MM:
 dim = shrink(dim, (g.WIN_W, g.WIN_H)).filter(ImageFilter.GaussianBlur(1.6))
 paint(front, (60, 60, 80), dim, (0, 0))
 
-# The screws' cross recess and the light on the head, which the render's flat
-# lighting leaves faint.
+# The screws: black button heads with a hex socket, painted over the render's,
+# whose flat lighting leaves a black head without a shape.
 def screw(cx, cy, turn, strength):
     size = 40
     n = size * SS
-    c, r = n / 2, 2.3 * P * SS
-    cross = Image.new('L', (n, n), 0)
-    d = ImageDraw.Draw(cross)
-    for half_l, half_w in ((1.45, 0.29), (0.29, 1.45)):
-        d.rounded_rectangle([c - half_l * P * SS, c - half_w * P * SS,
-                             c + half_l * P * SS, c + half_w * P * SS], 0.2 * P * SS, fill=255)
-    cross = cross.rotate(turn, Image.BICUBIC)
-    head = disc(n, c, c, r, 255)
+    c, r = n / 2, 2.35 * P * SS
     pos = (whole(cx) - size // 2, whole(cy) - size // 2)
-    lit = disc(n, c - 0.7 * r, c - 0.8 * r, r, int(150 * strength)).filter(ImageFilter.GaussianBlur(r / 2.2))
-    paint(front, (255, 255, 255), shrink(ImageChops.multiply(lit, head), (size, size)), pos)
-    dark = disc(n, c + 0.6 * r, c + 0.75 * r, r, int(120 * strength)).filter(ImageFilter.GaussianBlur(r / 2.5))
-    paint(front, (20, 18, 30), shrink(ImageChops.multiply(dark, head), (size, size)), pos)
-    paint(front, (34, 32, 42), shrink(cross.point(lambda v: v * 215 // 255), (size, size)), pos)
+
+    def put(colour, mask):
+        paint(front, colour, shrink(mask, (size, size)), pos)
+
+    def hexagon(radius, dx=0.0, dy=0.0):
+        m = Image.new('L', (n, n), 0)
+        ImageDraw.Draw(m).regular_polygon((c + dx, c + dy, radius), 6, rotation=turn, fill=255)
+        return m
+
+    head = disc(n, c, c, r, 255)
+    put((25, 25, 29), head)
+    # the dome: lit from the upper left, dark on the far side
+    lit = disc(n, c - 0.42 * r, c - 0.48 * r, 0.5 * r, int(105 * strength)).filter(ImageFilter.GaussianBlur(r / 3.2))
+    put((205, 208, 222), ImageChops.multiply(lit, head))
+    dark = ImageChops.subtract(head, disc(n, c - 0.16 * r, c - 0.2 * r, r, 255)).filter(ImageFilter.GaussianBlur(r / 7))
+    put((4, 4, 6), ImageChops.multiply(dark.point(lambda v: v * 170 // 255), head))
+    # the socket: its far edge catches the light, its floor is a little lighter
+    socket = 1.28 * P * SS
+    put((118, 119, 130), hexagon(socket + 0.6 * SS, 0.5 * SS, 0.6 * SS).point(lambda v: int(v * 0.75 * strength)))
+    put((3, 3, 4), hexagon(socket))
+    floor = ImageChops.multiply(hexagon(socket * 0.72, 0.8 * SS, 1.0 * SS), hexagon(socket))
+    put((36, 36, 42), floor.filter(ImageFilter.GaussianBlur(1.2 * SS)).point(lambda v: int(v * 0.8 * strength)))
 
 
 for x, y, turn in g.SCREWS:
     screw(g.win_x(x), g.win_y(y), turn, 1.0)
 for x, y, turn in g.PAD_SCREWS:
-    screw(g.win_x(x), g.win_y(y), turn, 0.55)
+    screw(g.win_x(x), g.win_y(y), turn, 0.6)
 
 # The knob stands 11 mm above the board: its shadow stays put while it turns.
 kx, ky, kr = g.win_x(g.KNOB_X_MM), g.win_y(g.KNOB_Y_MM), g.KNOB_MM / 2 * P
@@ -129,61 +141,143 @@ glow = ImageChops.multiply(glow, ImageChops.invert(rrect(GLOW, half + 0.5, rad))
 glow.save(OUT / 'pad_glow.png', optimize=True)
 
 # ── knob ────────────────────────────────────────────────────────────────
+# A plain printed cylinder: 18 shallow round flutes down its side, a soft edge
+# and a flat grainy top. The flutes and the grain are what shows it turn.
 K = 96                                  # sprite; the knob is 89 px across
 n = K * SS
 c, R = n / 2, kr * SS
 rng = random.Random(7)
-knob = Image.new('RGBA', (n, n), (0, 0, 0, 0))
-d = ImageDraw.Draw(knob)
-# knurled side, seen from above as a toothed rim
-TEETH = 40
-pts = []
-for i in range(TEETH * 4):
-    a = 2 * math.pi * i / (TEETH * 4)
-    r = R if (i % 4) in (1, 2) else R - 1.7 * SS
-    pts.append((c + r * math.cos(a), c + r * math.sin(a)))
-d.polygon(pts, fill=(36, 24, 100, 255))
-for i in range(TEETH):
-    a = 2 * math.pi * (i + 0.375) / TEETH
-    d.line([(c + (R - 7 * SS) * math.cos(a), c + (R - 7 * SS) * math.sin(a)),
-            (c + (R - 0.6 * SS) * math.cos(a), c + (R - 0.6 * SS) * math.sin(a))],
-           fill=(92, 76, 186, 255), width=round(2.2 * SS))
-top = R - 6 * SS
-d.ellipse([c - top, c - top, c + top, c + top], fill=(58, 42, 142, 255))
-# the printed part's grain
-for _ in range(1500):
-    a, r = rng.random() * 2 * math.pi, math.sqrt(rng.random()) * (top - 2 * SS)
-    x, y, s = c + r * math.cos(a), c + r * math.sin(a), rng.uniform(0.5, 1.1) * SS
-    shade = rng.choice([(44, 30, 114), (72, 56, 160), (86, 70, 178), (50, 36, 126)])
-    d.ellipse([x - s, y - s, x + s, y + s], fill=shade + (255,))
-# the mark that shows the turn
-my = c - top + 9 * SS
-d.ellipse([c - 3.6 * SS, my - 3.6 * SS, c + 3.6 * SS, my + 3.6 * SS], fill=(214, 208, 250, 255))
+FLUTES, FLUTE_R = 18, 0.55 * P * SS
+
+body = disc(n, c, c, R, 255)
+d = ImageDraw.Draw(body)
+for i in range(FLUTES):
+    a = 2 * math.pi * i / FLUTES
+    x, y = c + (R + 0.25 * FLUTE_R) * math.cos(a), c + (R + 0.25 * FLUTE_R) * math.sin(a)
+    d.ellipse([x - FLUTE_R, y - FLUTE_R, x + FLUTE_R, y + FLUTE_R], fill=0)
+
+knob = Image.new('RGB', (n, n), (45, 35, 112))
+# the rounded edge falls away from the top
+top = R - 4.5 * SS
+fall = ImageChops.invert(disc(n, c, c, top, 255)).filter(ImageFilter.GaussianBlur(2.4 * SS))
+paint(knob, (27, 20, 74), fall.point(lambda v: v * 200 // 255), (0, 0))
+grain = Image.new('RGBA', (n, n), (0, 0, 0, 0))
+d = ImageDraw.Draw(grain)
+for _ in range(2600):
+    a, r = rng.random() * 2 * math.pi, math.sqrt(rng.random()) * R
+    x, y, s = c + r * math.cos(a), c + r * math.sin(a), rng.uniform(0.5, 1.2) * SS
+    d.ellipse([x - s, y - s, x + s, y + s],
+              fill=rng.choice([(30, 22, 84), (66, 54, 146), (88, 76, 176), (36, 27, 96)]) + (rng.randint(50, 125),))
+grain = grain.filter(ImageFilter.GaussianBlur(0.6 * SS))
+knob.paste(grain, (0, 0), grain)
+knob.putalpha(body.filter(ImageFilter.GaussianBlur(0.3 * SS)))
 shrink(knob, (K, K)).save(OUT / 'knob.png', optimize=True)
 
 light = Image.new('RGBA', (n, n), (0, 0, 0, 0))
-topmask = disc(n, c, c, top, 255)
-hi = disc(n, c - 12 * SS, c - 15 * SS, 20 * SS, 58).filter(ImageFilter.GaussianBlur(14 * SS))
-light.paste((235, 230, 255, 255), (0, 0), ImageChops.multiply(hi, disc(n, c, c, R, 255)))
-lo = ImageChops.subtract(disc(n, c, c, R - SS, 120), disc(n, c - 9 * SS, c - 12 * SS, R, 255))
-lo = lo.filter(ImageFilter.GaussianBlur(5 * SS))
-light.alpha_composite(Image.composite(Image.new('RGBA', (n, n), (6, 0, 30, 255)),
-                                      Image.new('RGBA', (n, n), (6, 0, 30, 0)),
-                                      ImageChops.multiply(lo, disc(n, c, c, R - SS, 255))).convert('RGBA'))
-# the chamfer round the top
-rim = Image.new('RGBA', (n, n), (0, 0, 0, 0))
-rd = ImageDraw.Draw(rim)
-box = [c - top, c - top, c + top, c + top]
-rd.arc(box, 150, 330, fill=(190, 180, 250, 130), width=round(1.6 * SS))
-rd.arc(box, -30, 150, fill=(10, 4, 40, 140), width=round(1.6 * SS))
-light.alpha_composite(rim.filter(ImageFilter.GaussianBlur(0.6 * SS)))
+inside = disc(n, c, c, R - 0.5 * SS, 255)
+def shine(colour, mask):
+    layer = Image.new('RGBA', (n, n), colour + (0,))
+    layer.putalpha(ImageChops.multiply(mask, inside))
+    light.alpha_composite(layer)
+shine((228, 224, 255), disc(n, c - 13 * SS, c - 16 * SS, 21 * SS, 52).filter(ImageFilter.GaussianBlur(13 * SS)))
+far = ImageChops.subtract(inside, disc(n, c - 6 * SS, c - 8 * SS, R, 255)).filter(ImageFilter.GaussianBlur(5 * SS))
+shine((5, 0, 26), far.point(lambda v: v * 150 // 255))
+near = ImageChops.subtract(disc(n, c, c, R - 2 * SS, 255), disc(n, c + 2.2 * SS, c + 2.8 * SS, R - 2 * SS, 255))
+shine((196, 188, 250), near.filter(ImageFilter.GaussianBlur(1.8 * SS)).point(lambda v: v * 105 // 255))
 shrink(light, (K, K)).save(OUT / 'knob_light.png', optimize=True)
+
+# ── plugs and cables ────────────────────────────────────────────────────
+# Drawn along an axis that leaves the device: u is the distance from the wall,
+# t the place across, -1 .. 1. A part is (length, half width at its start, at
+# its end, colour, how flat it is, highlight, length of its rounded far end).
+CW = 84                                  # sprite across the cable
+BLACK, RUBBER, METAL = (50, 50, 56), (40, 40, 45), (176, 178, 188)
+GREY, LIGHT = (196, 197, 204), (176, 177, 185)
+BLUE = (62, 132, 226)
+
+JACK35 = ((4, 12, 12, METAL, 1, .9, 0), (3, 18, 20.5, BLACK, 1.2, .25, 0),
+          (47, 20.5, 20.5, BLACK, 1.2, .25, 5), (15, 12.5, 9, RUBBER, 1, .2, 0))
+MIDI35 = JACK35[:2] + ((38, 20.5, 20.5, BLACK, 1.2, .25, 0), (4, 20.5, 20.5, BLUE, 1.2, .3, 0),
+                       (5, 20.5, 20.5, BLACK, 1.2, .25, 4), JACK35[3])
+USBC = ((6, 28, 28, METAL, 4, .8, 0), (2, 29, 31, GREY, 4, .25, 0),
+        (42, 31, 31, GREY, 4, .25, 7), (15, 13, 10, LIGHT, 1, .2, 0))
+
+
+def cable(length, parts, colour, half, lean, curve, light_side):
+    """The plug and its cable, the wall at the bottom, `length` px long. lean:
+    how far the cable has gone sideways at the window's edge."""
+    w, h = CW * SS, length * SS
+    img = Image.new('RGBA', (w, h), (0, 0, 0, 0))
+    px = img.load()
+    plug = sum(p[0] for p in parts)
+    for row in range(h):
+        u = (h - row - 0.5) / SS
+        cx, start = 0.0, 0.0
+        for size, w0, w1, col, flat, gloss, cap in parts:
+            if u < start + size:
+                v = (u - start) / size
+                hw = w0 + (w1 - w0) * v
+                left = start + size - u
+                if left < cap:           # the rounded shoulder
+                    hw -= cap - math.sqrt(cap * cap - (cap - left) ** 2)
+                if col in (RUBBER, LIGHT) and int((u - start) / 2.5) % 2:
+                    hw -= 1.2            # the strain relief's ribs
+                break
+            start += size
+        else:
+            v = (u - plug) / (length - plug)
+            cx = lean * v * v * (3 - 2 * v) + curve * math.sin(math.pi * v)
+            col, hw, flat, gloss = colour, half, 1, .22
+        for x in range(max(0, int((CW / 2 + cx - hw) * SS) - 1), min(w, int((CW / 2 + cx + hw) * SS) + 2)):
+            t = ((x + 0.5) / SS - CW / 2 - cx) / hw
+            if abs(t) >= 1:
+                continue
+            s = -t * light_side          # 1 on the lit side
+            roll = abs(t) ** (2 * flat)
+            shade = 0.98 + 0.30 * s * (1 if flat < 2 else 0.35) - 0.62 * roll * (0.6 if s > 0 else 1)
+            spec = gloss * math.exp(-((s - 0.42) / 0.17) ** 2)
+            px[x, row] = tuple(min(255, max(0, round(k * shade + 255 * spec * 0.5))) for k in col) + (255,)
+    return img
+
+
+def with_shadow(img, dx, dy):
+    a = img.getchannel('A')
+    sh = Image.new('L', img.size, 0)
+    sh.paste(a, (dx * SS, dy * SS))
+    out = Image.new('RGBA', img.size, (0, 0, 0, 0))
+    out.putalpha(sh.filter(ImageFilter.GaussianBlur(4 * SS)).point(lambda v: v * 130 // 255))
+    out.alpha_composite(img)
+    return out
+
+
+def outline(length, parts):
+    """A plug's shape as a thin line, white on black."""
+    flat = cable(length, parts, BLACK, 0.1, 0, 0, 1).getchannel('A')
+    flat.paste(0, (0, 0, flat.width, (length - round(sum(p[0] for p in parts))) * SS))
+    return ImageChops.subtract(flat, flat.filter(ImageFilter.MinFilter(2 * SS + 1)))
+
+
+body_l, body_t = g.win_x(-g.BODY_W_MM / 2), g.win_y(g.BODY_H_MM / 2)
+TOP, SIDE = whole(body_t), whole(body_l)
+for name, parts, colour, half, lean, curve in (
+        ('in1', JACK35, BLACK, 7.5, -13, -2), ('in2', JACK35, BLACK, 7.5, 7, 2),
+        ('usb', USBC, LIGHT, 8, -5, 3), ('midi_in', MIDI35, BLACK, 7.5, 5, -3),
+        ('midi_out', MIDI35, BLACK, 7.5, 14, 2)):
+    pic = with_shadow(cable(TOP, parts, colour, half, lean, curve, 1), 3, 6)
+    shrink(pic, (CW, TOP)).save(OUT / f'cable_{name}.png', optimize=True)
+for name, lean, curve in (('out1', 3, -3), ('out2', 9, 2)):
+    # drawn upright with the light from the other side, then laid to the left
+    pic = cable(SIDE, JACK35, BLACK, 7.5, lean, curve, -1).transpose(Image.ROTATE_90)
+    shrink(with_shadow(pic, 3, 6), (SIDE, CW)).save(OUT / f'cable_{name}.png', optimize=True)
+G = 74
+shrink(outline(G, JACK35), (CW, G)).save(OUT / 'ghost_jack.png', optimize=True)
+shrink(outline(G, USBC), (CW, G)).save(OUT / 'ghost_usb.png', optimize=True)
+shrink(outline(G, JACK35).transpose(Image.ROTATE_90), (G, CW)).save(OUT / 'ghost_side.png', optimize=True)
 
 # ── where it all goes ───────────────────────────────────────────────────
 def arr(values):
     return '{' + ', '.join(str(v) for v in values) + '}'
 
-body_l, body_t = g.win_x(-g.BODY_W_MM / 2), g.win_y(g.BODY_H_MM / 2)
 lines = [
     '// Written by scripts/device_front/compose.py from geometry.py. Window pixels.',
     '#pragma once',

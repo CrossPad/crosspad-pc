@@ -398,7 +398,9 @@ endif()
 # The device front's pictures (src/stm32_emu/front/, made by scripts/device_front/),
 # embedded: a kit's binary in a firmware slot has them with it.
 set(EMU_FRONT_SOURCES "")
-foreach(_name front pad_face pad_hot pad_glow knob knob_light)
+foreach(_name front pad_face pad_hot pad_glow knob knob_light
+        cable_in1 cable_in2 cable_usb cable_midi_in cable_midi_out cable_out1 cable_out2
+        ghost_jack ghost_usb ghost_side)
     set(_in "${CMAKE_SOURCE_DIR}/src/stm32_emu/front/${_name}.png")
     set(_out "${CMAKE_BINARY_DIR}/emu_front/${_name}.c")
     add_custom_command(OUTPUT "${_out}"
@@ -412,6 +414,7 @@ set(MAIN_SOURCES ${WIN_RESOURCES} src/hal/hal.c
     src/stm32_emu/Stm32EmuWindow.cpp
     src/stm32_emu/EmuJackPanel.cpp
     src/stm32_emu/DeviceFront.cpp
+    src/stm32_emu/FrontPicture.cpp
     src/stm32_emu/EmuSdCardSlot.cpp
     src/stm32_emu/KeyboardCapture.cpp
     src/crosspad_app.cpp
