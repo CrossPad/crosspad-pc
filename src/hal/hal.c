@@ -213,6 +213,9 @@ lv_display_t * sdl_hal_init(int32_t w, int32_t h)
   SDL_setenv("SDL_VIDEO_X11_WMCLASS", "CrossPad", 0);
   SDL_setenv("SDL_VIDEO_WAYLAND_WMCLASS", "CrossPad", 0);
   SDL_SetHint(SDL_HINT_APP_NAME, "CrossPad");
+  /* The compositor keeps drawing under and over the fullscreen panel: the
+   * overview, the switcher and the dock behave as with any other window. */
+  SDL_SetHint(SDL_HINT_VIDEO_X11_NET_WM_BYPASS_COMPOSITOR, "0");
   /* A fullscreen panel stays on its monitor when another window is used. */
   SDL_SetHint(SDL_HINT_VIDEO_MINIMIZE_ON_FOCUS_LOSS, "0");
 #endif
