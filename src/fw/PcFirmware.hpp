@@ -113,6 +113,7 @@ bool installAndSwitch(const std::string& pkg, bool allowUnknownBuild);
 bool switchToOther(bool clearRollback);
 /// Starts this binary again with the arguments it was started with and ends
 /// this process: the simulator's restart. False when it could not be started.
-bool restartSelf();
+/// With @p from and @p to, the argument @p from is replaced by @p to.
+bool restartSelf(const char* from = nullptr, const char* to = nullptr);
 
 } // namespace pc_fw

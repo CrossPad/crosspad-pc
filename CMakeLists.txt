@@ -384,7 +384,7 @@ set(PC_STUB_SOURCES
     src/pc_stubs/PcSubprocess.cpp
 )
 if(NOT EMSCRIPTEN)
-    list(APPEND PC_STUB_SOURCES src/pc_stubs/PcPower.cpp)
+    list(APPEND PC_STUB_SOURCES src/pc_stubs/PcPower.cpp src/pc_stubs/PcHostStats.cpp)
 endif()
 
 # Windows application icon

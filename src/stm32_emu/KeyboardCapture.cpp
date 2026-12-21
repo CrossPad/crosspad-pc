@@ -148,6 +148,10 @@ bool KeyboardCapture::handleKey(int keycode, bool pressed, bool isRepeat)
         if (onEscape_) onEscape_();
         return true;
     }
+    if (pressed && keycode == SDLK_F11) {
+        if (onFullscreen_) onFullscreen_();
+        return true;
+    }
 
     /* The power button, press and release both: holding the key past 0.5 s is
      * the drawer gesture, tapping it is the contextual back — the same split

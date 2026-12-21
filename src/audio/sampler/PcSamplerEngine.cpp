@@ -756,6 +756,8 @@ uint32_t native_sampler_scope_snapshot(float* out, uint32_t maxSamples, uint32_t
     return scope.snapshot(out, maxSamples);
 }
 
+uint32_t native_sampler_voices() { return st().node.engine.voicesActive(); }
+
 NativeSamplerStats native_sampler_stats() {
     State& s = st();
     NativeSamplerStats r;

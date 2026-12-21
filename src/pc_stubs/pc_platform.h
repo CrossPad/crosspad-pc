@@ -35,6 +35,14 @@ void pc_platform_set_audio_input(int index, crosspad::IAudioInput* input);
 /// Get an audio input by index
 crosspad::IAudioInput* pc_platform_get_audio_input(int index);
 
+/// Where the transport bar's voice count and render load come from: the audio
+/// lives in crosspad_app.cpp. Asked on the LVGL thread; unset, nothing is shown.
+struct PcMeters {
+    unsigned (*voices)() = nullptr;                               ///< voices sounding, all engines
+    bool (*dspLoad)(unsigned* avgPct, unsigned* gaps) = nullptr;  ///< the render's share of a block since the last call; blocks an output missed so far
+};
+void pc_platform_set_meters(const PcMeters& meters);
+
 /// Read back a LED pixel color (0-15) for the STM32 emulator display
 crosspad::RgbColor pc_get_led_color(uint16_t idx);
 

@@ -60,8 +60,14 @@ void crosspad_app_rebuild_ui();
 /// The saved "force 4:3" (device_preferences.json, fullscreen_4x3); readable
 /// before the display is made.
 bool crosspad_app_fullscreen_4x3();
-/// Saves it; in a fullscreen run the simulator restarts to apply it.
+/// Saves it. A fullscreen run applies it: at once with --hires, else by
+/// restarting the simulator.
 void crosspad_app_set_fullscreen_4x3(bool on);
+
+/// F11, Settings > Window: between the whole monitor and a window (--lcd and
+/// --fullscreen; nothing with the device body). At once with --hires, else by
+/// restarting the simulator. On the LVGL thread.
+void crosspad_app_toggle_fullscreen();
 
 /** The container apps are started in (the launcher's app area). */
 lv_obj_t* crosspad_app_container();

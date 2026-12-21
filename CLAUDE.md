@@ -81,7 +81,7 @@ pixels. The top bar and the apps lay themselves out by the size of the area
 they get, and are pixel-identical to the board's at 320x240. Settings -> Window
 -> *Fullscreen: force 4:3* (`fullscreen_4x3` in `device_preferences.json`)
 makes it 320x240 with bars; switched while fullscreen, the simulator restarts
-itself (`pc_fw::restartSelf()`). In `--lcd` and fullscreen the control port's
+itself (`pc_fw::restartSelf()`), with `--hires` it applies at once. In `--lcd` and fullscreen the control port's
 `click`/`drag` `lcd` space and `screenshot` are the display itself.
 
 `--hires` (with `--lcd`: a resizable window; with `--fullscreen`: the monitor)
@@ -96,6 +96,16 @@ for the new size: continuously where that takes 50 ms or less, else as soon as
 the size rests for 100 ms (`src/hires/PcHires.cpp`). Screens size in pixels, so
 a new area always needs a build; the app in front is started again (its page
 and scroll are not kept).
+
+F11 (or Settings -> Window) switches between fullscreen and a window in
+`--lcd`/`--fullscreen` runs: at once with `--hires` (`sdl_hal_hires_fullscreen()`,
+then PcHires.cpp follows the window's size), else by restarting with the other
+flag. Quitting: Alt+F4, Settings -> Window -> *Quit CrossPad*, or Power off.
+
+The transport bar shows the voices sounding in every engine (sampler, pitched,
+FM; no ceiling), and on a wide display a tile with the process's CPU (100 % =
+one core), the audio render's share of its block (DSP) and its memory
+(`src/pc_stubs/PcHostStats.cpp`, `pc_platform_set_meters()`).
 
 ### Compile Defines
 

@@ -73,14 +73,12 @@ static void cat_build_usb(lv_obj_t* parent, lv_group_t* group) {
 
 static void onForce4x3Changed(lv_event_t* e) {
     lv_obj_t* sw = (lv_obj_t*)lv_event_get_target(e);
-    /* In a fullscreen run this restarts the simulator and does not return. */
+    /* A fullscreen run without --hires restarts here and does not return. */
     crosspad_app_set_fullscreen_4x3(lv_obj_has_state(sw, LV_STATE_CHECKED));
 }
 
-static void cat_build_window(lv_obj_t* parent, lv_group_t* group) {
-    (void)group;
-    crosspad_gui::settings_section_header(parent, "Window");
-
+/// A line of the page: its name, and room at the right for a control.
+static lv_obj_t* window_row(lv_obj_t* parent, const char* text) {
     lv_obj_t* row = lv_obj_create(parent);
     lv_obj_set_size(row, LV_PCT(100), LV_SIZE_CONTENT);
     lv_obj_set_style_bg_opa(row, LV_OPA_TRANSP, 0);
@@ -92,10 +90,27 @@ static void cat_build_window(lv_obj_t* parent, lv_group_t* group) {
     lv_obj_remove_flag(row, LV_OBJ_FLAG_SCROLLABLE);
 
     lv_obj_t* lbl = lv_label_create(row);
-    lv_label_set_text(lbl, "Fullscreen: force 4:3");
+    lv_label_set_text(lbl, text);
     lv_obj_set_style_text_font(lbl, &lv_font_montserrat_12, 0);
     lv_obj_set_style_text_color(lbl, lv_color_hex(0xDDDDDD), 0);
     lv_obj_set_flex_grow(lbl, 1);
+    return row;
+}
+
+static void cat_build_window(lv_obj_t* parent, lv_group_t* group) {
+    (void)group;
+    crosspad_gui::settings_section_header(parent, "Window");
+
+    if (crosspad_app_lcd_only()) {
+        lv_obj_t* full = window_row(parent, "Fullscreen (F11)");
+        lv_obj_t* fsw = lv_switch_create(full);
+        lv_obj_set_size(fsw, CP_S(40), CP_S(20));
+        if (crosspad_app_fullscreen()) lv_obj_add_state(fsw, LV_STATE_CHECKED);
+        lv_obj_add_event_cb(fsw, [](lv_event_t*) { crosspad_app_toggle_fullscreen(); },
+                            LV_EVENT_VALUE_CHANGED, nullptr);
+    }
+
+    lv_obj_t* row = window_row(parent, "Fullscreen: force 4:3");
 
     lv_obj_t* sw = lv_switch_create(row);
     lv_obj_set_size(sw, CP_S(40), CP_S(20));
@@ -104,11 +119,19 @@ static void cat_build_window(lv_obj_t* parent, lv_group_t* group) {
 
     lv_obj_t* info = lv_label_create(parent);
     lv_label_set_text(info, crosspad_app_fullscreen()
-        ? "The board's 320x240 instead of 16:9.\nThe simulator restarts to apply it."
-        : "The board's 320x240 instead of 16:9\nwhen started with --fullscreen.");
+        ? (crosspad_app_hires() ? "4:3 with bars at the sides instead of 16:9."
+                                : "The board's 320x240 instead of 16:9.\nThe simulator restarts to apply it.")
+        : "4:3 instead of 16:9 when fullscreen.");
     lv_obj_set_style_text_font(info, &lv_font_montserrat_10, 0);
     lv_obj_set_style_text_color(info, lv_color_hex(0x888888), 0);
     lv_obj_set_width(info, LV_PCT(100));
+
+    lv_obj_t* quit = lv_button_create(parent);
+    lv_obj_t* ql = lv_label_create(quit);
+    lv_label_set_text(ql, LV_SYMBOL_POWER "  Quit CrossPad");
+    lv_obj_set_style_text_font(ql, &lv_font_montserrat_12, 0);
+    lv_obj_add_event_cb(quit, [](lv_event_t*) { crosspad_gui::getGuiPlatform().sendPowerOff(); },
+                        LV_EVENT_CLICKED, nullptr);
 }
 
 /* ── PC-specific settings: Bluetooth MIDI ───────────────────────────── */

@@ -67,6 +67,12 @@ void sdl_hal_fullscreen(lv_display_t * disp);
  */
 void sdl_hal_hires(lv_display_t * disp, bool fullscreen, bool force_4x3);
 
+/**
+ * Between the whole monitor and the window, while running (hi-res only): the
+ * display follows the new size (hires/PcHires.cpp).
+ */
+void sdl_hal_hires_fullscreen(lv_display_t * disp, bool on);
+
 /**********************
  *      MACROS
  **********************/

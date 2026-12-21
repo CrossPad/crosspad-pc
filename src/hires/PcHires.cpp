@@ -93,6 +93,9 @@ void follow(lv_timer_t*)
     if (!win || (SDL_GetWindowFlags(win) & SDL_WINDOW_MINIMIZED)) return;
     int w = 0, h = 0;
     SDL_GetWindowSize(win, &w, &h);
+    // Fullscreen is one more size of the window; "force 4:3" takes its middle.
+    const bool full = (SDL_GetWindowFlags(win) & SDL_WINDOW_FULLSCREEN) != 0;
+    if (full && crosspad_app_fullscreen_4x3() && w * 3 > h * 4) w = h * 4 / 3;
     if (w <= 0 || h <= 0 || (w == lv_display_get_horizontal_resolution(s_disp) &&
                              h == lv_display_get_vertical_resolution(s_disp)))
         return;
@@ -110,6 +113,8 @@ void follow(lv_timer_t*)
     s_frame = false;   // the buffers are new until the refresh below
     dsc->ignore_size_chg = 1;
     lv_display_set_resolution(s_disp, w, h);
+    // One to one: fullscreen it centres a 4:3 display and its mouse.
+    SDL_RenderSetLogicalSize((SDL_Renderer*)lv_sdl_window_get_renderer(s_disp), full ? w : 0, full ? h : 0);
     dsc->ignore_size_chg = 0;
     crosspad_app_rebuild_ui();
     lv_refr_now(s_disp);
@@ -120,13 +125,12 @@ void follow(lv_timer_t*)
 
 }  // namespace
 
-void pc_hires_attach(lv_display_t* disp, bool resizable_window)
+void pc_hires_attach(lv_display_t* disp)
 {
     lv_display_add_event_cb(
         disp, [](lv_event_t* e) { apply((lv_display_t*)lv_event_get_target(e)); },
         LV_EVENT_RESOLUTION_CHANGED, nullptr);
     apply(disp);
-    if (!resizable_window) return;
     s_disp   = disp;
     s_thread = SDL_ThreadID();
     lv_display_add_event_cb(disp, [](lv_event_t*) { s_frame = true; },

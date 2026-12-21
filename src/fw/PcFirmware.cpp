@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "fw/PcFirmware.hpp"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
@@ -592,9 +593,10 @@ bool installAndSwitch(const std::string& pkg, bool allowUnknownBuild) {
 
 bool switchToOther(bool clearRollback) { return switchTo(other(s_running), clearRollback, false); }
 
-bool restartSelf() {
+bool restartSelf(const char* from, const char* to) {
     std::vector<std::string> argv{PcUpdater::getCurrentExePath()};
     argv.insert(argv.end(), s_args.begin(), s_args.end());
+    if (from && to) std::replace(argv.begin() + 1, argv.end(), std::string(from), std::string(to));
     shareAssets();
     if (!launch(argv)) {
         std::printf("[Firmware] could not restart %s\n", argv[0].c_str());

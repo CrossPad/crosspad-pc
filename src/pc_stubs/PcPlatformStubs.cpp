@@ -70,6 +70,7 @@
 #include "pc_stubs/pc_platform.h"
 #ifndef __EMSCRIPTEN__
 #include "pc_stubs/PcPower.hpp"
+#include "pc_stubs/PcHostStats.hpp"
 #endif
 
 // crosspad-gui interfaces
@@ -244,6 +245,8 @@ private:
 // PcGuiPlatform — IGuiPlatform for desktop
 // =============================================================================
 
+static PcMeters s_meters;
+
 class PcGuiPlatform : public crosspad_gui::IGuiPlatform {
 public:
     PcGuiPlatform() : start_(std::chrono::steady_clock::now()) {
@@ -277,6 +280,31 @@ public:
     crosspad_gui::PowerSource getPowerSource() override {
         const PcPowerReading r = pc_power_source();
         return {r.noBattery, r.onMains};
+    }
+
+    crosspad_gui::HostStats getHostStats() override {
+        const PcHostStats h = pc_host_stats();
+        return {true, h.cpuPct, h.ramMb};
+    }
+
+    crosspad_gui::VoiceMeter getVoiceMeter() override {
+        crosspad_gui::VoiceMeter m;
+        if (!s_meters.voices) return m;
+        const unsigned n = s_meters.voices();
+        m.active = (uint8_t)(n > 255 ? 255 : n);
+        m.unlimited = true;
+        return m;
+    }
+
+    crosspad_gui::DspLoad getDspLoad() override {
+        crosspad_gui::DspLoad d;
+        unsigned avg = 0, gaps = 0;
+        if (!s_meters.dspLoad || !s_meters.dspLoad(&avg, &gaps)) return d;
+        d.avgPct = (uint8_t)(avg > 255 ? 255 : avg);
+        d.peakPct = d.avgPct;
+        d.overruns = gaps;
+        d.measured = true;
+        return d;
     }
 #endif
 
@@ -700,3 +728,5 @@ std::string pc_platform_resolve_sdcard_path(const std::string& virtualPath) {
     }
     return virtualPath;
 }
+
+void pc_platform_set_meters(const PcMeters& meters) { s_meters = meters; }

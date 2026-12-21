@@ -120,19 +120,21 @@ static int cursor_watch(void * user, SDL_Event * e)
 
 static void cursor_rest_cb(lv_timer_t * t)
 {
-  (void)t;
+  SDL_Window * win = sdl_hal_window((lv_display_t *)lv_timer_get_user_data(t));
+  /* A window's pointer stays; only a fullscreen panel's rests. */
+  if (!win || !(SDL_GetWindowFlags(win) & SDL_WINDOW_FULLSCREEN)) return;
   if (SDL_GetTicks() - s_moved_at > CURSOR_REST_MS && SDL_ShowCursor(SDL_QUERY) == SDL_ENABLE)
     SDL_ShowCursor(SDL_DISABLE);
 }
 
-static void cursor_auto_hide(void)
+static void cursor_auto_hide(lv_display_t * disp)
 {
   s_moved_at = SDL_GetTicks();
   SDL_AddEventWatch(cursor_watch, NULL);
-  lv_timer_create(cursor_rest_cb, 250, NULL);
+  lv_timer_create(cursor_rest_cb, 250, disp);
 }
 #else
-static void cursor_auto_hide(void) {}
+static void cursor_auto_hide(lv_display_t * disp) { (void)disp; }
 #endif
 
 /* LVGL's SDL driver takes the window's RESIZED event as a new display
@@ -162,7 +164,7 @@ void sdl_hal_fullscreen(lv_display_t * disp)
   /* Whole multiples only: every LCD pixel the same square, no smearing. */
   SDL_RenderSetIntegerScale(ren, SDL_TRUE);
   SDL_SetWindowFullscreen(win, SDL_WINDOW_FULLSCREEN_DESKTOP);
-  cursor_auto_hide();
+  cursor_auto_hide(disp);
 }
 
 void sdl_hal_hires(lv_display_t * disp, bool fullscreen, bool force_4x3)
@@ -170,23 +172,28 @@ void sdl_hal_hires(lv_display_t * disp, bool fullscreen, bool force_4x3)
   SDL_Window * win = sdl_hal_window(disp);
   SDL_Renderer * ren = (SDL_Renderer *)lv_sdl_window_get_renderer(disp);
   if (!win || !ren) return;
-  if (!fullscreen) {
-    lv_sdl_window_set_resizeable(disp, true);
-    SDL_SetWindowMinimumSize(win, 320, 240);   /* the UI is never drawn below scale 1 */
-    SDL_SetEventFilter(resized_filter, NULL);
-    return;
-  }
+  lv_sdl_window_set_resizeable(disp, true);
+  SDL_SetWindowMinimumSize(win, 320, 240);   /* the UI is never drawn below scale 1 */
+  /* The window's RESIZED would set the display's size from under PcHires.cpp:
+   * the filter keeps it off the driver. */
+  SDL_SetEventFilter(resized_filter, NULL);
+  cursor_auto_hide(disp);
+  if (!fullscreen) return;
   SDL_DisplayMode mode;
   if (SDL_GetDesktopDisplayMode(SDL_GetWindowDisplayIndex(win), &mode) != 0) return;
   int32_t w = mode.w, h = mode.h;
   if (force_4x3 && w * 3 > h * 4) w = h * 4 / 3;
-  /* The window's RESIZED would set the display to the whole monitor again:
-   * the filter keeps it off, and the logical size (one to one) adds the bars. */
-  SDL_SetEventFilter(resized_filter, NULL);
-  SDL_RenderSetLogicalSize(ren, w, h);
+  SDL_RenderSetLogicalSize(ren, w, h);   /* one to one; it adds the 4:3 bars */
   SDL_SetWindowFullscreen(win, SDL_WINDOW_FULLSCREEN_DESKTOP);
-  cursor_auto_hide();
   lv_display_set_resolution(disp, w, h);
+}
+
+void sdl_hal_hires_fullscreen(lv_display_t * disp, bool on)
+{
+  SDL_Window * win = sdl_hal_window(disp);
+  if (!win) return;
+  SDL_SetWindowFullscreen(win, on ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0);
+  if (!on) SDL_ShowCursor(SDL_ENABLE);
 }
 
 #ifndef __EMSCRIPTEN__

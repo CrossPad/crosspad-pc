@@ -9,10 +9,10 @@
  * fractions included (4.5 on 1920x1080). It sets crosspad-gui's cp_scale.h,
  * draws the Montserrat fonts at that size (PcHiresFonts.hpp), and scales
  * LVGL's own widgets through the display's DPI. Made again whenever the
- * display changes resolution. With resizable_window the display follows the
- * window's size while it is dragged.
+ * display changes resolution, and the display follows its window: dragged
+ * larger, or fullscreen and back.
  */
-void pc_hires_attach(lv_display_t* disp, bool resizable_window);
+void pc_hires_attach(lv_display_t* disp);
 
 /// The scale the UI is drawn at: 1 without --hires.
 float pc_hires_scale();

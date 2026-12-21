@@ -31,6 +31,7 @@
  * @see https://youtu.be/rGTw05GKwvU
  */
 
+#include <atomic>
 #include "ml_compat.h"
 
 #include "ml_utils.h"
@@ -601,6 +602,13 @@ float FmSynth_GetModulationPitchMultiplier(void)
     return modulationDepth * modulationPitch * (SineNorm((modSpeed * ((float)milliCnt) / 1000.0f)));
 }
 
+static std::atomic<int> soundingCount{0};
+
+int FmSynth_SoundingVoices()
+{
+    return soundingCount.load(std::memory_order_relaxed);
+}
+
 void FmSynth_Process(const float * /*in*/, float *out, int bufLen)
 {
     milliCnt += (uint32_t)((bufLen * 1000) / sample_rate);
@@ -625,6 +633,12 @@ void FmSynth_Process(const float * /*in*/, float *out, int bufLen)
             }
         }
         anySounding = anySounding || sounding[j];
+    }
+
+    {
+        int count = 0;
+        for (int j = 0; j < FM_VOICE_CNT; j++) count += sounding[j] ? 1 : 0;
+        soundingCount.store(count, std::memory_order_relaxed);
     }
 
     if (!anySounding)

@@ -52,6 +52,8 @@
 #include "crosspad-gui/components/app_orchestrator.h"
 #include "crosspad-gui/platform/IGuiPlatform.h"
 #include "crosspad-gui/components/volume_overlay.h"
+#include "crosspad-gui/components/ui_toast.h"
+#include "hal/hal.h"
 #include "crosspad-gui/components/power_gesture.h"
 #include "crosspad-gui/fw/IFwViewService.h"
 #ifdef __EMSCRIPTEN__
@@ -84,7 +86,9 @@ void fw_view_service_install(void);   // the board's (platform-idf main/fw_view_
 #include "audio/OutputRoute.hpp"
 #include "audio/sampler/PcInstrumentHost.hpp"
 #include "audio/sampler/PcPitchedPort.hpp"
+#include <crosspad/instrument/PitchedInstrument.hpp>
 #include "audio/sampler/PcSamplerPort.hpp"
+#include "audio/sampler/PcSamplerEngine.hpp"
 #include <crosspad-sampler/logic/kit_gate.hpp>
 #ifdef USE_VIRTUAL_AUDIO
 #include "audio/virtual/IVirtualSinkManager.hpp"
@@ -99,6 +103,7 @@ void fw_view_service_install(void);   // the board's (platform-idf main/fw_view_
 #include "crosspad/audio/PeakMeter.hpp"
 #include "crosspad/audio/SynthEngineNode.hpp"
 #include "synth/MlPianoSynth.hpp"
+#include <ml_fm.h>
 #if __has_include("crosspad-mixer/AudioMixerEngine.hpp")
 #include "crosspad-mixer/AudioMixerEngine.hpp"
 #include "audio/PcFxBus.hpp"
@@ -366,6 +371,11 @@ static void saveDevicePrefs() {
     printf("[DevPrefs] Saved to %s\n", path.c_str());
 }
 
+/// A window with no frame says how to leave it.
+static void fullscreenHint() {
+    ui_toast_show("F11: window    Alt+F4: quit", 5000);
+}
+
 bool crosspad_app_fullscreen_4x3() {
     /* Asked before the display is made, so before crosspad_app_init() reads
      * the preferences: read them here the first time. */
@@ -379,7 +389,23 @@ void crosspad_app_set_fullscreen_4x3(bool on) {
     setDevicePrefs([on](DevicePreferences& p) { p.fullscreen4x3 = on; });
     saveDevicePrefs();
 #ifndef __EMSCRIPTEN__
-    if (s_fullscreen) pc_fw::restartSelf();
+    // With --hires the window follows it live (hires/PcHires.cpp).
+    if (s_fullscreen && !s_hires) pc_fw::restartSelf();
+#endif
+}
+
+void crosspad_app_toggle_fullscreen() {
+#ifndef __EMSCRIPTEN__
+    if (!s_lcdOnly) return;
+    if (s_hires) {
+        s_fullscreen = !s_fullscreen;
+        sdl_hal_hires_fullscreen(lv_display_get_default(), s_fullscreen);
+        if (s_fullscreen) fullscreenHint();
+        else              ui_toast_dismiss();
+        return;
+    }
+    // The display's resolution is made at the start in this mode.
+    pc_fw::restartSelf(s_fullscreen ? "--fullscreen" : "--lcd", s_fullscreen ? "--lcd" : "--fullscreen");
 #endif
 }
 
@@ -1584,6 +1610,28 @@ static void boot_devices()
         crosspad_pc::instrument_host_init();
         s_audioModule.start();
         s_outRate = cfg.sampleRate;
+        PcMeters meters;
+        meters.voices = [] {
+            return (unsigned)crosspad_pc::native_sampler_voices() +
+                   (unsigned)crosspad_pc::pitched_port_instrument().soundingVoices() +
+                   (unsigned)FmSynth_SoundingVoices();
+        };
+        meters.dspLoad = [](unsigned* avgPct, unsigned* gaps) {
+            static uint32_t cycles = 0;
+            static uint64_t busyUs = 0;
+            const uint32_t c = s_audioModule.diagCycles_.load();
+            const uint64_t b = s_audioModule.diagProcessUsSum_.load();
+            const uint64_t blocksUs = (uint64_t)(c - cycles) * s_audioModule.getConfig().frameCount *
+                                      1000000u / s_audioModule.getConfig().sampleRate;
+            *avgPct = blocksUs ? (unsigned)(((b - busyUs) * 100 + blocksUs / 2) / blocksUs) : 0;
+            /* What was heard: a ring ran dry. A late pass alone the ring covers. */
+            *gaps = (pcAudio.isOpen() ? pcAudio.diagRingShortfalls_.load() : 0) +
+                    (pcAudio2.isOpen() ? pcAudio2.diagRingShortfalls_.load() : 0);
+            cycles = c;
+            busyUs = b;
+            return true;
+        };
+        pc_platform_set_meters(meters);
 
 #ifdef USE_PIPEWIRE
         // Expose OUT1 as a virtual source ("CrossPad Out") that OBS/DAWs can
@@ -1691,6 +1739,8 @@ static void boot_finish()
     stm32Emu.getKeyboardCapture().setPowerCallback(crosspad_gui::powerButtonPress);
     stm32Emu.getKeyboardCapture().setPowerReleaseCallback(crosspad_gui::powerButtonRelease);
     stm32Emu.getKeyboardCapture().setVolumeCallback(crosspad_gui::volume_overlay_toggle);
+    stm32Emu.getKeyboardCapture().setFullscreenCallback(crosspad_app_toggle_fullscreen);
+    if (s_fullscreen) fullscreenHint();
 
     /* The board's boot-time decisions, made here as its platform makes them,
      * whatever app the firmware is: pad 16 held through the boot goes back

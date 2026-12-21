@@ -92,6 +92,9 @@ bool native_sampler_waveform(const char* path, int16_t* out, uint32_t count,
 bool native_sampler_preview(const char* path, uint32_t start, uint32_t end, int volume, int pan);
 
 void native_sampler_scope_enable(bool on);
+/// Voices sounding now; unlike native_sampler_stats() it resets nothing.
+uint32_t native_sampler_voices();
+
 uint32_t native_sampler_scope_snapshot(float* out, uint32_t maxSamples, uint32_t* sampleRate);
 
 /// What the control port's smpl_peak reports.
