@@ -484,6 +484,7 @@ if(USE_AUDIO)
         src/audio/sampler/PcSamplerPort.cpp
         src/audio/sampler/PcPitchedPort.cpp
         src/audio/sampler/PcInstrumentHost.cpp
+        src/audio/sampler/PcWaveColumns.cpp
         src/sequencer/PcSequencer.cpp
         src/song/PcSongEnginePort.cpp
         src/song/PcSongSounds.cpp

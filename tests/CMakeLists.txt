@@ -79,6 +79,7 @@ set(AUDIO_TEST_SOURCES
     ${PROJECT_SOURCE_DIR}/src/audio/PcAudio.cpp
     ${PROJECT_SOURCE_DIR}/src/audio/PcAudioModule.cpp
     ${PROJECT_SOURCE_DIR}/src/audio/PcFxBus.cpp
+    ${PROJECT_SOURCE_DIR}/src/audio/sampler/PcWaveColumns.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/audio/audio_test_stubs.cpp
 )
 
@@ -110,6 +111,7 @@ set(AUDIO_TEST_FILES
     audio/test_PitchedEngine.cpp
     audio/test_OutputRoute.cpp
     audio/test_PcFxBus.cpp
+    audio/test_WaveColumns.cpp
 )
 
 # ── Native PipeWire backend tests (only when CMake detected usable headers) ──
