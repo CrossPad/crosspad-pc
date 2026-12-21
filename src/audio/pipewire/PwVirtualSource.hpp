@@ -3,7 +3,7 @@
 
 /**
  * @file PwVirtualSource.hpp
- * @brief Native PipeWire Audio/Source/Virtual stream — exposes CrossPad's
+ * @brief Native PipeWire Audio/Source stream — exposes CrossPad's
  *        OUT1 mix as a virtual microphone ("CrossPad Out") that OBS/DAWs
  *        can pick up directly, without a loopback/monitor round-trip.
  *
@@ -40,7 +40,7 @@ public:
     PwVirtualSource(const PwVirtualSource&) = delete;
     PwVirtualSource& operator=(const PwVirtualSource&) = delete;
 
-    /// Create and connect an Audio/Source/Virtual pw_stream named @p nodeName.
+    /// Create and connect an Audio/Source pw_stream named @p nodeName.
     /// Blocks (bounded) until the stream reaches PAUSED/STREAMING. Returns
     /// false on daemon-unreachable, stream-connect failure, or timeout while
     /// still CONNECTING.

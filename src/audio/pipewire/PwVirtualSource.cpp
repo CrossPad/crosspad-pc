@@ -67,7 +67,9 @@ bool PwVirtualSource::start(const char* nodeName, const char* description,
     PwContext::Lock lock(ctx);
 
     struct pw_properties* props = pw_properties_new(
-        PW_KEY_MEDIA_CLASS,       "Audio/Source/Virtual",
+        // A stream that produces is a plain source: as ".../Virtual" its
+        // ports come out as inputs and nothing can record it.
+        PW_KEY_MEDIA_CLASS,       "Audio/Source",
         PW_KEY_NODE_NAME,         nodeName,
         PW_KEY_NODE_DESCRIPTION,  description,
         PW_KEY_NODE_NICK,         description,
