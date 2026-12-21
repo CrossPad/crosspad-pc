@@ -22,6 +22,8 @@ void MlPianoSynth::init()
     // Pre-size for 2048 so process() never allocates on the audio thread even if
     // limits grow.
     monoBuf_.assign(2048, 0.0f);
+    queue_.reserve(kQueueSize);
+    batch_.reserve(kQueueSize);
 
     initialized_ = true;
 }
@@ -31,47 +33,69 @@ void MlPianoSynth::cleanup()
     initialized_ = false;
 }
 
-void MlPianoSynth::noteOn(uint8_t note, uint8_t velocity)
+void MlPianoSynth::push(const Cmd& cmd)
 {
     if (!initialized_) return;
-    std::lock_guard<std::mutex> lock(mutex_);
-    float vel = velocity / 127.0f;
-    FmSynth_NoteOn(midiChannel_, note, vel);
+    std::lock_guard<std::mutex> lock(queueMutex_);
+    // Full only if nothing renders; the newest matter (a later note-off).
+    if (queue_.size() >= kQueueSize) queue_.erase(queue_.begin());
+    queue_.push_back(cmd);
+}
+
+void MlPianoSynth::apply(const Cmd& cmd)
+{
+    switch (cmd.op) {
+    case Op::NoteOn:   FmSynth_NoteOn(cmd.channel, cmd.note, cmd.value); break;
+    case Op::NoteOff:  FmSynth_NoteOff(cmd.channel, cmd.note); break;
+    case Op::Bend:     FmSynth_PitchBend(cmd.channel, cmd.value); break;
+    case Op::Attack:   FmSynth_Attack(0, cmd.value); break;
+    case Op::Decay:    FmSynth_Decay1(0, cmd.value); break;
+    case Op::Sustain:  FmSynth_DecayL(0, cmd.value); break;
+    case Op::Release:  FmSynth_Release(0, cmd.value); break;
+    case Op::Feedback: FmSynth_Feedback(0, cmd.value); break;
+    }
+}
+
+void MlPianoSynth::render(uint32_t frames)
+{
+    // try_lock: a player holding the queue only delays its note by a block.
+    if (queueMutex_.try_lock()) {
+        batch_.swap(queue_);
+        queueMutex_.unlock();
+    }
+    for (const Cmd& cmd : batch_) apply(cmd);
+    batch_.clear();
+    FmSynth_Process(nullptr, monoBuf_.data(), static_cast<int>(frames));
+}
+
+void MlPianoSynth::noteOn(uint8_t note, uint8_t velocity)
+{
+    push({Op::NoteOn, midiChannel_, note, velocity / 127.0f});
 }
 
 void MlPianoSynth::noteOff(uint8_t note)
 {
-    if (!initialized_) return;
-    std::lock_guard<std::mutex> lock(mutex_);
-    FmSynth_NoteOff(midiChannel_, note);
+    push({Op::NoteOff, midiChannel_, note, 0.0f});
 }
 
 void MlPianoSynth::setPitchBend(int16_t bend)
 {
-    if (!initialized_) return;
-    std::lock_guard<std::mutex> lock(mutex_);
-    FmSynth_PitchBend(midiChannel_, bend / 8192.0f);
+    push({Op::Bend, midiChannel_, 0, bend / 8192.0f});
 }
 
 void MlPianoSynth::setAttack(float value)
 {
-    if (!initialized_) return;
-    std::lock_guard<std::mutex> lock(mutex_);
-    FmSynth_Attack(0, value);
+    push({Op::Attack, 0, 0, value});
 }
 
 void MlPianoSynth::setDecay(float value)
 {
-    if (!initialized_) return;
-    std::lock_guard<std::mutex> lock(mutex_);
-    FmSynth_Decay1(0, value);
+    push({Op::Decay, 0, 0, value});
 }
 
 void MlPianoSynth::setSustain(uint8_t value)
 {
-    if (!initialized_) return;
-    std::lock_guard<std::mutex> lock(mutex_);
-    FmSynth_DecayL(0, value / 127.0f);
+    push({Op::Sustain, 0, 0, value / 127.0f});
 }
 
 uint8_t MlPianoSynth::getSustain()
@@ -81,16 +105,12 @@ uint8_t MlPianoSynth::getSustain()
 
 void MlPianoSynth::setRelease(float value)
 {
-    if (!initialized_) return;
-    std::lock_guard<std::mutex> lock(mutex_);
-    FmSynth_Release(0, value);
+    push({Op::Release, 0, 0, value});
 }
 
 void MlPianoSynth::setFeedback(float value)
 {
-    if (!initialized_) return;
-    std::lock_guard<std::mutex> lock(mutex_);
-    FmSynth_Feedback(0, value);
+    push({Op::Feedback, 0, 0, value});
 }
 
 void MlPianoSynth::setFilterCutoff(float) {}
@@ -137,15 +157,7 @@ void MlPianoSynth::process(int16_t* stereoOut, uint32_t frames)
         return;
     }
 
-    // try_lock: never block the audio thread on MIDI-callback param changes.
-    if (mutex_.try_lock()) {
-        FmSynth_Process(nullptr, monoBuf_.data(), static_cast<int>(frames));
-        mutex_.unlock();
-    } else {
-        // Couldn't render this cycle — output true silence, not the stale
-        // previous buffer (repeating a chunk is an audible tonal artifact).
-        std::fill(monoBuf_.begin(), monoBuf_.begin() + frames, 0.0f);
-    }
+    render(frames);
 
     // Convert float mono -> int16 stereo + track peak
     int16_t maxAbs = 0;
@@ -181,15 +193,7 @@ void MlPianoSynth::process(float* stereoOut, uint32_t frames)
         return;
     }
 
-    // try_lock: never block the audio thread on MIDI-callback param changes.
-    if (mutex_.try_lock()) {
-        FmSynth_Process(nullptr, monoBuf_.data(), static_cast<int>(frames));
-        mutex_.unlock();
-    } else {
-        // Couldn't render this cycle — output true silence, not the stale
-        // previous buffer (repeating a chunk is an audible tonal artifact).
-        std::fill(monoBuf_.begin(), monoBuf_.begin() + frames, 0.0f);
-    }
+    render(frames);
 
     // Mono → interleaved stereo float, with FmSynth-style 0.5 gain attenuation
     // (matches the int16 path's *0.5 implicit in << 14 shift).

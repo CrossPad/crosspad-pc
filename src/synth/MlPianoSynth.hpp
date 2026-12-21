@@ -6,7 +6,9 @@
  *
  * Wraps the FmSynth_* global API into crosspad::ISynthEngine interface.
  * Audio thread calls process() to fill buffers; GUI/MIDI thread calls
- * noteOn/noteOff. A mutex protects parameter changes from the audio thread.
+ * noteOn/noteOff. Notes and parameters are queued and applied by process(),
+ * so the FM synth is the audio thread's alone and a block is never left
+ * unrendered because another thread was playing.
  */
 
 #include <crosspad/synth/ISynthEngine.hpp>
@@ -76,10 +78,26 @@ public:
     void setFeedback(float value);
 
 private:
+    enum class Op : uint8_t { NoteOn, NoteOff, Bend, Attack, Decay, Sustain, Release, Feedback };
+    struct Cmd {
+        Op op;
+        uint8_t channel;
+        uint8_t note;
+        float value;
+    };
+    static constexpr size_t kQueueSize = 512;
+
+    void push(const Cmd& cmd);
+    void apply(const Cmd& cmd);
+    /// Applies what was queued and renders into monoBuf_.
+    void render(uint32_t frames);
+
     uint32_t sampleRate_ = 44100;
     uint8_t midiChannel_ = 0;
     bool initialized_ = false;
-    std::mutex mutex_;
+    std::mutex queueMutex_;       ///< guards queue_ only
+    std::vector<Cmd> queue_;      ///< from the players
+    std::vector<Cmd> batch_;      ///< the audio thread's, being applied
     std::vector<float> monoBuf_;  ///< Pre-allocated temp buffer for FmSynth_Process
     std::atomic<int16_t> peakL_{0};
     std::atomic<int16_t> peakR_{0};

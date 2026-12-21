@@ -80,6 +80,10 @@ set(AUDIO_TEST_SOURCES
     ${PROJECT_SOURCE_DIR}/src/audio/PcAudioModule.cpp
     ${PROJECT_SOURCE_DIR}/src/audio/PcFxBus.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/audio/audio_test_stubs.cpp
+    ${PROJECT_SOURCE_DIR}/src/synth/MlPianoSynth.cpp
+    ${PROJECT_SOURCE_DIR}/lib/ml_synth/ml_fm.cpp
+    ${PROJECT_SOURCE_DIR}/lib/ml_synth/ml_status_stub.cpp
+    ${PROJECT_SOURCE_DIR}/lib/ml_synth/ml_utils_stub.cpp
 )
 
 # ── Test sources ──
@@ -110,6 +114,7 @@ set(AUDIO_TEST_FILES
     audio/test_PitchedEngine.cpp
     audio/test_OutputRoute.cpp
     audio/test_PcFxBus.cpp
+    audio/test_MlPianoSynth.cpp
 )
 
 # ── Native PipeWire backend tests (only when CMake detected usable headers) ──
@@ -146,6 +151,7 @@ target_include_directories(crosspad_tests PRIVATE
     ${PROJECT_SOURCE_DIR}/src/apps/crosspad-mixer/include
     ${PROJECT_SOURCE_DIR}/src/apps/crosspad-mixer/include/crosspad-mixer
     ${PROJECT_SOURCE_DIR}/src/apps/crosspad-sampler/include
+    ${PROJECT_SOURCE_DIR}/lib/ml_synth
     ${CMAKE_CURRENT_SOURCE_DIR}
     ${CMAKE_CURRENT_SOURCE_DIR}/audio
 )
