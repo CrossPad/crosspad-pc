@@ -317,6 +317,7 @@ Used by the [crosspad-mcp](https://github.com/CrossPad/crosspad-mcp) simulator t
 | `CROSSPAD_AUDIO=on\|isolated\|off` | `on` (default without an id): plain names, and the default-sink takeover when `pw_takeover_default` is on (off in a fresh profile). `isolated` (default with an id): real audio, suffixed names, no takeover. `off`: no audio device, no virtual sinks. Anything but `on` with no id uses id `test`. Only the primary `on` instance ever takes the default sink |
 | `CROSSPAD_PROFILE_DIR` | replaces `~/.crosspad` (preferences, device_preferences, mixer_state, cache; the SD card path comes from its `device_preferences.json`). The updater's version cache still lives under `$HOME` |
 | `CROSSPAD_NO_MIDI=1` | no MIDI ports touched |
+| `CROSSPAD_FAKE_BATTERY=ac\|57\|57+` | replaces the host's power reading (`src/pc_stubs/PcPower.cpp`: `SDL_GetPowerInfo` every 5 s, shown through `IGuiPlatform::getPowerSource()`): `ac` = no battery ("AC" in it), `57` = on battery at 57 %, `57+` = on mains |
 | `SDL_VIDEODRIVER=dummy SDL_RENDER_DRIVER=software` | headless; the control port's screenshot still works |
 
 `scripts/sim_start_stress.py N` starts an isolated instance N times and classifies each start OK / HANG / CRASH (gdb stacks for a hang, `--gdb` for a segfault); see its `--help`.
