@@ -143,7 +143,8 @@ src/
   crosspad_deps.hpp             — required crosspad-core / crosspad-gui versions
   hal/hal.c                     — SDL2 HAL (display, mouse as the touch panel -- its own driver, so crosspad-gui's touch_gesture can wrap it --, keyboard, mousewheel)
   freertos/                     — FreeRTOS port glue (POSIX, Win32)
-  stm32_emu/                    — device body: LCD, encoder, pads, jack panel, SD slot, keyboard capture
+  stm32_emu/                    — the default window: DeviceFront (a render of the device's front, `front/*.png`, with LEDs, pressed pads,
+                                  knob and power button over it), jack panel, SD slot, keyboard capture
   midi/                         — PcMidi (RtMidi, auto-connect), PcBleMidi (SimpleBLE)
   audio/                        — RtAudio output/input, audio module, sampler/ (core's SamplerEngine: kits, pitched; its README),
                                   pipewire/ (Linux virtual-audio backend, see docs/virtual-audio.md), virtual/
@@ -173,6 +174,8 @@ scripts/
   run.sh                        — Smart build+run script
   sim_start_stress.py           — start an isolated instance N times, classify each start
   make_fw_package.py            — a kit's binary as a firmware package on the card
+  device_front/                 — remakes src/stm32_emu/front/ from the enclosure model (not in this repo): `blender -b --factory-startup
+                                  --python render_glb.py -- <crosspad.glb> <out.png>`, then `python3 compose.py <out.png>`; positions in geometry.py
 tests/                          — Catch2 tests (ctest labels: gui, flaky)
 docs/                           — design notes; instructions.md is the in-app Help text
 ```
@@ -318,7 +321,7 @@ This simulator must stay compatible with the ESP32-S3 firmware ([platform-idf](h
 - **PadManager is the single source of truth** for pad state, note mapping, and LED coordination. Always route pad events through PadManager, not directly to apps.
 - **Settings persistence** uses `IKeyValueStore` abstraction — ESP32 uses NVS, PC uses filesystem. `CrosspadSettings` singleton must be loaded/saved through this interface.
 - **crosspad-gui components** are shared — launcher, status bar, styles. The PC simulator sets `IGuiPlatform` for display dimensions and hooks.
-- **LCD resolution** is 320x240 (`CP_LCD_HOR_RES`/`CP_LCD_VER_RES`), matching hardware. The SDL window is larger (490x714, `Stm32EmuWindow::WIN_W/WIN_H`) to include the emulator body.
+- **LCD resolution** is 320x240 (`CP_LCD_HOR_RES`/`CP_LCD_VER_RES`), matching hardware. The SDL window is larger (760x900, `Stm32EmuWindow::WIN_W/WIN_H`): the device's front with the controls round it; the LCD is at (220,99), 1:1.
 
 ### Remote Control Server
 
@@ -348,6 +351,7 @@ Used by the [crosspad-mcp](https://github.com/CrossPad/crosspad-mcp) simulator t
 - crosspad-core and crosspad-gui use `idf_component_register()` in their own CMakeLists.txt (ESP-IDF build system). This project bypasses that by globbing their sources in the top-level CMakeLists.txt.
 - Third-party code (LVGL, RtMidi, RtAudio, ml_synth) is compiled with warnings suppressed (`/w` on MSVC). Project code uses default warning levels.
 - `LV_USE_FS_WIN32` is enabled with driver letter `'C'` for Windows file system access (`LV_USE_FS_POSIX` with `'C'` elsewhere).
+- Linux: a crash prints the signal, the thread and a backtrace to stderr and appends it to `<profile>/crash.log` (`src/pc_stubs/CrashHandler.cpp`; off under ASan). LVGL's built-in heap hides use-after-free from ASan: for such a hunt set `LV_USE_STDLIB_MALLOC` to `LV_STDLIB_CLIB` locally.
 - FreeRTOS heap is 32 MB (`config/FreeRTOSConfig.h`). The MSVC-MingW port uses Windows threads under the hood.
 - FetchContent pulls ArduinoJson 7.3.0 (required by crosspad-core settings), RtMidi 6.0.0, RtAudio 6.0.0, SimpleBLE v0.7.3 with fmt 11.0.2 (when `USE_BLE`), and Catch2 v3.5.0 (tests).
 - Platform repos stay thin: logic that could run on another platform goes to crosspad-core, UI to crosspad-gui (https://crosspad.app/docs/concepts/where-code-belongs/, https://crosspad.app/docs/concepts/manifesto/).
