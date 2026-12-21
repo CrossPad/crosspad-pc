@@ -70,13 +70,26 @@ board's data and `src/wasm/board/` headers for its Settings/Firmware apps) and
 `src/freertos/wasm/` (tasks as fibers). `--lcd` (any build) makes the display
 the LCD alone.
 
+### Fullscreen (`--fullscreen`, not in the browser build)
+
+The LCD alone over the whole monitor, no device body. The display is 480x270
+(16:9, 4x on 1920x1080; `CROSSPAD_FULLSCREEN_RES=WxH` overrides, at least
+320x240), scaled by SDL's logical size with integer scaling and nearest pixels
+(`sdl_hal_fullscreen()` in `src/hal/hal.c`), the mouse mapped back to display
+pixels. The top bar and the apps lay themselves out by the size of the area
+they get, and are pixel-identical to the board's at 320x240. Settings -> Window
+-> *Fullscreen: force 4:3* (`fullscreen_4x3` in `device_preferences.json`)
+makes it 320x240 with bars; switched while fullscreen, the simulator restarts
+itself (`pc_fw::restartSelf()`). In `--lcd` and fullscreen the control port's
+`click`/`drag` `lcd` space and `screenshot` are the display itself.
+
 ### Compile Defines
 
 The `CrossPad` target gets: `PLATFORM_PC=1`, `USE_LVGL=1`, `USE_FREERTOS=1`, `CP_LCD_HOR_RES=320`, `CP_LCD_VER_RES=240`, `CROSSPAD_REGISTER_APP_NAMED_FUNCTIONS=1`, the build's `CROSSPAD_CORE_REV` / `CROSSPAD_GUI_REV` / `CROSSPAD_PC_VERSION` and the kit's `CROSSPAD_FW_KIT_*` / `CROSSPAD_FW_STANDALONE_APP` / `CROSSPAD_FW_TOP_BAR`, plus `USE_MIDI=1`, `USE_AUDIO=1`, `USE_BLE=1`, `USE_VIRTUAL_AUDIO=1` when those options are ON, and `CROSSPAD_DEV_BUILD=1` when `BUILD_TESTING` is ON. On Linux the link wraps `lv_async_call` (`CROSSPAD_WRAP_LV_ASYNC=1`).
 
 ### Core / GUI version gate
 
-`src/crosspad_deps.hpp` declares the crosspad-core / crosspad-gui versions this simulator was written against (today core 2.48.0, gui 2.14.0; major mismatch is `#error`, minor/patch drift a `#warning`). Bump it together with the `lib/` submodules, after building and running against them. Keep the pins in step with what platform-idf's `main` uses.
+`src/crosspad_deps.hpp` declares the crosspad-core / crosspad-gui versions this simulator was written against (today core 2.60.0, gui 2.24.0; major mismatch is `#error`, minor/patch drift a `#warning`). Bump it together with the `lib/` submodules, after building and running against them. Keep the pins in step with what platform-idf's `main` uses.
 
 ## Architecture
 
@@ -149,7 +162,7 @@ docs/                           — design notes; instructions.md is the in-app 
 
 - **crosspad-appstore**: the App Store (PC only). It hides itself from its own list, so it cannot remove itself, and release builds (`BUILD_TESTING=OFF`) leave it out
 - **crosspad-mixer**, **crosspad-piano**, **crosspad-instructions**, **crosspad-serial-monitor** (needs serial ports: Windows and Linux), **crosspad-sampler**: Installable via `python3 scripts/app_manager.py install <name>` or via the App Store UI
-- **crosspad-sequencer**, **crosspad-song**, **crosspad-arrange**, **crosspad-pad-mixer**, **crosspad-recorder**, **crosspad-slicer**, **crosspad-pitchplay**, **crosspad-dawcontrol**: the board's apps, with the platform services they need wired here -- the pattern sequencer and metronome (`src/sequencer/PcSequencer.cpp`, scenes in `<sdcard_path>/crosspad/sequences.json`), core's song engine (`src/song/PcSongEnginePort.cpp`, projects in `<sdcard_path>/SONGS`, bounces from the mixer's third "Rec (pads)" bus), the sample tools (`src/sampletools/`), per-pad levels (`PcPadMix` in `PcSamplerPort.cpp`) and `stm32MessageHandler` for DAW Control (no hub on PC, so no launch buttons)
+- **crosspad-sequencer**, **crosspad-arrange** (it registers the Song app too; crosspad-song is not installed beside it), **crosspad-pad-mixer**, **crosspad-recorder**, **crosspad-slicer**, **crosspad-pitchplay**, **crosspad-dawcontrol**: the board's apps, with the platform services they need wired here -- the pattern sequencer and metronome (`src/sequencer/PcSequencer.cpp`, scenes in `<sdcard_path>/crosspad/sequences.json`), core's song engine (`src/song/PcSongEnginePort.cpp`, projects in `<sdcard_path>/SONGS`, bounces from the mixer's third "Rec (pads)" bus), the sample tools (`src/sampletools/`), per-pad levels (`PcPadMix` in `PcSamplerPort.cpp`) and `stm32MessageHandler` for DAW Control (no hub on PC, so no launch buttons)
 - **crosspad-doom**, **crosspad-pong**: games, each the app of its firmware kit (§ Firmware kits); a kit-only app is left out of the other kits' launchers
 
 ### App Management
