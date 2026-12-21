@@ -83,6 +83,14 @@ makes it 320x240 with bars; switched while fullscreen, the simulator restarts
 itself (`pc_fw::restartSelf()`). In `--lcd` and fullscreen the control port's
 `click`/`drag` `lcd` space and `screenshot` are the display itself.
 
+`--hires` (with `--lcd`: a resizable window; with `--fullscreen`: the monitor)
+gives the display the window's own pixels instead: the UI scale (crosspad-gui's
+`design/cp_scale.h`) is how many times 320x240 fits, in quarter steps (4.5 on
+1920x1080). Screens pass lengths through `CP_S()` and getters through
+`cp_unscale()`, identities at scale 1; `src/hires/` defines the Montserrat fonts
+(the bitmap fonts at scale 1, TTF at the scale otherwise) and draws the pixel
+faces at a whole multiple. A size change rebuilds the screens after 250 ms.
+
 ### Compile Defines
 
 The `CrossPad` target gets: `PLATFORM_PC=1`, `USE_LVGL=1`, `USE_FREERTOS=1`, `CP_LCD_HOR_RES=320`, `CP_LCD_VER_RES=240`, `CROSSPAD_REGISTER_APP_NAMED_FUNCTIONS=1`, the build's `CROSSPAD_CORE_REV` / `CROSSPAD_GUI_REV` / `CROSSPAD_PC_VERSION` and the kit's `CROSSPAD_FW_KIT_*` / `CROSSPAD_FW_STANDALONE_APP` / `CROSSPAD_FW_TOP_BAR`, plus `USE_MIDI=1`, `USE_AUDIO=1`, `USE_BLE=1`, `USE_VIRTUAL_AUDIO=1` when those options are ON, and `CROSSPAD_DEV_BUILD=1` when `BUILD_TESTING` is ON. On Linux the link wraps `lv_async_call` (`CROSSPAD_WRAP_LV_ASYNC=1`).
@@ -231,7 +239,7 @@ MIDI CC64 → encoder button press
 MIDI SysEx → Stm32MessageHandler → PadManager LED updates
 ```
 
-Host input (`src/stm32_emu/`): mouse click on a pad; mouse wheel turns the encoder, middle click presses it; Space or Ctrl is the power button (tap = back, hold 0.5 s = drawer); V toggles the volume overlay; Escape goes to the home screen (in a `standalone` kit it is the power click). With keyboard capture on, `1234 / QWER / ASDF / ZXCV` are the pad rows top to bottom — V is taken by the volume overlay, so pad 4 has no key, except in GLOBAL mode (Windows only), where the low-level hook maps V to pad 4 and the volume key is unreachable. OFF turns only the pad keys off; the shortcuts still work. `docs/instructions.md` (the in-app Help text) has the user-facing version.
+Host input (`src/stm32_emu/`): mouse click on a pad; mouse wheel turns the encoder, middle click presses it; the right mouse button, Space or Ctrl is the power button (tap = back, hold 0.5 s = drawer); V toggles the volume overlay; Escape goes to the home screen (in a `standalone` kit it is the power click). With keyboard capture on (always FOCUS with `--lcd`, `--fullscreen` or `--hires`, which draw no body and so no capture button), `1234 / QWER / ASDF / ZXCV` are the pad rows top to bottom — V is taken by the volume overlay, so pad 4 has no key, except in GLOBAL mode (Windows only), where the low-level hook maps V to pad 4 and the volume key is unreachable. OFF turns only the pad keys off; the shortcuts still work. `docs/instructions.md` (the in-app Help text) has the user-facing version.
 
 ### Audio Pipeline
 
