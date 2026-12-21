@@ -90,7 +90,7 @@ float millis()
 
 #define MIDI_CH_CNT 16
 
-#define FM_VOICE_CNT    6
+#define FM_VOICE_CNT    32   // 6 on the ESP32 it was written for
 
 /* Replaced original #define fabs/fmax macros with proper std:: calls.
  * The original macros lacked parentheses and conflicted with <cmath>. */

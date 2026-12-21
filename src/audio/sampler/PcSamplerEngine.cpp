@@ -332,6 +332,16 @@ void release_engine() {
     s.kitId.store(-1, std::memory_order_release);
 }
 
+/// A kit's parameters: every voice the engine has. The defaults are what the
+/// board's processor and card can carry.
+SamplerEngine::Params pc_params() {
+    SamplerEngine::Params p;
+    p.maxVoices = SamplerEngine::kMaxSounding;
+    p.maxStreamingVoices = SamplerEngine::kMaxSounding;
+    p.streamBlocks = kStreamBlocks;
+    return p;
+}
+
 /* Room for an audition with no kit, or beside one that streams nothing. */
 void reserve_rings() {
     State& s = st();
@@ -346,8 +356,7 @@ bool take_kit_now(const TakeSpec& spec) {
     State& s = st();
     release_engine();
 
-    s.params = SamplerEngine::Params{};
-    s.params.streamBlocks = kStreamBlocks;
+    s.params = pc_params();
     s.node.engine.setParams(s.params);
 
     const uint32_t headBytes = plan_heads(spec.kitPath, spec.pads, spec.layers);
@@ -513,7 +522,7 @@ void ensure_started() {
     if (!s.pool.configure(c)) std::printf("[sampler] block pool refused its configuration\n");
 
     s.store.bind(&s.source, &heap_alloc, &heap_free, nullptr);
-    s.params.streamBlocks = kStreamBlocks;
+    s.params = pc_params();
     s.node.engine.setParams(s.params);
     s.node.engine.bind(&s.pool, &s.store);
     s.node.engine.setNoteCallbacks(&on_voice_start, &on_voice_end, nullptr);
