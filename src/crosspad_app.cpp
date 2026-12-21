@@ -444,6 +444,13 @@ static std::vector<std::string> enumerateAudioInputDevices() {
     return result;
 }
 
+/// Put a device CrossPad has open back on a list it is missing from: ALSA
+/// does not probe a hardware device that is in use.
+static void addOpenDevice(std::vector<std::string>& devices, const std::string& name) {
+    if (!name.empty() && std::find(devices.begin(), devices.end(), name) == devices.end())
+        devices.push_back(name);
+}
+
 /// Devices that play into the SYSTEM DEFAULT sink, wherever it is.
 static bool isLoopbackRiskDevice(const std::string& name) {
     return name.find("Default ALSA Device") != std::string::npos ||
@@ -604,6 +611,8 @@ struct OutUiEntry {
 static std::vector<OutUiEntry> buildOutDeviceUiEntries() {
     std::vector<OutUiEntry> entries;
     auto outDevices = enumerateAudioOutputDevices();
+    for (const auto& open : s_outOpen)
+        if (open.kind == OutRoute::Kind::Device) addOpenDevice(outDevices, open.id);
     const bool guard = defaultIsCrossPads();
     for (auto& d : outDevices) {
         if (guard && isLoopbackRiskDevice(d)) continue;
@@ -717,6 +726,8 @@ static std::mutex s_audioSelMutex;
 static std::vector<InUiEntry> buildInDeviceUiEntries() {
     std::vector<InUiEntry> entries;
     auto inDevices = enumerateAudioInputDevices();
+    for (const auto* in : {&pcAudioIn1, &pcAudioIn2})
+        if (in->isOpen()) addOpenDevice(inDevices, in->getCurrentDeviceName());
     // Relabel with PipeWire source descriptions where available; portable
     // builds get the raw RtAudio names back. Labels line up with inDevices.
     auto labels = crosspad_pc::audio_platform::prettyInputLabels(inDevices);
