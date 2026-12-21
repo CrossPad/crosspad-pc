@@ -34,8 +34,9 @@ public:
 
     virtual ~IVirtualSinkManager() = default;
 
-    /// Create (or detect) `sinkCount` virtual sinks. Returns true on success.
-    virtual bool setup(uint32_t sinkCount) = 0;
+    /// Create (or detect) `sinkCount` virtual sinks at @p sampleRate, the
+    /// engine's. Returns true on success.
+    virtual bool setup(uint32_t sinkCount, uint32_t sampleRate) = 0;
 
     /// Tear down any sinks that were created at setup time.
     /// Must be idempotent and safe to call from signal handlers / atexit.

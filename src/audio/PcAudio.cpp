@@ -4,6 +4,7 @@
  */
 
 #include "PcAudio.hpp"
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <cstdlib>
@@ -39,14 +40,37 @@ PcAudioOutput::~PcAudioOutput() {
     end();
 }
 
-bool PcAudioOutput::begin(const std::string& deviceName, uint32_t sampleRate,
+void PcAudioOutput::startBridge() {
+    crosspad::AsyncResampler::Config cfg;
+    cfg.inRate   = sampleRate_;
+    cfg.outRate  = deviceRate_;
+    cfg.inBlock  = bufferFrames_;
+    cfg.outBlock = deviceFrames_;
+#ifdef __EMSCRIPTEN__
+    cfg.locked = true;   // the page pulls the engine and the output together
+#endif
+    bridge_.configure(cfg);
+    watch_.restart();
+    served_ = false;
+    diagCallbacks_.store(0);
+    streamOpen_ = true;
+    gate_.open();
+}
+
+bool PcAudioOutput::begin(const std::string& deviceName, uint32_t engineRate,
                            uint32_t bufferFrames) {
-    sampleRate_ = sampleRate;
+    end();
+    sampleRate_ = engineRate;
     bufferFrames_ = bufferFrames;
 
     printf("[Audio] Initializing audio subsystem (RtAudio)...\n");
 
-    rtAudio_ = std::make_unique<RtAudio>();
+    rtAudio_ = std::make_unique<RtAudio>(RtAudio::UNSPECIFIED,
+        [this](RtAudioErrorType type, const std::string& text) {
+            // While running this is the device thread: count, do not print.
+            if (running_.load()) diagDeviceErrors_.fetch_add(1, std::memory_order_relaxed);
+            else if (type != RTAUDIO_WARNING) printf("[Audio] %s\n", text.c_str());
+        });
     if (rtAudio_->getDeviceCount() == 0) {
         printf("[Audio] No audio devices found!\n");
         rtAudio_.reset();
@@ -100,15 +124,7 @@ bool PcAudioOutput::begin(const std::string& deviceName, uint32_t sampleRate,
         return false;
     }
 
-    // Use device's preferred sample rate if available
-    if (outInfo.preferredSampleRate > 0) {
-        sampleRate_ = outInfo.preferredSampleRate;
-    }
-
-    // Size ring buffer: 32 buffers worth of stereo samples.
-    // Larger buffer tolerates timing jitter from Windows sleep granularity
-    // and synth mutex contention without causing underruns.
-    outputRing_.resize(bufferFrames_ * 2 * 32);
+    deviceRate_ = outInfo.preferredSampleRate > 0 ? outInfo.preferredSampleRate : engineRate;
 
     // Setup stream parameters
     RtAudio::StreamParameters outParams;
@@ -123,11 +139,13 @@ bool PcAudioOutput::begin(const std::string& deviceName, uint32_t sampleRate,
         options.priority = prio;
     }
 
-    unsigned int actualBufferFrames = bufferFrames_;
+    // The same time per device buffer at every rate (@p bufferFrames at 48 k).
+    unsigned int actualBufferFrames = std::max<uint32_t>(
+        bufferFrames_, static_cast<uint32_t>(uint64_t(bufferFrames_) * deviceRate_ / 48000));
 
     RtAudioErrorType err = rtAudio_->openStream(
         &outParams, nullptr, RTAUDIO_SINT16,
-        sampleRate_, &actualBufferFrames,
+        deviceRate_, &actualBufferFrames,
         &PcAudioOutput::rtAudioCallback, this, &options);
 
     if (err != RTAUDIO_NO_ERROR) {
@@ -136,23 +154,25 @@ bool PcAudioOutput::begin(const std::string& deviceName, uint32_t sampleRate,
         return false;
     }
 
-    bufferFrames_ = actualBufferFrames;
-    streamOpen_ = true;
+    deviceFrames_ = actualBufferFrames;
+    startBridge();
 
     err = rtAudio_->startStream();
     if (err != RTAUDIO_NO_ERROR) {
         printf("[Audio] Failed to start stream: %s\n", rtAudio_->getErrorText().c_str());
+        gate_.close();
         rtAudio_->closeStream();
         streamOpen_ = false;
         rtAudio_.reset();
         return false;
     }
+    running_ = true;
 
     currentDeviceId_ = outDeviceId;
     currentDeviceName_ = outInfo.name;
 
-    printf("[Audio] Stream started: device=[%u] %s, %u Hz, %u frames/buffer\n",
-           outDeviceId, outInfo.name.c_str(), sampleRate_, bufferFrames_);
+    printf("[Audio] Stream started: device=[%u] %s, %u Hz (engine %u Hz), %u frames/buffer\n",
+           outDeviceId, outInfo.name.c_str(), deviceRate_, sampleRate_, deviceFrames_);
 
     return true;
 }
@@ -167,11 +187,17 @@ struct PcSinkStream {
     std::atomic<bool> done{false};
 };
 
-bool PcAudioOutput::beginOnSink(const std::string& sinkName, uint32_t sampleRate,
+bool PcAudioOutput::beginOnSink(const std::string& sinkName, uint32_t engineRate,
                                 uint32_t bufferFrames) {
     if (sinkName.empty()) return false;
-    sampleRate_   = sampleRate;
+    end();
+    // The stream is at the engine's rate (the server converts to the sink's);
+    // the ring takes up the drift between the two clocks.
+    sampleRate_   = engineRate;
+    deviceRate_   = engineRate;
     bufferFrames_ = bufferFrames;
+    deviceFrames_ = std::max<uint32_t>(
+        bufferFrames, static_cast<uint32_t>(uint64_t(bufferFrames) * engineRate / 48000));
 
     // Naming the sink here makes the server create the stream on it (its
     // target), instead of on the default and moved afterwards: no moment on
@@ -180,9 +206,9 @@ bool PcAudioOutput::beginOnSink(const std::string& sinkName, uint32_t sampleRate
     const uint32_t frameBytes = 2 * sizeof(int16_t);
     pa_buffer_attr attr;
     attr.maxlength = static_cast<uint32_t>(-1);
-    attr.tlength   = bufferFrames_ * 4 * frameBytes;   // ~21 ms at 256/48k
+    attr.tlength   = deviceFrames_ * 4 * frameBytes;   // ~21 ms at 256/48k
     attr.prebuf    = static_cast<uint32_t>(-1);
-    attr.minreq    = bufferFrames_ * frameBytes;
+    attr.minreq    = deviceFrames_ * frameBytes;
     attr.fragsize  = static_cast<uint32_t>(-1);
     int err = 0;
     pa_simple* pa = pa_simple_new(nullptr, "CrossPad", PA_STREAM_PLAYBACK, sinkName.c_str(),
@@ -192,13 +218,12 @@ bool PcAudioOutput::beginOnSink(const std::string& sinkName, uint32_t sampleRate
         return false;
     }
 
-    outputRing_.resize(bufferFrames_ * 2 * 32);
     currentDeviceId_   = 0;
     currentDeviceName_ = sinkName;
-    streamOpen_        = true;
+    startBridge();
     sink_ = std::make_shared<PcSinkStream>();
     sink_->pa = pa;
-    std::thread([this, st = sink_, frames = bufferFrames_, name = sinkName]() {
+    std::thread([this, st = sink_, frames = deviceFrames_, name = sinkName]() {
         std::vector<int16_t> block(static_cast<size_t>(frames) * 2);
         while (st->run.load()) {
             handleCallback(block.data(), frames, 0);
@@ -213,7 +238,7 @@ bool PcAudioOutput::beginOnSink(const std::string& sinkName, uint32_t sampleRate
         st->done.store(true);
     }).detach();
     printf("[Audio] Stream started on sink '%s', %u Hz, %u frames/buffer\n",
-           sinkName.c_str(), sampleRate_, bufferFrames_);
+           sinkName.c_str(), sampleRate_, deviceFrames_);
     return true;
 }
 #else
@@ -221,6 +246,8 @@ bool PcAudioOutput::beginOnSink(const std::string&, uint32_t, uint32_t) { return
 #endif
 
 void PcAudioOutput::end() {
+    if (!rtAudio_ && !streamOpen_) return;
+    gate_.close();
 #ifdef CP_SINK_OUTPUT
     if (sink_) {
         // The feeding thread stops after its write returns; a sink that
@@ -237,29 +264,28 @@ void PcAudioOutput::end() {
         streamOpen_ = false;
     }
 #endif
-    if (rtAudio_ && streamOpen_) {
-        if (rtAudio_->isStreamRunning()) {
-            rtAudio_->stopStream();
-        }
-        if (rtAudio_->isStreamOpen()) {
-            rtAudio_->closeStream();
-        }
-        streamOpen_ = false;
+    if (rtAudio_) {
+        // abort, not stop: a device that is gone never drains.
+        if (rtAudio_->isStreamRunning()) rtAudio_->abortStream();
+        if (rtAudio_->isStreamOpen()) rtAudio_->closeStream();
     }
+    running_ = false;
+    streamOpen_ = false;
     rtAudio_.reset();
-    outputRing_.reset();
     currentDeviceName_.clear();
     printf("[Audio] Shutdown complete.\n");
 }
 
 uint32_t PcAudioOutput::write(const int16_t* interleavedSamples, uint32_t frameCount) {
-    if (!streamOpen_) return 0;
-    size_t sampleCount = static_cast<size_t>(frameCount) * 2; // stereo interleaved
-    // Clamp to frame-aligned space so we never split a L/R pair
-    size_t space = outputRing_.space() & ~size_t(1);
-    if (sampleCount > space) sampleCount = space;
-    size_t written = outputRing_.write(interleavedSamples, sampleCount);
-    return static_cast<uint32_t>(written / 2); // return frames written
+    RtGate::Pass pass(gate_);
+    if (!pass) return 0;
+    return bridge_.write(interleavedSamples, frameCount, audioNowNs());
+}
+
+bool PcAudioOutput::failed() {
+    if (!streamOpen_) return false;
+    return watch_.dead(diagCallbacks_.load(std::memory_order_relaxed),
+                       static_cast<double>(deviceRate_) / deviceFrames_);
 }
 
 uint32_t PcAudioOutput::getSampleRate() const {
@@ -300,11 +326,6 @@ bool PcAudioOutput::isOpen() const {
     return streamOpen_;
 }
 
-bool PcAudioOutput::switchDevice(const std::string& deviceName) {
-    end();
-    return begin(deviceName, sampleRate_, bufferFrames_);
-}
-
 std::string PcAudioOutput::getCurrentDeviceName() const {
     return currentDeviceName_;
 }
@@ -331,15 +352,10 @@ int PcAudioOutput::handleCallback(int16_t* outputBuffer, unsigned int nFrames,
         diagAlsaUnderflows_.fetch_add(1, std::memory_order_relaxed);
     }
 
-    // Pull from ring buffer into output
-    size_t sampleCount = static_cast<size_t>(nFrames) * 2;
-    size_t read = outputRing_.read(outputBuffer, sampleCount);
-
-    // Zero-fill any remaining (underrun — silence)
-    if (read < sampleCount) {
+    if (bridge_.read(outputBuffer, nFrames, audioNowNs()) == nFrames)
+        served_ = true;
+    else if (served_)
         diagRingShortfalls_.fetch_add(1, std::memory_order_relaxed);
-        std::memset(outputBuffer + read, 0, (sampleCount - read) * sizeof(int16_t));
-    }
 
     // Compute peak levels
     int16_t maxL = 0, maxR = 0;

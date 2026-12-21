@@ -21,18 +21,29 @@ and routes the result to the physical outputs.
 - **`crosspad_vin1` / `crosspad_vin2`** — `Audio/Sink` pw_streams ("CrossPad
   IN#1"/"IN#2"). Any app that can pick an audio output sees these as regular
   speakers; audio sent to them becomes Mixer IN1/IN2.
-- **`crosspad_out`** — an `Audio/Source/Virtual` pw_stream ("CrossPad Out").
+- **`crosspad_out`** — an `Audio/Source` pw_stream ("CrossPad Out").
   Fed by an aux tap on the mixer's OUT1 bus (post-master int16 mirror), it
   makes CrossPad show up as a microphone in OBS/DAWs — no loopback device
   needed.
 
-All three are S16/48k/stereo; the PipeWire adapter handles format/rate
+All three are S16/stereo at the engine's rate (Settings' audio sample rate,
+whatever the devices run at); the PipeWire adapter handles format/rate
 conversion for clients that use something else. Monitor ports on the vin
 streams come for free (PipeWire adds them automatically for any `Audio/Sink`
 node), which is what lets external tools like `qpwgraph` tap the same signal
 today (see [docs/audio-plugins.md](audio-plugins.md)).
 
 End-to-end latency target: **~15 ms** with default settings.
+
+## Clocks and rates
+
+The engine renders at one rate, the `audioEngine.sampleRate` setting
+(44.1, 48 or 96 kHz; 48 kHz in the browser), paced by the system clock. Every
+edge with a clock of its own (each output, each capture input, the two virtual
+sinks and CrossPad Out) goes through a `crosspad::AsyncResampler`: a ring whose
+reader converts the rate and steers its fill level, so two clocks that drift
+apart never run it dry or over. `[AudioHealth]` in the log names an edge only
+when its ring ran dry, overflowed or threw a backlog away.
 
 ## Architecture (Linux, native PipeWire)
 
@@ -46,7 +57,7 @@ End-to-end latency target: **~15 ms** with default settings.
   atomics — no allocation, locking, or logging on the RT thread.
 - **`PwVirtualSinkManager`** — `IVirtualSinkManager` impl wrapping two
   `PwVirtualSinkCapture` instances (`crosspad_vin1`/`crosspad_vin2`).
-- **`PwVirtualSource`** — the `Audio/Source/Virtual` stream backing
+- **`PwVirtualSource`** — the `Audio/Source` stream backing
   `crosspad_out`; `pushSamples()` is called from the audio thread via the
   mixer's aux-stream tap.
 - **`PwDefaultSinkGuard`** — reads/writes WirePlumber's `default` metadata
@@ -143,7 +154,7 @@ lives on its `pw_thread_loop`.
 
 ### Latency & realtime
 
-Each pw_stream requests `node.latency = 256/48000` (~5.3 ms per graph hop)
+Each pw_stream requests `node.latency = 256/<engine rate>` (~5.3 ms per graph hop at 48 kHz)
 and sets `PW_STREAM_FLAG_RT_PROCESS`; PipeWire's `module-rt` promotes the
 graph thread to a realtime scheduling class when the session is configured
 for it (standard on desktop distros with `pipewire.conf`'s default RT rules).

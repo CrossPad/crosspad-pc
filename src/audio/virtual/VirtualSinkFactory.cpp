@@ -23,7 +23,7 @@ namespace {
 
 class NullSinkManager : public IVirtualSinkManager {
 public:
-    bool setup(uint32_t) override { return false; }
+    bool setup(uint32_t, uint32_t) override { return false; }
     void teardown() override {}
     std::vector<VirtualSink> list() const override { return {}; }
     bool isAvailable() const override { return false; }

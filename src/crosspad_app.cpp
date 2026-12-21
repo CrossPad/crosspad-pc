@@ -494,6 +494,8 @@ static OutRoute s_outOpen[2];
 /// HDMI port with nothing on it): the route watch does not go back to it
 /// until it has gone and come back, or every attempt would drop the output.
 static std::string s_outRefusedSink[2];
+/// The device name of an input that died, to open again when it is back.
+static std::string s_inLost[2];
 
 /// The real sink @p sink is listed by the sound server right now.
 static bool sinkListed(const std::string& sink) {
@@ -519,7 +521,7 @@ static bool openRouteExactly(int slot, OutRoute r) {
     case OutRoute::Kind::Device:
         if (r.followsDefault() && defaultIsCrossPads()) return false;
         ok = out.begin(r.kind == OutRoute::Kind::Device ? r.id : std::string{},
-                       out.getSampleRate(), out.getBufferSize());
+                       s_outRate.load(), out.getBufferSize());
         if (ok) r.label = out.getCurrentDeviceName();
         break;
     case OutRoute::Kind::Sink: {
@@ -532,11 +534,7 @@ static bool openRouteExactly(int slot, OutRoute r) {
         }
         if (!listed) return false;
         r.viaDefault = r.id == crosspad_pc::audio_platform::currentDefaultSink();
-        // The module's rate; before it is set up OUT2 follows OUT1, which
-        // the module takes its rate from.
-        uint32_t rate = s_outRate.load();
-        if (rate == 0) rate = (slot == 1 && pcAudio.isOpen()) ? pcAudio.getSampleRate() : 48000;
-        ok = out.beginOnSink(r.id, rate, out.getBufferSize());
+        ok = out.beginOnSink(r.id, s_outRate.load(), out.getBufferSize());
         break;
     }
     }
@@ -670,6 +668,42 @@ struct AudioJackUiResult {
     bool        connected;
     std::string label;
 };
+/// What the jacks' lists show; UI thread (filled before the panel's).
+static std::vector<std::string> s_bootOutNames;
+static std::vector<std::string> s_bootInNames;
+
+/// Find dropdown index (1-based, 0 = None) for a device name.
+static int findDropdownIndex(const std::vector<std::string>& list, const std::string& name) {
+    if (name.empty()) return 0;
+    for (size_t i = 1; i < list.size(); i++) {
+        if (list[i] == name) return (int)i;
+    }
+    return 0;
+}
+
+/// Show a slot's device in the jack panel: the cable, the name and the line of
+/// the list. From any thread.
+static void postJack(EmuJackPanel::JackId jack, bool connected, std::string label) {
+    auto* res = new AudioJackUiResult{jack, connected, std::move(label)};
+    pc_gui::post([](void* ud) {
+        auto* r = static_cast<AudioJackUiResult*>(ud);
+        auto& jp = stm32Emu.getJackPanel();
+        const auto id = static_cast<EmuJackPanel::JackId>(r->jackId);
+        jp.setConnected(id, r->connected);
+        jp.setDeviceName(id, r->label);
+        const bool isOut = id == EmuJackPanel::AUDIO_OUT1 || id == EmuJackPanel::AUDIO_OUT2;
+        const auto& names = isOut ? s_bootOutNames : s_bootInNames;
+        jp.setDeviceList(id, names, findDropdownIndex(names, r->label));
+        delete r;
+    }, res);
+}
+
+/// The jack of audio slot 0/1.
+static EmuJackPanel::JackId audioJack(bool isOut, int slot) {
+    if (isOut) return slot == 0 ? EmuJackPanel::AUDIO_OUT1 : EmuJackPanel::AUDIO_OUT2;
+    return slot == 0 ? EmuJackPanel::AUDIO_IN1 : EmuJackPanel::AUDIO_IN2;
+}
+
 // Serialises device switching: the UI runs it on a worker thread so the LVGL
 // thread never blocks on an ALSA/PulseAudio open, the remote-control server
 // runs it on its TCP thread and the route watch on its own — all go through
@@ -801,6 +835,7 @@ static bool appAudioOutSelectIdx(int slot, int uiIndex, std::string& outLabel) {
 static bool appAudioInSelect(int slot, const std::string& label, std::string& outLabel) {
     std::lock_guard<std::mutex> lk(s_audioSelMutex);
     auto& input = (slot == 0) ? pcAudioIn1 : pcAudioIn2;
+    s_inLost[slot].clear();   // a pick replaces the device that went away
     // Tear down whichever capturer was bound to this slot — saves juggling
     // state when switching between physical mics and virtual sinks. Both the
     // RtAudio input and the (platform-owned) virtual capturer get stopped.
@@ -820,7 +855,7 @@ static bool appAudioInSelect(int slot, const std::string& label, std::string& ou
     const InUiEntry sel = *found;
     bool connected = false;
     if (!sel.isVirtual && !sel.deviceName.empty()) {
-        input.switchDevice(sel.deviceName);
+        input.begin(sel.deviceName, s_outRate.load());
         connected = input.isOpen();
         if (connected) pc_platform_set_audio_input(slot, &input);
         outLabel = sel.label;   // store the shown label, not the raw device name
@@ -829,7 +864,7 @@ static bool appAudioInSelect(int slot, const std::string& label, std::string& ou
         });
     }
     else if (sel.isVirtual) {
-        uint32_t rate = pcAudio.isOpen() ? pcAudio.getSampleRate() : 44100;
+        const uint32_t rate = s_outRate.load();
         if (auto* cap = crosspad_pc::audio_platform::startVirtualCapture(
                 slot, sel.captureDeviceName, rate)) {
             connected = true;
@@ -865,7 +900,13 @@ static bool appAudioInSelectIdx(int slot, int uiIndex, std::string& outLabel) {
 static std::atomic<bool> s_routeWatchRun{false};
 static std::atomic<bool> s_routeWatchBusy{false};
 
+/// A device that stopped serving its stream is closed at once (a dead ALSA
+/// stream spins) and opened again after a wait that doubles while it keeps dying.
+static StreamRetry s_outRetry[2], s_inRetry[2];
+
 static void routeWatchTick() {
+    static uint32_t s_tick = 0;
+    ++s_tick;
     for (int slot = 0; slot < 2; ++slot) {
         std::string label;
         bool connected = false;
@@ -874,37 +915,72 @@ static void routeWatchTick() {
             if (!lk.owns_lock()) return;   // a pick is being applied
             const OutRoute want = s_outWanted[slot];
             const OutRoute open = s_outOpen[slot];
-            if (want.kind == OutRoute::Kind::None || open.kind == OutRoute::Kind::None) continue;
-            const bool broken = (open.followsDefault() && defaultIsCrossPads())
-                || (open.kind == OutRoute::Kind::Sink && !sinkListed(open.id));
-            // Back to the pick: its sink is there again (and was not refused
-            // while there), or the default it follows is no longer CrossPad's
-            // (only then was it replaced by a sink).
-            bool canReturn = false;
-            if (!open.same(want) && want.kind == OutRoute::Kind::Sink) {
-                if (!sinkListed(want.id)) s_outRefusedSink[slot].clear();
-                else canReturn = s_outRefusedSink[slot] != want.id;
-            } else if (!open.same(want)) {
-                canReturn = want.followsDefault() && open.kind == OutRoute::Kind::Sink
-                         && !defaultIsCrossPads();
+            if (want.kind == OutRoute::Kind::None) continue;
+            if (open.kind != OutRoute::Kind::None && outputOf(slot).failed()) {
+                printf("[Audio] OUT%d: '%s' stopped taking audio; closing it\n", slot + 1,
+                       open.label.c_str());
+                outputOf(slot).end();
+                s_outOpen[slot] = {};
+                s_outRetry[slot].died();
+            } else {
+                bool broken, canReturn = false;
+                if (open.kind == OutRoute::Kind::None) {
+                    broken = s_outRetry[slot].due();
+                } else {
+                    broken = (open.followsDefault() && defaultIsCrossPads())
+                        || (open.kind == OutRoute::Kind::Sink && !sinkListed(open.id));
+                }
+                // Back to the pick: its sink is there again (and was not refused
+                // while there), or the default it follows is no longer CrossPad's
+                // (only then was it replaced by a sink), or its device is back.
+                if (open.kind != OutRoute::Kind::None && !open.same(want)) {
+                    if (want.kind == OutRoute::Kind::Sink) {
+                        if (!sinkListed(want.id)) s_outRefusedSink[slot].clear();
+                        else canReturn = s_outRefusedSink[slot] != want.id;
+                    } else if (want.kind == OutRoute::Kind::Device && !want.followsDefault()) {
+                        if (s_tick % 5 == 0 && s_outRetry[slot].due()) {
+                            const auto names = enumerateAudioOutputDevices();
+                            canReturn = std::find(names.begin(), names.end(), want.id) != names.end();
+                            if (canReturn) s_outRetry[slot].wait();
+                        }
+                    } else {
+                        canReturn = want.followsDefault() && open.kind == OutRoute::Kind::Sink
+                                 && !defaultIsCrossPads();
+                    }
+                }
+                if (!broken && !canReturn) continue;
+                printf("[Audio] OUT%d: %s\n", slot + 1,
+                       broken ? "its sink went away, the default it follows is CrossPad's, or it has none; re-routing"
+                              : "its pick works again, going back to it");
+                connected = openOutput(slot, want);
+                if (!connected) s_outRetry[slot].died();
+                label = connected ? s_outOpen[slot].label : std::string{};
             }
-            if (!broken && !canReturn) continue;
-            printf("[Audio] OUT%d: %s\n", slot + 1,
-                   broken ? "its sink went away, or the default it follows is CrossPad's; re-routing"
-                          : "its pick works again, going back to it");
-            connected = openOutput(slot, want);
-            label = connected ? s_outOpen[slot].label : std::string{};
         }
-        auto* res = new AudioJackUiResult{slot == 0 ? EmuJackPanel::AUDIO_OUT1
-                                                    : EmuJackPanel::AUDIO_OUT2,
-                                          connected, std::move(label)};
-        pc_gui::post([](void* ud) {
-            auto* r = static_cast<AudioJackUiResult*>(ud);
-            auto& jp = stm32Emu.getJackPanel();
-            jp.setConnected(static_cast<EmuJackPanel::JackId>(r->jackId), r->connected);
-            jp.setDeviceName(static_cast<EmuJackPanel::JackId>(r->jackId), r->label);
-            delete r;
-        }, res);
+        postJack(audioJack(true, slot),
+                 connected, std::move(label));
+    }
+    for (int slot = 0; slot < 2; ++slot) {
+        std::unique_lock<std::mutex> lk(s_audioSelMutex, std::try_to_lock);
+        if (!lk.owns_lock()) return;
+        PcAudioInput& in = slot == 0 ? pcAudioIn1 : pcAudioIn2;
+        bool connected = false;
+        if (in.isOpen() && in.failed()) {
+            s_inLost[slot] = in.getCurrentDeviceName();
+            printf("[Audio] IN%d: '%s' stopped giving audio; closing it\n", slot + 1,
+                   s_inLost[slot].c_str());
+            in.end();
+            s_inRetry[slot].died();
+        } else if (!s_inLost[slot].empty() && s_inRetry[slot].due()) {
+            if (!in.begin(s_inLost[slot], s_outRate.load())) { s_inRetry[slot].died(); continue; }
+            pc_platform_set_audio_input(slot, &in);
+            s_inLost[slot].clear();
+            connected = true;
+        } else {
+            continue;
+        }
+        postJack(audioJack(false, slot),
+                 connected, connected ? in.getCurrentDeviceName() : std::string{});
     }
 }
 
@@ -929,15 +1005,6 @@ static void routeWatchStop() {
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
 }
 #endif
-
-/// Find dropdown index (1-based, 0 = None) for a device name.
-static int findDropdownIndex(const std::vector<std::string>& list, const std::string& name) {
-    if (name.empty()) return 0;
-    for (size_t i = 1; i < list.size(); i++) {
-        if (list[i] == name) return (int)i;
-    }
-    return 0;
-}
 #endif
 
 #ifdef USE_MIDI
@@ -1086,10 +1153,6 @@ static SemaphoreHandle_t  s_bootLock = nullptr;
 static std::atomic<bool>  s_devicesUp{false};
 static bool               s_booted = false;
 static lv_obj_t*          s_splashHolder = nullptr;
-#ifdef USE_AUDIO
-static std::vector<std::string> s_bootOutNames;
-static std::vector<std::string> s_bootInNames;
-#endif
 
 /// The worker's lock let go for a scope that only waits on devices.
 class BootUnlocked {
@@ -1282,6 +1345,18 @@ static void boot_devices()
     // that would follow a default that is, or is about to be, CrossPad's own
     // goes to a named real sink instead (openOutput). A fallback is not
     // written back, so the pick returns once it works again (the route watch).
+    // One engine rate, whatever the devices run at: the setting the board has
+    // for it. Each device and virtual sink converts at its own edge.
+    {
+#ifdef __EMSCRIPTEN__
+        s_outRate = 48000;   // the page's AudioContext
+#else
+        auto* settings = crosspad::CrosspadSettings::getInstance();
+        const uint32_t sr = settings ? settings->audioEngine.sampleRate : 0;
+        s_outRate = crosspad::AudioEngineSettings::isValidSampleRate(sr) ? sr : 48000;
+#endif
+    }
+
     if (crosspad_pc::instance::audioEnabled()) {
         DevicePreferences prefs;
         setDevicePrefs([&](DevicePreferences& p) { prefs = p; });
@@ -1306,8 +1381,7 @@ static void boot_devices()
     pc_platform_set_audio_output_2(&pcAudio2);
 
     // ── Audio IN1/IN2: auto-connect saved devices ──
-    // Use output sample rate so mixer doesn't need sample rate conversion
-    uint32_t outSampleRate = pcAudio.isOpen() ? pcAudio.getSampleRate() : 44100;
+    const uint32_t engineRate = s_outRate.load();
     pc_platform_set_audio_input(0, &pcAudioIn1);
     pc_platform_set_audio_input(1, &pcAudioIn2);
 
@@ -1319,7 +1393,7 @@ static void boot_devices()
         BootUnlocked unlocked;
         s_virtualSinkManager = crosspad_pc::makeVirtualSinkManager();
         if (s_virtualSinkManager) {
-            if (!s_virtualSinkManager->setup(2)) {
+            if (!s_virtualSinkManager->setup(2, engineRate)) {
                 printf("[VirtSink] Virtual sinks not available: %s\n",
                        s_virtualSinkManager->errorHint().c_str());
             }
@@ -1350,7 +1424,7 @@ static void boot_devices()
                 in1Virtual = true;
             } else if (sinks.size() >= 1) {
                 if (auto* cap = crosspad_pc::audio_platform::startVirtualCapture(
-                        0, sinks[0].captureDeviceName, outSampleRate)) {
+                        0, sinks[0].captureDeviceName, engineRate)) {
                     printf("[Audio] IN1 connected to virtual sink: %s\n",
                            sinks[0].displayName.c_str());
                     pc_platform_set_audio_input(0, cap);
@@ -1363,7 +1437,7 @@ static void boot_devices()
                 in2Virtual = true;
             } else if (sinks.size() >= 2) {
                 if (auto* cap = crosspad_pc::audio_platform::startVirtualCapture(
-                        1, sinks[1].captureDeviceName, outSampleRate)) {
+                        1, sinks[1].captureDeviceName, engineRate)) {
                     printf("[Audio] IN2 connected to virtual sink: %s\n",
                            sinks[1].displayName.c_str());
                     pc_platform_set_audio_input(1, cap);
@@ -1391,7 +1465,7 @@ static void boot_devices()
         auto restoreInSlot = [&](PcAudioInput& in, int slot, const std::string& saved) {
             if (saved.empty() || in.isOpen()) return;
             if (std::find(inDevices.begin(), inDevices.end(), saved) != inDevices.end()) {
-                in.begin(saved, outSampleRate);
+                in.begin(saved, engineRate);
                 if (in.isOpen()) {
                     pc_platform_set_audio_input(slot, &in);
                     printf("[Audio] IN%d auto-connected: %s @ %u Hz\n", slot + 1,
@@ -1460,8 +1534,7 @@ static void boot_devices()
     }
 #endif
 
-    // Initialize FM synth engine at the audio device's actual sample rate
-    fmSynth.setSampleRate(pcAudio.getSampleRate());
+    fmSynth.setSampleRate(engineRate);
     fmSynth.init();
     crosspad::getPlatformServices().setSynthEngine(&fmSynth);
 
@@ -1469,11 +1542,9 @@ static void boot_devices()
     // Mixer engine setup: 2 outputs (OUT1, OUT2) at the active SR/frameCount.
     // mixerSr also feeds the pitched engine below — both have to render at
     // the same rate the mixer was set up with.
-    uint32_t mixerSr = 44100;
+    const uint32_t mixerSr = engineRate;
     {
         auto* settings = crosspad::CrosspadSettings::getInstance();
-        mixerSr = pcAudio.isOpen() ? pcAudio.getSampleRate()
-                 : (settings ? settings->audioEngine.sampleRate : 44100);
         const uint32_t mixerFrames = settings ? settings->audioEngine.frameCount : 256;
         s_mixerEngine.setup(mixerFrames < 128 ? 128 : mixerFrames, mixerSr,
                             crosspad_pc::PcAudioModule::NUM_BUSES);
@@ -1579,8 +1650,7 @@ static void boot_devices()
     {
         auto* settings = crosspad::CrosspadSettings::getInstance();
         crosspad::AudioModuleConfig cfg;
-        cfg.sampleRate   = pcAudio.isOpen() ? pcAudio.getSampleRate()
-                          : (settings ? settings->audioEngine.sampleRate : 44100);
+        cfg.sampleRate   = engineRate;
         // PC: floor at 128 so the audio thread always generates enough per call
         // to keep RtAudio's async-callback ringbuffer fed. Below that we'd see
         // underrun-driven distortion. Embedded I2S keeps lower values OK because
@@ -1616,7 +1686,6 @@ static void boot_devices()
         // song's instrument): after the sampler and the pitched engine.
         crosspad_pc::instrument_host_init();
         s_audioModule.start();
-        s_outRate = cfg.sampleRate;
         PcMeters meters;
         meters.voices = [] {
             return (unsigned)crosspad_pc::native_sampler_voices() +
@@ -1980,20 +2049,9 @@ static void boot_finish()
                     std::string label;
                     bool connected = isOut ? appAudioOutSelect(slot, pick, label)
                                            : appAudioInSelect(slot, pick, label);
-                    auto* res = new AudioJackUiResult{jackId, connected, std::move(label)};
-                    pc_gui::post([](void* ud) {
-                        auto* r = static_cast<AudioJackUiResult*>(ud);
-                        auto& jp = stm32Emu.getJackPanel();
-                        const auto id = static_cast<EmuJackPanel::JackId>(r->jackId);
-                        jp.setConnected(id, r->connected);
-                        jp.setDeviceName(id, r->label);
-                        // A refused pick leaves the slot on another output:
-                        // the dropdown says which.
-                        if (id == EmuJackPanel::AUDIO_OUT1 || id == EmuJackPanel::AUDIO_OUT2)
-                            jp.setDeviceList(id, s_bootOutNames,
-                                             findDropdownIndex(s_bootOutNames, r->label));
-                        delete r;
-                    }, res);
+                    // A refused pick leaves the slot on another output: the
+                    // panel shows which.
+                    postJack(static_cast<EmuJackPanel::JackId>(jackId), connected, std::move(label));
                 }).detach();
                 break;
             }
@@ -2086,7 +2144,16 @@ static void boot_finish()
     // server so the simulator can be driven through the same audio-selector
     // path the Jack panel uses — the sim's equivalent of an AUDIO_* CDC verb.
     remote::set_audio_device_ctl({ refreshOutUiCache, refreshInUiCache,
-                                   appAudioOutSelectIdx, appAudioInSelectIdx });
+        [](int slot, int index, std::string& label) {
+            const bool ok = appAudioOutSelectIdx(slot, index, label);
+            postJack(audioJack(true, slot), ok, label);
+            return ok;
+        },
+        [](int slot, int index, std::string& label) {
+            const bool ok = appAudioInSelectIdx(slot, index, label);
+            postJack(audioJack(false, slot), ok, label);
+            return ok;
+        } });
 #endif
 
 #ifdef USE_AUDIO
@@ -2135,41 +2202,43 @@ static void boot_finish()
             jp.setLevel(EmuJackPanel::AUDIO_IN2, s_jpIn2.left(), s_jpIn2.right());
         }
 
-        // Audio-health watchdog: every ~5 s check the drop counters and log
-        // ONLY when something got worse since the last check. Silent when
-        // healthy; a growing count = audible crackle source identified
-        // (ring starvation, ALSA xrun or virtual-sink ring overflow).
+        // Audio-health watchdog: every ~5 s look at each ring between two
+        // clocks and say something ONLY when one ran dry, overflowed or had to
+        // throw a backlog away since the last look.
         static uint32_t s_diagTick = 0;
         if (++s_diagTick % 300 == 0) {
-            static uint32_t lastShort1 = 0, lastShort2 = 0;
-            static uint32_t lastXrun1 = 0, lastXrun2 = 0;
-            static uint32_t lastVinOver = 0;
-            uint32_t short1 = pcAudio.diagRingShortfalls_.load();
-            uint32_t short2 = pcAudio2.diagRingShortfalls_.load();
-            uint32_t xrun1  = pcAudio.diagAlsaUnderflows_.load();
-            uint32_t xrun2  = pcAudio2.diagAlsaUnderflows_.load();
-            uint32_t vinOver = 0;
+            struct Edge { const char* name; uint64_t seen; };
+            static Edge edges[] = {{"OUT1", 0}, {"OUT2", 0}, {"IN1", 0}, {"IN2", 0},
+                                   {"vin1", 0}, {"vin2", 0}};
+            crosspad::AsyncResampler::Stats st[6] = {
+                pcAudio.getBridgeStats(), pcAudio2.getBridgeStats(),
+                pcAudioIn1.getBridgeStats(), pcAudioIn2.getBridgeStats()};
 #if defined(USE_PIPEWIRE)
             if (s_virtualSinkManager) {
                 for (int i = 0; i < 2; ++i) {
                     auto* cap = dynamic_cast<crosspad_pc::PwVirtualSinkCapture*>(
                         s_virtualSinkManager->input(i));
-                    if (cap) vinOver += cap->diagRingOverflows_.load();
+                    if (cap) st[4 + i] = cap->getBridgeStats();
                 }
             }
 #endif
-            if (short1 != lastShort1 || short2 != lastShort2 ||
-                xrun1 != lastXrun1 || xrun2 != lastXrun2 || vinOver != lastVinOver) {
-                uint32_t cyc = s_audioModule.diagCycles_.load();
-                printf("[AudioHealth] OUT1 ringShort=%u(+%u) xrun=%u | OUT2 ringShort=%u(+%u) xrun=%u"
-                       " | vinRingOver=%u | loop avg=%lluus max=%uus\n",
-                       short1, short1 - lastShort1, xrun1,
-                       short2, short2 - lastShort2, xrun2, vinOver,
-                       cyc ? (unsigned long long)(s_audioModule.diagPeriodUsSum_.load() / cyc) : 0ULL,
-                       s_audioModule.diagPeriodUsMax_.load());
-                lastShort1 = short1; lastShort2 = short2;
-                lastXrun1 = xrun1;   lastXrun2 = xrun2;
-                lastVinOver = vinOver;
+            for (int i = 0; i < 6; ++i) {
+                // A sink nothing reads (its input slot given to a device) drops
+                // what plays into it; that is no fault.
+                const uint64_t bad = st[i].underruns + st[i].resyncs
+                                   + (i < 4 ? st[i].droppedFrames : 0);
+                if (bad > edges[i].seen) {
+                    const uint32_t cyc = s_audioModule.diagCycles_.load();
+                    printf("[AudioHealth] %s underruns=%u short=%llu dropped=%llu resyncs=%u "
+                           "drift=%+.0fppm fill=%.0f/%.0f | loop avg=%lluus max=%uus\n",
+                           edges[i].name, st[i].underruns,
+                           (unsigned long long)st[i].shortFrames,
+                           (unsigned long long)st[i].droppedFrames, st[i].resyncs,
+                           st[i].correctionPpm, st[i].fillFrames, st[i].targetFrames,
+                           cyc ? (unsigned long long)(s_audioModule.diagPeriodUsSum_.load() / cyc) : 0ULL,
+                           s_audioModule.diagPeriodUsMax_.load());
+                }
+                edges[i].seen = bad;
             }
         }
     }, 16, nullptr);

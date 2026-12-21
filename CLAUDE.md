@@ -117,7 +117,7 @@ The `CrossPad` target gets: `PLATFORM_PC=1`, `USE_LVGL=1`, `USE_FREERTOS=1`, `CP
 
 ### Core / GUI version gate
 
-`src/crosspad_deps.hpp` declares the crosspad-core / crosspad-gui versions this simulator was written against (today core 2.60.0, gui 2.25.0; major mismatch is `#error`, minor/patch drift a `#warning`). Bump it together with the `lib/` submodules, after building and running against them. Keep the pins in step with what platform-idf's `main` uses.
+`src/crosspad_deps.hpp` declares the crosspad-core / crosspad-gui versions this simulator was written against (today core 2.61.0, gui 2.25.0; major mismatch is `#error`, minor/patch drift a `#warning`). Bump it together with the `lib/` submodules, after building and running against them. Keep the pins in step with what platform-idf's `main` uses.
 
 ## Architecture
 
@@ -271,10 +271,16 @@ Host input (`src/stm32_emu/`): mouse click on a pad; mouse wheel turns the encod
 App noteOn/noteOff → MlPianoSynth (ISynthEngine, registered via PlatformServices::setSynthEngine)
   → PcAudioModule thread: process() → AudioMixerEngine (Input 1, Input 2, Synth, Sampler, Pitched, Click, Song, Preview channels; buses OUT1, OUT2 and the "Rec (pads)" capture bus)
       (without the crosspad-mixer app: a plain node chain of synth, sampler and pitched nodes)
-  → PcAudioOutput::write() (ring buffer)
-  → RtAudio callback: ring buffer → output device (WASAPI on Windows)
+  → PcAudioOutput::write() (AsyncResampler ring)
+  → RtAudio callback: ring, at the device's rate → output device (WASAPI on Windows)
   → VU meter timer: pcAudio.getOutputLevel() → crosspad_gui::vu_set_levels()
 ```
+
+The engine runs at one rate, `audioEngine.sampleRate` (44100/48000/96000; a
+change needs a restart), whatever the devices run at. Every device and virtual
+sink is bridged to it by crosspad-core's `AsyncResampler`, which also takes up
+the drift between the clocks: never open the engine at a device's rate. A device
+that dies (unplugged, sink gone) is closed and tried again (`routeWatchTick()`).
 
 A generator put on the node chain with `IAudioModule::addNode()` (DOOM's
 sound effects) plays on OUT1 also when the mixer engine renders the buses.

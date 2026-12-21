@@ -3,7 +3,7 @@
 
 /**
  * @file PwVirtualSource.hpp
- * @brief Native PipeWire Audio/Source/Virtual stream — exposes CrossPad's
+ * @brief Native PipeWire Audio/Source stream — exposes CrossPad's
  *        OUT1 mix as a virtual microphone ("CrossPad Out") that OBS/DAWs
  *        can pick up directly, without a loopback/monitor round-trip.
  *
@@ -20,7 +20,9 @@
 #ifdef __linux__
 
 #include <crosspad/audio/IAudioModule.hpp>
-#include <crosspad/audio/AudioRingBuffer.hpp>
+#include <crosspad/audio/AsyncResampler.hpp>
+
+#include "../RtGate.hpp"
 
 #include <pipewire/stream.h>
 
@@ -38,7 +40,7 @@ public:
     PwVirtualSource(const PwVirtualSource&) = delete;
     PwVirtualSource& operator=(const PwVirtualSource&) = delete;
 
-    /// Create and connect an Audio/Source/Virtual pw_stream named @p nodeName.
+    /// Create and connect an Audio/Source pw_stream named @p nodeName.
     /// Blocks (bounded) until the stream reaches PAUSED/STREAMING. Returns
     /// false on daemon-unreachable, stream-connect failure, or timeout while
     /// still CONNECTING.
@@ -69,7 +71,8 @@ private:
     struct spa_hook   listener_{};
     struct pw_stream_events events_{};
 
-    crosspad::AudioRingBuffer<int16_t> ring_;
+    crosspad::AsyncResampler bridge_;   ///< engine clock -> graph clock
+    RtGate gate_;
     std::atomic<bool> open_{false};
 
     uint32_t    sampleRate_   = 48000;

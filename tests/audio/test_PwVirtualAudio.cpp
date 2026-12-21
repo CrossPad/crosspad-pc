@@ -57,7 +57,7 @@ TEST_CASE("PwVirtualSinkCapture exposes an OS sink and reads silence when idle",
 TEST_CASE("PwVirtualSinkManager fills IVirtualSinkManager contract", "[pipewire]") {
     if (!pwTestAvailable()) { SUCCEED("no PipeWire daemon"); return; }
     crosspad_pc::PwVirtualSinkManager mgr;
-    REQUIRE(mgr.setup(2));
+    REQUIRE(mgr.setup(2, 48000));
     REQUIRE(mgr.list().size() == 2);
     REQUIRE(mgr.input(0) != nullptr);
     mgr.teardown();          // idempotent

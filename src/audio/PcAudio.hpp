@@ -10,7 +10,9 @@
 
 #include <crosspad/synth/IAudioOutput.hpp>
 #include <RtAudio.h>
-#include <crosspad/audio/AudioRingBuffer.hpp>
+#include <crosspad/audio/AsyncResampler.hpp>
+
+#include "RtGate.hpp"
 
 #include <atomic>
 #include <memory>
@@ -38,21 +40,33 @@ public:
     /// output). The name is resolved by the RtAudio instance that opens it:
     /// RtAudio numbers devices per instance, so an id from another
     /// enumeration can name a different device, or one with no outputs.
-    bool begin(const std::string& deviceName = {},
-               uint32_t sampleRate = 44100, uint32_t bufferFrames = 256);
+    /// write() takes frames at @p engineRate; the device runs at the rate it
+    /// prefers, and the ring between them converts and takes up the drift.
+    bool begin(const std::string& deviceName, uint32_t engineRate,
+               uint32_t bufferFrames = 256);
 
     /// Open a stream created on the sound-server sink @p sinkName (Linux,
     /// PulseAudio or PipeWire). Born on that sink, it never follows the
     /// system default. False where there is no sound server, or the sink
     /// is not there.
-    bool beginOnSink(const std::string& sinkName,
-                     uint32_t sampleRate = 48000, uint32_t bufferFrames = 256);
+    bool beginOnSink(const std::string& sinkName, uint32_t engineRate,
+                     uint32_t bufferFrames = 256);
     void end();
 
     // ── IAudioOutput ───────────────────────────────────────────
     uint32_t write(const int16_t* interleavedSamples, uint32_t frameCount) override;
-    uint32_t getSampleRate() const override;
+    uint32_t getSampleRate() const override;   ///< what write() takes
     uint32_t getBufferSize() const override;
+
+    uint32_t getDeviceRate() const { return deviceRate_; }
+    /// From write() to the sound server or driver taking the frame, ms; the
+    /// device's own buffering comes on top.
+    float getBridgeLatencyMs() const { return bridge_.latencyMs(); }
+    crosspad::AsyncResampler::Stats getBridgeStats() const { return bridge_.stats(); }
+
+    /// True when the open stream stopped being served (device unplugged, sink
+    /// gone). Poll from one thread, a couple of seconds apart.
+    bool failed();
 
     // ── Level metering ─────────────────────────────────────────
     void getOutputLevel(int16_t& left, int16_t& right) const;
@@ -63,20 +77,25 @@ public:
     unsigned int getDefaultOutputDevice() const;
     bool isOpen() const;
 
-    /// Stop current stream and re-open on a different device.
-    bool switchDevice(const std::string& deviceName);
-
     /// Name of the currently open output device (empty if closed).
     std::string getCurrentDeviceName() const;
     unsigned int getCurrentDeviceId() const;
 
 private:
     std::unique_ptr<RtAudio> rtAudio_;
-    crosspad::AudioRingBuffer<int16_t> outputRing_;
+    crosspad::AsyncResampler bridge_;
+    RtGate gate_;          ///< write() against end()/begin()
+    StreamWatch watch_;
 
-    uint32_t sampleRate_ = 44100;
-    uint32_t bufferFrames_ = 256;
-    bool streamOpen_ = false;
+    uint32_t sampleRate_ = 48000;   ///< the engine's
+    uint32_t deviceRate_ = 48000;
+    uint32_t bufferFrames_ = 256;   ///< as asked for
+    uint32_t deviceFrames_ = 256;   ///< as the device opened
+    std::atomic<bool> streamOpen_{false};
+    std::atomic<bool> running_{false};   ///< past startStream()
+
+    void startBridge();
+    bool served_ = false;   ///< a full block has gone out: priming is not a shortfall
     unsigned int currentDeviceId_ = 0;
     std::string  currentDeviceName_;
 
@@ -92,6 +111,7 @@ public:
     std::atomic<uint32_t> diagRingShortfalls_{0};  // callback found < nFrames in ring
     std::atomic<uint32_t> diagAlsaUnderflows_{0};  // RTAUDIO_OUTPUT_UNDERFLOW status
     std::atomic<uint32_t> diagCallbacks_{0};
+    std::atomic<uint32_t> diagDeviceErrors_{0};    // reported by RtAudio while running
 
 private:
 

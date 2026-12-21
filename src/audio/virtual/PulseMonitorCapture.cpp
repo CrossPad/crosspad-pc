@@ -64,10 +64,12 @@ bool PulseMonitorCapture::start(const std::string& sourceName,
         return false;
     }
 
-    // Ring buffer sized for ~170ms of stereo audio at the requested buffer
-    // depth — matches PcAudioInput's behaviour, enough to absorb jitter when
-    // the consumer (mixer thread) is momentarily delayed.
-    ring_.resize(bufferFrames_ * 2 * 32);
+    crosspad::AsyncResampler::Config cfg;
+    cfg.inRate = cfg.outRate = sampleRate_;
+    cfg.inBlock = cfg.outBlock = bufferFrames_;
+    cfg.pausable = true;
+    bridge_.configure(cfg);
+    gate_.open();
 
     running_.store(true, std::memory_order_release);
     thread_ = std::thread(&PulseMonitorCapture::captureLoop, this);
@@ -79,12 +81,12 @@ bool PulseMonitorCapture::start(const std::string& sourceName,
 
 void PulseMonitorCapture::stop() {
     if (!running_.exchange(false, std::memory_order_acq_rel)) return;
+    gate_.close();
     if (thread_.joinable()) thread_.join();
     if (pa_) {
         pa_simple_free(pa_);
         pa_ = nullptr;
     }
-    ring_.reset();
 }
 
 void PulseMonitorCapture::detachForShutdown() {
@@ -97,12 +99,9 @@ void PulseMonitorCapture::detachForShutdown() {
 }
 
 uint32_t PulseMonitorCapture::read(int16_t* out, uint32_t frameCount) {
-    if (!running_.load(std::memory_order_acquire)) return 0;
-    size_t want = static_cast<size_t>(frameCount) * 2;
-    size_t avail = ring_.available() & ~size_t(1);
-    if (want > avail) want = avail;
-    size_t got = ring_.read(out, want);
-    return static_cast<uint32_t>(got / 2);
+    RtGate::Pass pass(gate_);
+    if (!pass) return 0;
+    return bridge_.read(out, frameCount, audioNowNs());
 }
 
 void PulseMonitorCapture::getInputLevel(int16_t& left, int16_t& right) const {
@@ -121,7 +120,7 @@ void PulseMonitorCapture::captureLoop() {
             break;
         }
 
-        ring_.write(buf.data(), samples);
+        bridge_.write(buf.data(), bufferFrames_, audioNowNs());
 
         // Peak meter
         int16_t mL = 0, mR = 0;
