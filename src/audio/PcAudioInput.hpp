@@ -60,9 +60,6 @@ public:
     unsigned int getDefaultInputDevice() const;
     bool isOpen() const;
 
-    /// Stop current stream and re-open on a different device.
-    bool switchDevice(const std::string& deviceName);
-
     /// Name of the currently open input device (empty if closed).
     std::string getCurrentDeviceName() const;
     unsigned int getCurrentDeviceId() const;

@@ -325,10 +325,6 @@ bool PcAudioOutput::isOpen() const {
     return streamOpen_;
 }
 
-bool PcAudioOutput::switchDevice(const std::string& deviceName) {
-    return begin(deviceName, sampleRate_, bufferFrames_);
-}
-
 std::string PcAudioOutput::getCurrentDeviceName() const {
     return currentDeviceName_;
 }

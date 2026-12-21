@@ -786,7 +786,7 @@ static bool appAudioInSelect(int slot, const std::string& label, std::string& ou
     const InUiEntry sel = *found;
     bool connected = false;
     if (!sel.isVirtual && !sel.deviceName.empty()) {
-        input.switchDevice(sel.deviceName);
+        input.begin(sel.deviceName, s_outRate.load());
         connected = input.isOpen();
         if (connected) pc_platform_set_audio_input(slot, &input);
         outLabel = sel.label;   // store the shown label, not the raw device name
@@ -2145,7 +2145,10 @@ static void boot_finish()
             }
 #endif
             for (int i = 0; i < 6; ++i) {
-                const uint64_t bad = st[i].underruns + st[i].droppedFrames + st[i].resyncs;
+                // A sink nothing reads (its input slot given to a device) drops
+                // what plays into it; that is no fault.
+                const uint64_t bad = st[i].underruns + st[i].resyncs
+                                   + (i < 4 ? st[i].droppedFrames : 0);
                 if (bad > edges[i].seen) {
                     const uint32_t cyc = s_audioModule.diagCycles_.load();
                     printf("[AudioHealth] %s underruns=%u short=%llu dropped=%llu resyncs=%u "
