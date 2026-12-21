@@ -103,7 +103,7 @@ static void lvgl_task(void* pvParameters)
         // The window's (or the monitor's) own pixels; 1280x720 to start with.
         disp = sdl_hal_init(1280, 720);
         sdl_hal_hires(disp, crosspad_app_fullscreen(), crosspad_app_fullscreen_4x3());
-        pc_hires_attach(disp);
+        pc_hires_attach(disp, !crosspad_app_fullscreen());
     } else
 #endif
     if (crosspad_app_fullscreen()) {

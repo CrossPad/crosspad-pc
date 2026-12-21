@@ -2300,17 +2300,27 @@ void crosspad_app_go_home()
     LoadMainScreen(s_lcdContainer);
 }
 
+/* The app that was in front when the screens were taken down. */
+static std::string s_rebuildApp;
+
+void crosspad_app_teardown_ui()
+{
+    if (!s_booted) return;
+    auto* app = crosspad_gui::AppOrchestrator::getInstance().getRunningApp();
+    s_rebuildApp = app && app->isStarted() ? app->getName() : "";
+    if (!s_rebuildApp.empty()) app->destroyApp();
+#ifdef USE_AUDIO
+    crosspad_sampler::kit_gate_reset();
+#endif
+    lv_obj_clean(s_lcdContainer ? s_lcdContainer : lv_screen_active());
+}
+
 void crosspad_app_rebuild_ui()
 {
     if (!s_booted) return;
-    // Built at the old UI scale: the styles, the main screen and the app in
-    // front are made again at the new one.
-    auto& orch = crosspad_gui::AppOrchestrator::getInstance();
-    std::string running;
-    if (auto* app = orch.getRunningApp()) running = app->getName();
     initStyles();
     LoadMainScreen(s_lcdContainer);
-    if (!running.empty()) crosspad_app_start(running.c_str());
+    if (!s_rebuildApp.empty()) crosspad_app_start(s_rebuildApp.c_str());
 }
 
 void crosspad_app_refresh_apps()

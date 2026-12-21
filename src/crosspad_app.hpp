@@ -50,8 +50,12 @@ bool crosspad_app_fullscreen();
  */
 void crosspad_app_set_hires(bool on);
 bool crosspad_app_hires();
-/// Builds the styles, the main screen and the app in front again (the UI
-/// scale changed). Nothing before the boot has finished.
+/// The UI scale changes: crosspad_app_teardown_ui() closes the app in front
+/// and takes the screens down, and crosspad_app_rebuild_ui() builds the
+/// styles, the main screen and that app again. The app starts anew: its page,
+/// scroll position and focus are not kept. Nothing before the boot has
+/// finished.
+void crosspad_app_teardown_ui();
 void crosspad_app_rebuild_ui();
 /// The saved "force 4:3" (device_preferences.json, fullscreen_4x3); readable
 /// before the display is made.
