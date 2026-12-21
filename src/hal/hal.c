@@ -97,6 +97,34 @@ lv_indev_t * sdl_hal_get_mouse(void)
   return s_mouse;
 }
 
+/* LVGL's SDL driver takes the window's RESIZED event as a new display
+ * resolution (window size / zoom). Fullscreen keeps the LCD's resolution and
+ * lets the renderer's logical size scale it, so that event never reaches it. */
+static int fullscreen_filter(void * user, SDL_Event * e)
+{
+  (void)user;
+  if (e->type == SDL_WINDOWEVENT && e->window.event == SDL_WINDOWEVENT_RESIZED &&
+      s_disp && e->window.windowID == SDL_GetWindowID(sdl_hal_window(s_disp)))
+    return 0;
+  return 1;
+}
+
+void sdl_hal_fullscreen(lv_display_t * disp)
+{
+  SDL_Window * win = sdl_hal_window(disp);
+  SDL_Renderer * ren = (SDL_Renderer *)lv_sdl_window_get_renderer(disp);
+  if (!win || !ren) return;
+  SDL_SetEventFilter(fullscreen_filter, NULL);
+  /* The renderer letterboxes the texture and maps mouse events back into
+   * the display's coordinates (its own event watch runs before touch_watch). */
+  SDL_RenderSetLogicalSize(ren, lv_display_get_horizontal_resolution(disp),
+                           lv_display_get_vertical_resolution(disp));
+  /* Whole multiples only: every LCD pixel the same square, no smearing. */
+  SDL_RenderSetIntegerScale(ren, SDL_TRUE);
+  SDL_SetWindowFullscreen(win, SDL_WINDOW_FULLSCREEN_DESKTOP);
+  SDL_ShowCursor(SDL_DISABLE);   /* LVGL draws its own cursor on the panel */
+}
+
 lv_display_t * sdl_hal_init(int32_t w, int32_t h)
 {
 

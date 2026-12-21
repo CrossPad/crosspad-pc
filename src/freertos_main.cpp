@@ -65,6 +65,21 @@ void vApplicationTickHook(void) {}
 
 /* ── LVGL task ────────────────────────────────────────────────────────── */
 
+// --fullscreen: --lcd, the panel scaled over the whole monitor (hal.h).
+// Its display is 16:9, 480x270 unless CROSSPAD_FULLSCREEN_RES=<w>x<h> says
+// otherwise: 4x on a 1920x1080 monitor, every pixel a 4x4 square.
+static bool s_fullscreen = false;
+
+static void fullscreen_res(int32_t* w, int32_t* h)
+{
+    *w = 480; *h = 270;
+    const char* env = getenv("CROSSPAD_FULLSCREEN_RES");
+    int ew = 0, eh = 0;
+    if (env && sscanf(env, "%dx%d", &ew, &eh) == 2 && ew >= 320 && eh >= 240) {
+        *w = ew; *h = eh;
+    }
+}
+
 static void lvgl_task(void* pvParameters)
 {
     (void)pvParameters;
@@ -76,9 +91,17 @@ static void lvgl_task(void* pvParameters)
     lv_init();
     pc_gui::bindThread();
     // --lcd: the display is the board's LCD and nothing else (crosspad_app.hpp).
-    lv_display_t* disp = crosspad_app_lcd_only()
-        ? sdl_hal_init(Stm32EmuWindow::LCD_W, Stm32EmuWindow::LCD_H)
-        : sdl_hal_init(Stm32EmuWindow::WIN_W, Stm32EmuWindow::WIN_H);
+    lv_display_t* disp;
+    if (s_fullscreen) {
+        int32_t fw, fh;
+        fullscreen_res(&fw, &fh);
+        disp = sdl_hal_init(fw, fh);
+    } else {
+        disp = crosspad_app_lcd_only()
+            ? sdl_hal_init(Stm32EmuWindow::LCD_W, Stm32EmuWindow::LCD_H)
+            : sdl_hal_init(Stm32EmuWindow::WIN_W, Stm32EmuWindow::WIN_H);
+    }
+    if (s_fullscreen) sdl_hal_fullscreen(disp);
     crosspad_app_init();
 #ifdef __EMSCRIPTEN__
     // The page's side door (src/wasm/wasm_bridge.cpp): its clock, the board's
@@ -93,11 +116,14 @@ static void lvgl_task(void* pvParameters)
         if (crosspad_app_tick()) {
             /* The board's screen-wide swipes (display.h on the firmware), on
              * the mouse. Only inside the drawn panel: a drag across the drawn
-             * pads below it is not a back gesture. */
+             * pads below it is not a back gesture. With --lcd the panel is
+             * the display, at its origin. */
             crosspad_gui::SwipeConfig swipe;
-            swipe.area = { Stm32EmuWindow::LCD_X, Stm32EmuWindow::LCD_Y,
-                           Stm32EmuWindow::LCD_X + Stm32EmuWindow::LCD_W - 1,
-                           Stm32EmuWindow::LCD_Y + Stm32EmuWindow::LCD_H - 1 };
+            const int32_t lx = crosspad_app_lcd_only() ? 0 : Stm32EmuWindow::LCD_X;
+            const int32_t ly = crosspad_app_lcd_only() ? 0 : Stm32EmuWindow::LCD_Y;
+            swipe.area = { lx, ly,
+                           lx + Stm32EmuWindow::LCD_W - 1,
+                           ly + Stm32EmuWindow::LCD_H - 1 };
             crosspad_gui::touch_gesture_attach(sdl_hal_get_mouse(), swipe);
 
             // Remote control server (TCP localhost:19840, or
@@ -144,8 +170,15 @@ int main(int argc, char** argv)
         return 0;
     }
 
-    for (int i = 1; i < argc; ++i)
+    for (int i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--lcd") == 0) crosspad_app_set_lcd_only(true);
+#ifndef __EMSCRIPTEN__
+        if (std::strcmp(argv[i], "--fullscreen") == 0) {
+            crosspad_app_set_lcd_only(true);
+            s_fullscreen = true;
+        }
+#endif
+    }
 
 #ifndef __EMSCRIPTEN__
     // --fw-slot / --recovery: which firmware slot a switch started us in.
