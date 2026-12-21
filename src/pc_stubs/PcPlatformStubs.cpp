@@ -68,6 +68,9 @@
 
 // PC platform API
 #include "pc_stubs/pc_platform.h"
+#ifndef __EMSCRIPTEN__
+#include "pc_stubs/PcPower.hpp"
+#endif
 
 // crosspad-gui interfaces
 #include "crosspad-gui/platform/IGuiPlatform.h"
@@ -269,6 +272,13 @@ public:
         return {32 * 1024 * 1024, 32 * 1024 * 1024, 0, 0};
 #endif
     }
+
+#ifndef __EMSCRIPTEN__
+    crosspad_gui::PowerSource getPowerSource() override {
+        const PcPowerReading r = pc_power_source();
+        return {r.noBattery, r.onMains};
+    }
+#endif
 
     crosspad_gui::PerfStats getPerfStats() override {
         crosspad_gui::PerfStats ps = {};
@@ -552,6 +562,10 @@ extern "C" void pc_platform_init() {
     crosspad::setPlatformCapabilities(
         Capability::Pads | Capability::Leds | Capability::Encoder |
         Capability::Display | Capability::Persistence);
+
+#ifndef __EMSCRIPTEN__
+    pc_power_start();
+#endif
 
     // Register PC HTTP client (WinHTTP on Windows)
     pc_http_client_init();
