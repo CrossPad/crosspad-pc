@@ -102,6 +102,11 @@ F11 (or Settings -> Window) switches between fullscreen and a window in
 then PcHires.cpp follows the window's size), else by restarting with the other
 flag. Quitting: Alt+F4, Settings -> Window -> *Quit CrossPad*, or Power off.
 
+Waveforms: at scale 1 the board's pictures; above it a low and a high of 16
+bits per display column, drawn as one mask by crosspad-gui's `WaveShape`. The
+Sampler gets its columns from `src/audio/sampler/PcWaveColumns.cpp`, the
+Recorder, Slicer and PitchPlay from core's overview (`fineOverview()`).
+
 The board's meters show the simulator's counterparts (`PcGuiPlatform`,
 `PcHostStats.cpp`, `pc_platform_set_meters()`). Transport bar: the voices
 sounding in every engine (sampler, pitched, FM; no ceiling) and, as CPU, the

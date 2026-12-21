@@ -21,6 +21,7 @@
  * at all.
  */
 
+#include "PcWaveColumns.hpp"
 #include "PcKitLoad.hpp"
 
 #include <cstdint>
@@ -87,6 +88,10 @@ bool native_sampler_describe(const char* path, uint32_t* frames, uint8_t* channe
 /// first channel.
 bool native_sampler_waveform(const char* path, int16_t* out, uint32_t count,
                              uint32_t start, uint32_t end);
+/// @p path's columns for the hi-res waveform (PcWaveColumns.hpp), by the
+/// kit's logical path.
+WaveColumnsState native_sampler_waveform_columns(const char* path, uint32_t start, uint32_t end,
+                                                 uint32_t cols, int16_t* lo, int16_t* hi);
 
 /// Audition @p path (end 0 or 0xFFFFFFFF: to the end). An empty path stops it.
 bool native_sampler_preview(const char* path, uint32_t start, uint32_t end, int volume, int pan);

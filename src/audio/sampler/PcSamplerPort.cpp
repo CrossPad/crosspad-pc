@@ -290,6 +290,16 @@ bool platform_wf_getWaveformSamples(const char* path, int16_t* outBuf, uint32_t 
     return native_sampler_waveform(path, outBuf, outSamples, startSample, endSample);
 }
 
+crosspad_sampler::WaveColumnsStatus platform_wf_getWaveformColumns(
+    const char* path, uint32_t start, uint32_t end, uint32_t cols, int16_t* lo, int16_t* hi) {
+    using R = crosspad_sampler::WaveColumnsStatus;
+    switch (native_sampler_waveform_columns(path, start, end, cols, lo, hi)) {
+    case WaveColumnsState::Ok:      return R::Ok;
+    case WaveColumnsState::Pending: return R::Pending;
+    default:                        return R::Failed;
+    }
+}
+
 bool platform_wf_writeFile(const char* path, const uint8_t* data, uint32_t size) {
     if (!path) return false;
     FILE* f = fopen(fsPath(path).c_str(), "wb");
@@ -452,6 +462,7 @@ crosspad::IAudioNode* sampler_port_init(const crosspad_sampler::KitGateHost& gat
     cb.waveform.readFile           = platform_wf_readFile;
     cb.waveform.allocWaveformMem   = platform_wf_alloc;
     cb.waveform.freeWaveformMem    = platform_wf_free;
+    cb.waveform.getWaveformColumns = platform_wf_getWaveformColumns;
 
     crosspad_sampler::sampler_set_platform_callbacks(cb);
 

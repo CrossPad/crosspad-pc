@@ -63,6 +63,9 @@ public:
     void yieldIo() override {}
     std::string cardRoot() override { return pc_platform_get_sdcard_path(); }
 
+    /* The window may be larger than the board's LCD (--hires). */
+    bool fineOverview() const override { return true; }
+
     void log(bool warning, const char* msg) override {
         std::fprintf(stderr, "[SampleTools]%s %s\n", warning ? " warning:" : "", msg);
     }

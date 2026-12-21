@@ -740,6 +740,11 @@ bool native_sampler_waveform(const char* path, int16_t* out, uint32_t count, uin
     return true;
 }
 
+WaveColumnsState native_sampler_waveform_columns(const char* path, uint32_t start, uint32_t end,
+                                                 uint32_t cols, int16_t* lo, int16_t* hi) {
+    return wave_columns_of_file(native_sampler_fs_path(path), start, end, cols, lo, hi);
+}
+
 bool native_sampler_preview(const char* path, uint32_t start, uint32_t end, int volume, int pan) {
     ensure_started();
     SamplerEngine& e = st().node.engine;
