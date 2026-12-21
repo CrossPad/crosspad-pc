@@ -74,12 +74,12 @@ for y in g.PAD_Y_MM:
 dim = shrink(dim, (g.WIN_W, g.WIN_H)).filter(ImageFilter.GaussianBlur(1.6))
 paint(front, (60, 60, 80), dim, (0, 0))
 
-# The screws: black button heads with a hex socket, painted over the render's,
-# whose flat lighting leaves a black head without a shape.
+# The screws: black, flat heads flush with the board, with a hex socket. No dome
+# and no shadow: only the thin gap round the head and the chamfer's glint.
 def screw(cx, cy, turn, strength):
     size = 40
     n = size * SS
-    c, r = n / 2, 2.35 * P * SS
+    c, r = n / 2, 2.4 * P * SS
     pos = (whole(cx) - size // 2, whole(cy) - size // 2)
 
     def put(colour, mask):
@@ -90,19 +90,19 @@ def screw(cx, cy, turn, strength):
         ImageDraw.Draw(m).regular_polygon((c + dx, c + dy, radius), 6, rotation=turn, fill=255)
         return m
 
-    head = disc(n, c, c, r, 255)
-    put((25, 25, 29), head)
-    # the dome: lit from the upper left, dark on the far side
-    lit = disc(n, c - 0.42 * r, c - 0.48 * r, 0.5 * r, int(105 * strength)).filter(ImageFilter.GaussianBlur(r / 3.2))
-    put((205, 208, 222), ImageChops.multiply(lit, head))
-    dark = ImageChops.subtract(head, disc(n, c - 0.16 * r, c - 0.2 * r, r, 255)).filter(ImageFilter.GaussianBlur(r / 7))
-    put((4, 4, 6), ImageChops.multiply(dark.point(lambda v: v * 170 // 255), head))
-    # the socket: its far edge catches the light, its floor is a little lighter
+    def ring(outer, inner, dx, dy):
+        """The part of a ring towards (dx, dy)."""
+        return ImageChops.subtract(disc(n, c, c, outer, 255), disc(n, c - dx * SS, c - dy * SS, inner, 255))
+
+    put((10, 4, 20), disc(n, c, c, r + 0.8 * SS, 255))
+    put((31, 31, 35), disc(n, c, c, r, 255))
+    put((120, 121, 134), ring(r, r, -0.6, -0.7).point(lambda v: int(v * 0.55 * strength)))
+    # the socket: its walls dark, the far edge catching the light
     socket = 1.28 * P * SS
-    put((118, 119, 130), hexagon(socket + 0.6 * SS, 0.5 * SS, 0.6 * SS).point(lambda v: int(v * 0.75 * strength)))
-    put((3, 3, 4), hexagon(socket))
-    floor = ImageChops.multiply(hexagon(socket * 0.72, 0.8 * SS, 1.0 * SS), hexagon(socket))
-    put((36, 36, 42), floor.filter(ImageFilter.GaussianBlur(1.2 * SS)).point(lambda v: int(v * 0.8 * strength)))
+    put((104, 105, 116), hexagon(socket + 0.5 * SS, 0.5 * SS, 0.6 * SS).point(lambda v: int(v * 0.6 * strength)))
+    put((5, 5, 6), hexagon(socket))
+    floor = ImageChops.multiply(hexagon(socket * 0.8, 0.8 * SS, 1.0 * SS), hexagon(socket))
+    put((17, 17, 20), floor.filter(ImageFilter.GaussianBlur(0.8 * SS)))
 
 
 for x, y, turn in g.SCREWS:
