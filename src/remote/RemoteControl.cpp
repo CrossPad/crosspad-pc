@@ -4,6 +4,7 @@
  */
 
 #include "RemoteControl.hpp"
+#include "RemoteCursor.hpp"
 #include "ControlJson.hpp"
 #include "JsonText.hpp"
 #include "crosspad/control/PadInput.hpp"
@@ -161,6 +162,13 @@ static int json_get_int(const std::string& json, const std::string& key, int dfl
 }
 
 /* ── PNG writer (via stb_image_write) ─────────────────────────────────── */
+
+static bool json_is_true(const std::string& json, const std::string& key) {
+    size_t pos = json.find("\"" + key + "\"");
+    if (pos == std::string::npos) return false;
+    pos = json.find_first_not_of(" \t:", pos + key.size() + 2);
+    return pos != std::string::npos && json.compare(pos, 4, "true") == 0;
+}
 
 static void stbi_write_cb(void* context, void* data, int size) {
     auto* out = static_cast<std::vector<uint8_t>*>(context);
@@ -360,19 +368,30 @@ static std::string handle_screenshot(const std::string& json = "") {
         "\"lcd_size\":[" + std::to_string(lcdRect.w) + "," + std::to_string(lcdRect.h) + "]," +
         json_float("scale", zoom);
 
+    /* The pointer the control port's own clicks draw is for whoever watches:
+     * out of the picture unless asked for, so that pictures compare. */
+    const bool hideCursor = !json_is_true(json, "cursor") && remote::cursor_hide();
+
     // BGRA, the byte order the PNG conversion below expects.
     std::vector<uint8_t> pixels((size_t)w * h * 4);
     if (!read_framebuffer(zoom, captureRect, w, h, pixels.data())) {
         if (panelOnly) {
+            if (hideCursor) remote::cursor_unhide();
             return "{" + json_bool("ok", false) + "," +
                    json_string("error", "display buffer not readable") + "}";
         }
         // The LVGL buffer is not in a format we read; fall back to the window.
         if (SDL_RenderReadPixels(renderer, captureRect, SDL_PIXELFORMAT_ARGB8888,
                                  pixels.data(), w * 4) != 0) {
+            if (hideCursor) remote::cursor_unhide();
             return "{" + json_bool("ok", false) + "," +
                    json_string("error", SDL_GetError()) + "}";
         }
+    }
+
+    if (hideCursor) {
+        remote::cursor_unhide();
+        lv_refr_now(s_disp);   // back on the window at once
     }
 
     // Encode to PNG
@@ -416,6 +435,7 @@ static std::string handle_screenshot(const std::string& json = "") {
 static void click_release_cb(lv_timer_t* t) {
     auto* ev = static_cast<SDL_Event*>(lv_timer_get_user_data(t));
     SDL_PushEvent(ev);
+    remote::cursor_release();
     delete ev;
 }
 
@@ -479,6 +499,7 @@ static std::string handle_click(const std::string& json) {
     SDL_Event ev = {};
     ev.type = SDL_MOUSEMOTION;
     ev.motion.windowID = windowId;
+    ev.motion.which = CROSSPAD_REMOTE_MOUSE_ID;
     ev.motion.x = wx;
     ev.motion.y = wy;
     SDL_PushEvent(&ev);
@@ -486,16 +507,19 @@ static std::string handle_click(const std::string& json) {
     ev = {};
     ev.type = SDL_MOUSEBUTTONDOWN;
     ev.button.windowID = windowId;
+    ev.button.which = CROSSPAD_REMOTE_MOUSE_ID;
     ev.button.button = SDL_BUTTON_LEFT;
     ev.button.state = SDL_PRESSED;
     ev.button.x = wx;
     ev.button.y = wy;
     ev.button.clicks = 1;
     SDL_PushEvent(&ev);
+    remote::cursor_press(lx, ly);
 
     auto* up = new SDL_Event{};
     up->type = SDL_MOUSEBUTTONUP;
     up->button.windowID = windowId;
+    up->button.which = CROSSPAD_REMOTE_MOUSE_ID;
     up->button.button = SDL_BUTTON_LEFT;
     up->button.state = SDL_RELEASED;
     up->button.x = wx;
@@ -503,6 +527,7 @@ static std::string handle_click(const std::string& json) {
     up->button.clicks = 1;
     if (holdMs == 0) {
         SDL_PushEvent(up);
+        remote::cursor_release();
         delete up;
     } else {
         // We are on the LVGL thread (process_pending), so a timer is safe here.
@@ -538,11 +563,13 @@ static void drag_push(Uint32 type, Uint32 windowId, int x, int y) {
     ev.type = type;
     if (type == SDL_MOUSEMOTION) {
         ev.motion.windowID = windowId;
+        ev.motion.which = CROSSPAD_REMOTE_MOUSE_ID;
         ev.motion.state = SDL_BUTTON_LMASK;
         ev.motion.x = x;
         ev.motion.y = y;
     } else {
         ev.button.windowID = windowId;
+        ev.button.which = CROSSPAD_REMOTE_MOUSE_ID;
         ev.button.button = SDL_BUTTON_LEFT;
         ev.button.state = type == SDL_MOUSEBUTTONDOWN ? SDL_PRESSED : SDL_RELEASED;
         ev.button.x = x;
@@ -550,6 +577,11 @@ static void drag_push(Uint32 type, Uint32 windowId, int x, int y) {
         ev.button.clicks = 1;
     }
     SDL_PushEvent(&ev);
+    int lx, ly;
+    window_to_display(x, y, lx, ly);
+    if (type == SDL_MOUSEBUTTONDOWN) remote::cursor_press(lx, ly);
+    else if (type == SDL_MOUSEBUTTONUP) remote::cursor_release();
+    else remote::cursor_move(lx, ly);
 }
 
 static void drag_release_cb(lv_timer_t* t) {
@@ -1829,6 +1861,7 @@ bool start(lv_display_t* disp) {
         return false;
     }
 
+    cursor_init(disp);
     s_running = true;
     s_serverThread = std::thread(accept_loop);
     printf("[Remote] Listening on 127.0.0.1:%d\n", PORT);

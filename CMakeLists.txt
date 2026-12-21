@@ -394,7 +394,7 @@ else()
     set(WIN_RESOURCES "")
 endif()
 
-set(MAIN_SOURCES ${WIN_RESOURCES} src/mouse_cursor_icon.c src/hal/hal.c
+set(MAIN_SOURCES ${WIN_RESOURCES} src/hal/hal.c
     src/stm32_emu/Stm32EmuWindow.cpp
     src/stm32_emu/EmuJackPanel.cpp
     src/stm32_emu/EmuSdCardSlot.cpp
@@ -411,6 +411,7 @@ if(EMSCRIPTEN)
 else()
     # The simulator's own firmware slots and kit packages (a twin's are the board's, TWIN_FW).
     list(APPEND MAIN_SOURCES src/uart/PcUart.cpp src/remote/RemoteControl.cpp src/remote/ControlJson.cpp
+         src/remote/RemoteCursor.cpp
          src/fw/PcFirmware.cpp src/fw/PcFwDesc.cpp src/fw/PcFwViewService.cpp)
 endif()
 # Sources from outside this repository, built into the simulator as its own are.

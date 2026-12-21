@@ -1,4 +1,7 @@
 #include "hal.h"
+#ifndef __EMSCRIPTEN__
+#include "app_icon.h"
+#endif
 
 #include <SDL.h>
 #include <stdbool.h>
@@ -97,10 +100,47 @@ lv_indev_t * sdl_hal_get_mouse(void)
   return s_mouse;
 }
 
+#ifndef __EMSCRIPTEN__
+/* The pointer is the system's own. Over a fullscreen panel it leaves the
+ * picture after a rest, and comes back with the first movement. */
+#define CURSOR_REST_MS 3000
+static Uint32 s_moved_at;
+
+static int cursor_watch(void * user, SDL_Event * e)
+{
+  (void)user;
+  if ((e->type == SDL_MOUSEMOTION && e->motion.which != CROSSPAD_REMOTE_MOUSE_ID &&
+       (e->motion.xrel || e->motion.yrel)) ||
+      (e->type == SDL_MOUSEBUTTONDOWN && e->button.which != CROSSPAD_REMOTE_MOUSE_ID)) {
+    s_moved_at = SDL_GetTicks();
+    if (SDL_ShowCursor(SDL_QUERY) == SDL_DISABLE) SDL_ShowCursor(SDL_ENABLE);
+  }
+  return 0;
+}
+
+static void cursor_rest_cb(lv_timer_t * t)
+{
+  (void)t;
+  if (SDL_GetTicks() - s_moved_at > CURSOR_REST_MS && SDL_ShowCursor(SDL_QUERY) == SDL_ENABLE)
+    SDL_ShowCursor(SDL_DISABLE);
+}
+
+static void cursor_auto_hide(void)
+{
+  s_moved_at = SDL_GetTicks();
+  SDL_AddEventWatch(cursor_watch, NULL);
+  lv_timer_create(cursor_rest_cb, 250, NULL);
+}
+#else
+static void cursor_auto_hide(void) {}
+#endif
+
 /* LVGL's SDL driver takes the window's RESIZED event as a new display
  * resolution (window size / zoom). Fullscreen keeps the LCD's resolution and
- * lets the renderer's logical size scale it, so that event never reaches it. */
-static int fullscreen_filter(void * user, SDL_Event * e)
+ * lets the renderer's logical size scale it, and a resizable hi-res window
+ * follows its size itself (hires/PcHires.cpp): in both the event never
+ * reaches the driver. */
+static int resized_filter(void * user, SDL_Event * e)
 {
   (void)user;
   if (e->type == SDL_WINDOWEVENT && e->window.event == SDL_WINDOWEVENT_RESIZED &&
@@ -114,7 +154,7 @@ void sdl_hal_fullscreen(lv_display_t * disp)
   SDL_Window * win = sdl_hal_window(disp);
   SDL_Renderer * ren = (SDL_Renderer *)lv_sdl_window_get_renderer(disp);
   if (!win || !ren) return;
-  SDL_SetEventFilter(fullscreen_filter, NULL);
+  SDL_SetEventFilter(resized_filter, NULL);
   /* The renderer letterboxes the texture and maps mouse events back into
    * the display's coordinates (its own event watch runs before touch_watch). */
   SDL_RenderSetLogicalSize(ren, lv_display_get_horizontal_resolution(disp),
@@ -122,7 +162,7 @@ void sdl_hal_fullscreen(lv_display_t * disp)
   /* Whole multiples only: every LCD pixel the same square, no smearing. */
   SDL_RenderSetIntegerScale(ren, SDL_TRUE);
   SDL_SetWindowFullscreen(win, SDL_WINDOW_FULLSCREEN_DESKTOP);
-  SDL_ShowCursor(SDL_DISABLE);   /* LVGL draws its own cursor on the panel */
+  cursor_auto_hide();
 }
 
 void sdl_hal_hires(lv_display_t * disp, bool fullscreen, bool force_4x3)
@@ -132,6 +172,8 @@ void sdl_hal_hires(lv_display_t * disp, bool fullscreen, bool force_4x3)
   if (!win || !ren) return;
   if (!fullscreen) {
     lv_sdl_window_set_resizeable(disp, true);
+    SDL_SetWindowMinimumSize(win, 320, 240);   /* the UI is never drawn below scale 1 */
+    SDL_SetEventFilter(resized_filter, NULL);
     return;
   }
   SDL_DisplayMode mode;
@@ -140,19 +182,45 @@ void sdl_hal_hires(lv_display_t * disp, bool fullscreen, bool force_4x3)
   if (force_4x3 && w * 3 > h * 4) w = h * 4 / 3;
   /* The window's RESIZED would set the display to the whole monitor again:
    * the filter keeps it off, and the logical size (one to one) adds the bars. */
-  SDL_SetEventFilter(fullscreen_filter, NULL);
+  SDL_SetEventFilter(resized_filter, NULL);
   SDL_RenderSetLogicalSize(ren, w, h);
   SDL_SetWindowFullscreen(win, SDL_WINDOW_FULLSCREEN_DESKTOP);
-  SDL_ShowCursor(SDL_DISABLE);
+  cursor_auto_hide();
   lv_display_set_resolution(disp, w, h);
 }
+
+#ifndef __EMSCRIPTEN__
+static void set_window_icon(lv_display_t * disp)
+{
+  SDL_Surface * icon = SDL_CreateRGBSurfaceWithFormatFrom(
+      (void *)app_icon_argb, APP_ICON_SIZE, APP_ICON_SIZE, 32, APP_ICON_SIZE * 4,
+      SDL_PIXELFORMAT_ARGB8888);
+  if (!icon) return;
+  SDL_SetWindowIcon(sdl_hal_window(disp), icon);
+  SDL_FreeSurface(icon);
+}
+#endif
 
 lv_display_t * sdl_hal_init(int32_t w, int32_t h)
 {
 
   lv_group_set_default(lv_group_create());
 
+#ifndef __EMSCRIPTEN__
+  /* What the desktop knows the program by, before SDL_Init() (in the window's
+   * creation): the class CrossPad.desktop names, for every binary of a
+   * firmware kit too. A person's own settings in the environment stay. */
+  SDL_setenv("SDL_VIDEO_X11_WMCLASS", "CrossPad", 0);
+  SDL_setenv("SDL_VIDEO_WAYLAND_WMCLASS", "CrossPad", 0);
+  SDL_SetHint(SDL_HINT_APP_NAME, "CrossPad");
+  /* A fullscreen panel stays on its monitor when another window is used. */
+  SDL_SetHint(SDL_HINT_VIDEO_MINIMIZE_ON_FOCUS_LOSS, "0");
+#endif
+
   lv_display_t * disp = lv_sdl_window_create(w, h);
+#ifndef __EMSCRIPTEN__
+  set_window_icon(disp);
+#endif
 
   s_disp = disp;
   lv_indev_t * mouse = lv_indev_create();
@@ -164,18 +232,6 @@ lv_display_t * sdl_hal_init(int32_t w, int32_t h)
   lv_indev_set_group(mouse, lv_group_get_default());
   lv_indev_set_display(mouse, disp);
   lv_display_set_default(disp);
-#ifndef __EMSCRIPTEN__   /* the page reads the LCD out as pixels: no cursor on it */
-  /*Declare the image file.*/
-  LV_IMAGE_DECLARE(mouse_cursor_icon); 
-  lv_obj_t * cursor_obj;
-  /*Create an image object for the cursor */
-  cursor_obj = lv_image_create(lv_screen_active()); 
-  /*Set the image source*/
-  lv_image_set_src(cursor_obj, &mouse_cursor_icon);           
-  /*Connect the image  object to the driver*/
-  lv_indev_set_cursor(mouse, cursor_obj);
-#endif             
-
   /* The rotary encoder. Left without a group on purpose: crosspad-gui hands it
    * one per screen (launcher, settings, the quick-settings drawer), the same
    * way indev_encoderTop is wired on the board. */

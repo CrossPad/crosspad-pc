@@ -19,6 +19,10 @@ extern "C" {
  *      DEFINES
  *********************/
 
+/* The `which` of the mouse events the control port pushes, so that they are
+ * told from the person's own (remote/RemoteCursor.hpp). */
+#define CROSSPAD_REMOTE_MOUSE_ID 0x43505243u
+
 /**********************
  *      TYPEDEFS
  **********************/
@@ -59,7 +63,7 @@ void sdl_hal_fullscreen(lv_display_t * disp);
  * Hi-res: the display takes the window's own pixels. Fullscreen, the window
  * covers the monitor and the display gets its resolution (with force_4x3, the
  * centred 4:3 part of it, the rest black); windowed, the window can be resized
- * and the display follows it (LVGL's SDL driver). After sdl_hal_init().
+ * and the display follows it (hires/PcHires.cpp). After sdl_hal_init().
  */
 void sdl_hal_hires(lv_display_t * disp, bool fullscreen, bool force_4x3);
 
