@@ -87,7 +87,7 @@ class LinuxPipewireSinks : public IVirtualSinkManager {
 public:
     ~LinuxPipewireSinks() override { teardown(); }
 
-    bool setup(uint32_t sinkCount) override {
+    bool setup(uint32_t sinkCount, uint32_t sampleRate) override {
         std::lock_guard<std::mutex> g(mtx_);
         if (!isAvailable()) {
             printf("[VirtSink] pactl / PulseAudio not available — skipping\n");
@@ -125,10 +125,11 @@ public:
             std::string arg_sinkName = "sink_name=" + sinkName;
             std::string arg_sinkProps = "sink_properties=device.description="
                                         + descEscaped;
+            const std::string arg_rate = "rate=" + std::to_string(sampleRate);
             const char* const argv[] = {
                 "pactl", "load-module", "module-null-sink",
                 arg_sinkName.c_str(), arg_sinkProps.c_str(),
-                "rate=48000", "channels=2", nullptr
+                arg_rate.c_str(), "channels=2", nullptr
             };
             PactlResult r = runPactl(argv);
 

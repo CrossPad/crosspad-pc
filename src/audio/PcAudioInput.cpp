@@ -18,9 +18,10 @@ PcAudioInput::~PcAudioInput() {
     end();
 }
 
-bool PcAudioInput::begin(const std::string& deviceName, uint32_t sampleRate,
+bool PcAudioInput::begin(const std::string& deviceName, uint32_t engineRate,
                           uint32_t bufferFrames, RtAudio::Api api) {
-    sampleRate_ = sampleRate;
+    end();
+    sampleRate_ = engineRate;
     bufferFrames_ = bufferFrames;
 
     printf("[AudioIn] Initializing audio input (RtAudio)...\n");
@@ -79,14 +80,7 @@ bool PcAudioInput::begin(const std::string& deviceName, uint32_t sampleRate,
         return false;
     }
 
-    // Log if requested rate differs from device preferred rate
-    if (inInfo.preferredSampleRate > 0 && inInfo.preferredSampleRate != sampleRate_) {
-        printf("[AudioIn] Requesting %u Hz (device prefers %u Hz)\n",
-               sampleRate_, inInfo.preferredSampleRate);
-    }
-
-    // Size ring buffer: 32 buffers worth of stereo samples (~170ms at 48kHz)
-    inputRing_.resize(bufferFrames_ * 2 * 32);
+    deviceRate_ = inInfo.preferredSampleRate > 0 ? inInfo.preferredSampleRate : engineRate;
 
     // Setup stream parameters — input only
     RtAudio::StreamParameters inParams;
@@ -101,7 +95,7 @@ bool PcAudioInput::begin(const std::string& deviceName, uint32_t sampleRate,
 
     RtAudioErrorType err = rtAudio_->openStream(
         nullptr, &inParams, RTAUDIO_SINT16,
-        sampleRate_, &actualBufferFrames,
+        deviceRate_, &actualBufferFrames,
         &PcAudioInput::rtAudioCallback, this, &options);
 
     if (err != RTAUDIO_NO_ERROR) {
@@ -111,13 +105,26 @@ bool PcAudioInput::begin(const std::string& deviceName, uint32_t sampleRate,
     }
 
     bufferFrames_ = actualBufferFrames;
+    crosspad::AsyncResampler::Config cfg;
+    cfg.inRate   = deviceRate_;
+    cfg.outRate  = sampleRate_;
+    cfg.inBlock  = bufferFrames_;
+    cfg.outBlock = bufferFrames_;
+#ifdef __EMSCRIPTEN__
+    cfg.locked = true;
+#endif
+    bridge_.configure(cfg);
+    watch_.restart();
+    callbacks_.store(0);
     streamOpen_ = true;
+    gate_.open();
     currentDeviceId_ = inDeviceId;
     currentDeviceName_ = inInfo.name;
 
     err = rtAudio_->startStream();
     if (err != RTAUDIO_NO_ERROR) {
         printf("[AudioIn] Failed to start stream: %s\n", rtAudio_->getErrorText().c_str());
+        gate_.close();
         rtAudio_->closeStream();
         streamOpen_ = false;
         currentDeviceName_.clear();
@@ -125,14 +132,14 @@ bool PcAudioInput::begin(const std::string& deviceName, uint32_t sampleRate,
         return false;
     }
 
-    printf("[AudioIn] Stream started: device=[%u] %s, %u Hz, %u frames/buffer\n",
-           inDeviceId, inInfo.name.c_str(), sampleRate_, bufferFrames_);
+    printf("[AudioIn] Stream started: device=[%u] %s, %u Hz (engine %u Hz), %u frames/buffer\n",
+           inDeviceId, inInfo.name.c_str(), deviceRate_, sampleRate_, bufferFrames_);
 
     return true;
 }
 
 bool PcAudioInput::beginByName(const std::string& nameSubstring,
-                                uint32_t sampleRate, uint32_t bufferFrames) {
+                                uint32_t engineRate, uint32_t bufferFrames) {
     if (nameSubstring.empty()) return false;
 
     // On Linux force the PulseAudio API so that null-sink monitor sources
@@ -154,7 +161,7 @@ bool PcAudioInput::beginByName(const std::string& nameSubstring,
             if (info.name.find(nameSubstring) != std::string::npos) {
                 printf("[AudioIn] Matched device [%u] %s for name '%s'\n",
                        id, info.name.c_str(), nameSubstring.c_str());
-                return begin(info.name, sampleRate, bufferFrames, api);
+                return begin(info.name, engineRate, bufferFrames, api);
             }
         }
     } catch (...) {
@@ -166,29 +173,28 @@ bool PcAudioInput::beginByName(const std::string& nameSubstring,
 }
 
 void PcAudioInput::end() {
-    if (rtAudio_ && streamOpen_) {
-        if (rtAudio_->isStreamRunning()) {
-            rtAudio_->stopStream();
-        }
-        if (rtAudio_->isStreamOpen()) {
-            rtAudio_->closeStream();
-        }
-        streamOpen_ = false;
+    if (!rtAudio_ && !streamOpen_) return;
+    gate_.close();
+    if (rtAudio_) {
+        if (rtAudio_->isStreamRunning()) rtAudio_->abortStream();
+        if (rtAudio_->isStreamOpen()) rtAudio_->closeStream();
     }
+    streamOpen_ = false;
     rtAudio_.reset();
-    inputRing_.reset();
     currentDeviceName_.clear();
     printf("[AudioIn] Shutdown complete.\n");
 }
 
 uint32_t PcAudioInput::read(int16_t* interleavedSamples, uint32_t frameCount) {
-    if (!streamOpen_) return 0;
-    size_t sampleCount = static_cast<size_t>(frameCount) * 2;
-    // Clamp to frame-aligned available data
-    size_t avail = inputRing_.available() & ~size_t(1);
-    if (sampleCount > avail) sampleCount = avail;
-    size_t rd = inputRing_.read(interleavedSamples, sampleCount);
-    return static_cast<uint32_t>(rd / 2);
+    RtGate::Pass pass(gate_);
+    if (!pass) return 0;
+    return bridge_.read(interleavedSamples, frameCount, audioNowNs());
+}
+
+bool PcAudioInput::failed() {
+    if (!streamOpen_) return false;
+    return watch_.dead(callbacks_.load(std::memory_order_relaxed),
+                       static_cast<double>(deviceRate_) / bufferFrames_);
 }
 
 uint32_t PcAudioInput::getSampleRate() const {
@@ -245,7 +251,6 @@ bool PcAudioInput::isOpen() const {
 }
 
 bool PcAudioInput::switchDevice(const std::string& deviceName) {
-    end();
     return begin(deviceName, sampleRate_, bufferFrames_);
 }
 
@@ -268,15 +273,12 @@ int PcAudioInput::rtAudioCallback(void* /*outputBuffer*/, void* inputBuffer,
 
 int PcAudioInput::handleCallback(const int16_t* inputBuffer, unsigned int nFrames,
                                   RtAudioStreamStatus status) {
-    if (status & RTAUDIO_INPUT_OVERFLOW) {
-        printf("[AudioIn] Input overflow!\n");
-    }
+    callbacks_.fetch_add(1, std::memory_order_relaxed);
+    if (status & RTAUDIO_INPUT_OVERFLOW) diagOverflows_.fetch_add(1, std::memory_order_relaxed);
 
     if (!inputBuffer) return 0;
 
-    // Write captured samples into ring buffer
-    size_t sampleCount = static_cast<size_t>(nFrames) * 2;
-    inputRing_.write(inputBuffer, sampleCount);
+    bridge_.write(inputBuffer, nFrames, audioNowNs());
 
     // Compute peak levels
     int16_t maxL = 0, maxR = 0;

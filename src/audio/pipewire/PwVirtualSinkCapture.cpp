@@ -28,8 +28,7 @@ void PwVirtualSinkCapture::onProcess(void* userdata)
             static_cast<uint8_t*>(d.data) + d.chunk->offset);
         const uint32_t nSamples = d.chunk->size / sizeof(int16_t); // interleaved L,R
         self->diagProcessCalls_.fetch_add(1, std::memory_order_relaxed);
-        if (self->ring_.write(samples, nSamples) < nSamples)
-            self->diagRingOverflows_.fetch_add(1, std::memory_order_relaxed);
+        self->bridge_.write(samples, nSamples / 2, audioNowNs());
         int16_t pl = 0, pr = 0;
         for (uint32_t i = 0; i + 1 < nSamples; i += 2) {
             int16_t l = samples[i], r = samples[i + 1];
@@ -63,7 +62,11 @@ bool PwVirtualSinkCapture::start(const char* nodeName, const char* description,
     sampleRate_   = sampleRate;
     bufferFrames_ = bufferFrames;
     nodeName_     = nodeName;
-    ring_.resize(static_cast<size_t>(bufferFrames) * 2 * 32); // 32 stereo buffers of headroom
+    crosspad::AsyncResampler::Config cfg;
+    cfg.inRate = cfg.outRate = sampleRate;   // the adapter converts to the graph's
+    cfg.inBlock = cfg.outBlock = bufferFrames;
+    cfg.pausable = true;
+    bridge_.configure(cfg);
 
     char latency[32];
     snprintf(latency, sizeof latency, "%u/%u", bufferFrames, sampleRate);
@@ -127,6 +130,7 @@ bool PwVirtualSinkCapture::start(const char* nodeName, const char* description,
     }
     if (!ok) { stopLocked(); return false; }
 
+    gate_.open();
     open_.store(true, std::memory_order_release);
     printf("[PwSink] '%s' up (%s, S16/%u/2ch)\n", nodeName, description, sampleRate);
     return true;
@@ -144,23 +148,18 @@ void PwVirtualSinkCapture::stopLocked()
 
 void PwVirtualSinkCapture::stop()
 {
+    gate_.close();
     if (!stream_) { open_.store(false, std::memory_order_release); return; }
     auto& ctx = PwContext::instance();
-    {
-        PwContext::Lock lock(ctx);
-        stopLocked();
-    }
-    ring_.reset();
+    PwContext::Lock lock(ctx);
+    stopLocked();
 }
 
 uint32_t PwVirtualSinkCapture::read(int16_t* out, uint32_t frameCount)
 {
-    if (!isOpen()) return 0;
-    size_t want = static_cast<size_t>(frameCount) * 2;
-    size_t avail = ring_.available() & ~size_t(1);
-    if (want > avail) want = avail;
-    size_t got = ring_.read(out, want);
-    return static_cast<uint32_t>(got / 2);
+    RtGate::Pass pass(gate_);
+    if (!pass) return 0;
+    return bridge_.read(out, frameCount, audioNowNs());
 }
 
 void PwVirtualSinkCapture::getInputLevel(int16_t& left, int16_t& right) const

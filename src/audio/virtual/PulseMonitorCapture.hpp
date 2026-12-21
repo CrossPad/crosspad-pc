@@ -14,7 +14,8 @@
 #ifdef __linux__
 
 #include <crosspad/synth/IAudioInput.hpp>
-#include <crosspad/audio/AudioRingBuffer.hpp>
+#include <crosspad/audio/AsyncResampler.hpp>
+#include "../RtGate.hpp"
 
 #include <atomic>
 #include <cstdint>
@@ -36,7 +37,7 @@ public:
     /// Open @p sourceName (e.g. "crosspad_vin1.monitor") and start a
     /// background capture thread. Returns false if the source can't be opened.
     bool start(const std::string& sourceName,
-               uint32_t sampleRate = 48000,
+               uint32_t sampleRate,
                uint32_t bufferFrames = 256);
 
     void stop();
@@ -63,7 +64,8 @@ private:
     pa_simple*              pa_ = nullptr;
     std::thread             thread_;
     std::atomic<bool>       running_{false};
-    crosspad::AudioRingBuffer<int16_t> ring_;
+    crosspad::AsyncResampler bridge_;   ///< server's clock -> engine's
+    RtGate gate_;
 
     uint32_t    sampleRate_    = 48000;
     uint32_t    bufferFrames_  = 256;

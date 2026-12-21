@@ -20,7 +20,9 @@
 #ifdef __linux__
 
 #include <crosspad/audio/IAudioModule.hpp>
-#include <crosspad/audio/AudioRingBuffer.hpp>
+#include <crosspad/audio/AsyncResampler.hpp>
+
+#include "../RtGate.hpp"
 
 #include <pipewire/stream.h>
 
@@ -69,7 +71,8 @@ private:
     struct spa_hook   listener_{};
     struct pw_stream_events events_{};
 
-    crosspad::AudioRingBuffer<int16_t> ring_;
+    crosspad::AsyncResampler bridge_;   ///< engine clock -> graph clock
+    RtGate gate_;
     std::atomic<bool> open_{false};
 
     uint32_t    sampleRate_   = 48000;

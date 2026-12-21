@@ -30,9 +30,7 @@ void PwVirtualSource::onProcess(void* userdata)
     uint32_t want = d.maxsize / stride;
     if (b->requested) want = std::min<uint32_t>(want, static_cast<uint32_t>(b->requested));
     auto* out = static_cast<int16_t*>(d.data);
-    uint32_t got = static_cast<uint32_t>(self->ring_.read(out, static_cast<size_t>(want) * 2)) / 2; // samples→frames
-    if (got < want) // underrun → silence tail
-        std::memset(out + static_cast<size_t>(got) * 2, 0, static_cast<size_t>(want - got) * stride);
+    self->bridge_.read(out, want, audioNowNs());   // silence where it runs short
     d.chunk->offset = 0;
     d.chunk->stride = stride;
     d.chunk->size   = want * stride;
@@ -58,7 +56,10 @@ bool PwVirtualSource::start(const char* nodeName, const char* description,
     sampleRate_   = sampleRate;
     bufferFrames_ = bufferFrames;
     nodeName_     = nodeName;
-    ring_.resize(static_cast<size_t>(bufferFrames) * 2 * 32); // 32 stereo buffers of headroom
+    crosspad::AsyncResampler::Config cfg;
+    cfg.inRate = cfg.outRate = sampleRate;   // the adapter converts to the graph's
+    cfg.inBlock = cfg.outBlock = bufferFrames;
+    bridge_.configure(cfg);
 
     char latency[32];
     snprintf(latency, sizeof latency, "%u/%u", bufferFrames, sampleRate);
@@ -122,6 +123,7 @@ bool PwVirtualSource::start(const char* nodeName, const char* description,
     }
     if (!ok) { stopLocked(); return false; }
 
+    gate_.open();
     open_.store(true, std::memory_order_release);
     printf("[PwSource] '%s' up (%s, S16/%u/2ch)\n", nodeName, description, sampleRate);
     return true;
@@ -139,13 +141,11 @@ void PwVirtualSource::stopLocked()
 
 void PwVirtualSource::stop()
 {
+    gate_.close();
     if (!stream_) { open_.store(false, std::memory_order_release); return; }
     auto& ctx = PwContext::instance();
-    {
-        PwContext::Lock lock(ctx);
-        stopLocked();
-    }
-    ring_.reset();
+    PwContext::Lock lock(ctx);
+    stopLocked();
 }
 
 uint32_t PwVirtualSource::supportedFormats() const {
@@ -156,11 +156,11 @@ uint32_t PwVirtualSource::pushSamples(const void* samples, crosspad::AudioFormat
 {
     // Called from PcAudioModule's paced (non-RT) audio thread — ring write
     // only, no PipeWire calls here.
-    if (!isOpen()) return 0;
+    RtGate::Pass pass(gate_);
+    if (!pass) return 0;
     if (fmt != crosspad::AudioFormat::Int16) return 0;
     const auto* src = static_cast<const int16_t*>(samples);
-    size_t written = ring_.write(src, static_cast<size_t>(frames) * 2);
-    return static_cast<uint32_t>(written / 2);
+    return bridge_.write(src, frames, audioNowNs());
 }
 
 } // namespace crosspad_pc

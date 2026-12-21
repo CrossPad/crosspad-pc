@@ -110,6 +110,8 @@ set(AUDIO_TEST_FILES
     audio/test_PitchedEngine.cpp
     audio/test_OutputRoute.cpp
     audio/test_PcFxBus.cpp
+    audio/test_AsyncResampler.cpp
+    audio/test_StreamWatch.cpp
 )
 
 # ── Native PipeWire backend tests (only when CMake detected usable headers) ──
