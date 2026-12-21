@@ -95,6 +95,7 @@ private:
     std::atomic<bool> running_{false};   ///< past startStream()
 
     void startBridge();
+    bool served_ = false;   ///< a full block has gone out: priming is not a shortfall
     unsigned int currentDeviceId_ = 0;
     std::string  currentDeviceName_;
 
@@ -107,6 +108,7 @@ private:
 public:
     // Diagnostic counters (readable from any thread; written on the RtAudio
     // callback thread — counters only, logging happens on non-RT threads).
+    std::atomic<uint32_t> diagRingShortfalls_{0};  // callback found < nFrames in ring
     std::atomic<uint32_t> diagAlsaUnderflows_{0};  // RTAUDIO_OUTPUT_UNDERFLOW status
     std::atomic<uint32_t> diagCallbacks_{0};
     std::atomic<uint32_t> diagDeviceErrors_{0};    // reported by RtAudio while running

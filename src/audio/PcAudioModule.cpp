@@ -6,6 +6,10 @@
 #include <crosspad/audio/AudioFormatConvert.hpp>
 #include <crosspad-mixer/AudioMixerEngine.hpp>
 
+#if defined(__SSE__) || defined(_M_X64) || (defined(_M_IX86_FP) && _M_IX86_FP >= 1)
+#include <xmmintrin.h>
+#endif
+
 #include <chrono>
 #include <cstring>
 #include <cstdio>
@@ -202,7 +206,20 @@ void PcAudioModule::stop() {
     }
 }
 
+/// Decaying tails (filters, reverbs, envelopes) run into denormals, which cost
+/// many times a normal float operation: treat them as zero on this thread.
+static void flushDenormalsToZero() {
+#if defined(__SSE__) || defined(_M_X64) || (defined(_M_IX86_FP) && _M_IX86_FP >= 1)
+    _mm_setcsr(_mm_getcsr() | 0x8040);   // flush-to-zero, denormals-are-zero
+#elif defined(__aarch64__) && !defined(_MSC_VER)
+    uint64_t fpcr;
+    __asm__ __volatile__("mrs %0, fpcr" : "=r"(fpcr));
+    __asm__ __volatile__("msr fpcr, %0" : : "r"(fpcr | (1ull << 24)));
+#endif
+}
+
 void PcAudioModule::audioThreadFunc() {
+    flushDenormalsToZero();
 #if !defined(_WIN32) && !defined(__EMSCRIPTEN__)
     /* One below the device callback, so the callback that empties the ring is
      * never kept waiting by the thread that fills it. */

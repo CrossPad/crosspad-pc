@@ -51,6 +51,7 @@ void PcAudioOutput::startBridge() {
 #endif
     bridge_.configure(cfg);
     watch_.restart();
+    served_ = false;
     diagCallbacks_.store(0);
     streamOpen_ = true;
     gate_.open();
@@ -351,7 +352,10 @@ int PcAudioOutput::handleCallback(int16_t* outputBuffer, unsigned int nFrames,
         diagAlsaUnderflows_.fetch_add(1, std::memory_order_relaxed);
     }
 
-    bridge_.read(outputBuffer, nFrames, audioNowNs());
+    if (bridge_.read(outputBuffer, nFrames, audioNowNs()) == nFrames)
+        served_ = true;
+    else if (served_)
+        diagRingShortfalls_.fetch_add(1, std::memory_order_relaxed);
 
     // Compute peak levels
     int16_t maxL = 0, maxR = 0;

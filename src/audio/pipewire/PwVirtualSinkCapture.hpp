@@ -82,8 +82,9 @@ private:
     std::atomic<int16_t> peakR_{0};
 
 public:
-    // Diagnostic counter (RT thread increments; non-RT readers report).
+    // Diagnostic counters (RT thread increments; non-RT readers report).
     std::atomic<uint32_t> diagProcessCalls_{0};
+    std::atomic<uint32_t> diagRingOverflows_{0};  // onProcess couldn't write all samples
 };
 
 } // namespace crosspad_pc

@@ -28,7 +28,8 @@ void PwVirtualSinkCapture::onProcess(void* userdata)
             static_cast<uint8_t*>(d.data) + d.chunk->offset);
         const uint32_t nSamples = d.chunk->size / sizeof(int16_t); // interleaved L,R
         self->diagProcessCalls_.fetch_add(1, std::memory_order_relaxed);
-        self->bridge_.write(samples, nSamples / 2, audioNowNs());
+        if (self->bridge_.write(samples, nSamples / 2, audioNowNs()) < nSamples / 2)
+            self->diagRingOverflows_.fetch_add(1, std::memory_order_relaxed);
         int16_t pl = 0, pr = 0;
         for (uint32_t i = 0; i + 1 < nSamples; i += 2) {
             int16_t l = samples[i], r = samples[i + 1];
