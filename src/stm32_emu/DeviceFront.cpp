@@ -225,7 +225,7 @@ void DeviceFront::setLight(Pad& pad, const crosspad::RgbColor& c)
      * much of it covers the white silicone. */
     const float level = powf(max / 255.0f, 0.3f) * LV_MIN(1.0f, max / 8.0f);
     const lv_color_t hue = lv_color_make(c.R * 255 / max, c.G * 255 / max, c.B * 255 / max);
-    const lv_color_t core = lv_color_mix(lv_color_white(), hue, 140);
+    const lv_color_t core = lv_color_mix(lv_color_white(), hue, 165);
 
     lv_obj_set_style_image_recolor(pad.glow, hue, 0);
     lv_obj_set_style_image_opa(pad.glow, (lv_opa_t)(210 * level), 0);

@@ -50,6 +50,10 @@ def paint(canvas, colour, alpha, pos):
     canvas.paste(Image.new('RGB', alpha.size, colour), pos, alpha)
 
 
+def whole(v):
+    return int(math.floor(v + 0.5))
+
+
 # ── the window ──────────────────────────────────────────────────────────
 render = shrink(Image.open(sys.argv[1]).convert('RGBA'), (g.WIN_W, g.WIN_H))
 front = Image.new('RGB', (g.WIN_W, g.WIN_H), (23, 23, 26))
@@ -67,6 +71,32 @@ for y in g.PAD_Y_MM:
         ImageDraw.Draw(dim).ellipse([cx - r, cy - r, cx + r, cy + r], fill=20)
 dim = shrink(dim, (g.WIN_W, g.WIN_H)).filter(ImageFilter.GaussianBlur(1.6))
 paint(front, (60, 60, 80), dim, (0, 0))
+
+# The screws' cross recess and the light on the head, which the render's flat
+# lighting leaves faint.
+def screw(cx, cy, turn, strength):
+    size = 40
+    n = size * SS
+    c, r = n / 2, 2.3 * P * SS
+    cross = Image.new('L', (n, n), 0)
+    d = ImageDraw.Draw(cross)
+    for half_l, half_w in ((1.45, 0.29), (0.29, 1.45)):
+        d.rounded_rectangle([c - half_l * P * SS, c - half_w * P * SS,
+                             c + half_l * P * SS, c + half_w * P * SS], 0.2 * P * SS, fill=255)
+    cross = cross.rotate(turn, Image.BICUBIC)
+    head = disc(n, c, c, r, 255)
+    pos = (whole(cx) - size // 2, whole(cy) - size // 2)
+    lit = disc(n, c - 0.7 * r, c - 0.8 * r, r, int(150 * strength)).filter(ImageFilter.GaussianBlur(r / 2.2))
+    paint(front, (255, 255, 255), shrink(ImageChops.multiply(lit, head), (size, size)), pos)
+    dark = disc(n, c + 0.6 * r, c + 0.75 * r, r, int(120 * strength)).filter(ImageFilter.GaussianBlur(r / 2.5))
+    paint(front, (20, 18, 30), shrink(ImageChops.multiply(dark, head), (size, size)), pos)
+    paint(front, (34, 32, 42), shrink(cross.point(lambda v: v * 215 // 255), (size, size)), pos)
+
+
+for x, y, turn in g.SCREWS:
+    screw(g.win_x(x), g.win_y(y), turn, 1.0)
+for x, y, turn in g.PAD_SCREWS:
+    screw(g.win_x(x), g.win_y(y), turn, 0.55)
 
 # The knob stands 11 mm above the board: its shadow stays put while it turns.
 kx, ky, kr = g.win_x(g.KNOB_X_MM), g.win_y(g.KNOB_Y_MM), g.KNOB_MM / 2 * P
@@ -91,7 +121,7 @@ hot = Image.new('L', (FACE, FACE))
 for y in range(FACE):
     for x in range(FACE):
         d = math.hypot(x + 0.5 - FACE / 2, y + 0.5 - FACE / 2)
-        hot.putpixel((x, y), round(255 * math.exp(-(d / 15.0) ** 2)))
+        hot.putpixel((x, y), round(255 * math.exp(-(d / 18.0) ** 2)))
 ImageChops.multiply(hot, rrect(FACE, half, rad)).save(OUT / 'pad_hot.png', optimize=True)
 
 glow = rrect(GLOW, half + 3, rad + 3).filter(ImageFilter.GaussianBlur(10))
@@ -150,9 +180,6 @@ light.alpha_composite(rim.filter(ImageFilter.GaussianBlur(0.6 * SS)))
 shrink(light, (K, K)).save(OUT / 'knob_light.png', optimize=True)
 
 # ── where it all goes ───────────────────────────────────────────────────
-def i(v):
-    return int(math.floor(v + 0.5))
-
 def arr(values):
     return '{' + ', '.join(str(v) for v in values) + '}'
 
@@ -166,21 +193,21 @@ lines = [
     '',
     f'constexpr int32_t WIN_W = {g.WIN_W}, WIN_H = {g.WIN_H};',
     f'constexpr int32_t LCD_X = {g.LCD_X}, LCD_Y = {g.LCD_Y}, LCD_W = {g.LCD_W}, LCD_H = {g.LCD_H};',
-    f'constexpr int32_t BODY_X = {i(body_l)}, BODY_Y = {i(body_t)};',
-    f'constexpr int32_t BODY_W = {i(g.BODY_W_MM * P)}, BODY_H = {i(g.BODY_H_MM * P)};',
+    f'constexpr int32_t BODY_X = {whole(body_l)}, BODY_Y = {whole(body_t)};',
+    f'constexpr int32_t BODY_W = {whole(g.BODY_W_MM * P)}, BODY_H = {whole(g.BODY_H_MM * P)};',
     '',
     '// pad centres: columns left to right, rows top to bottom',
-    f'constexpr int32_t PAD_CX[4] = {arr(i(g.win_x(x)) for x in g.PAD_X_MM)};',
-    f'constexpr int32_t PAD_CY[4] = {arr(i(g.win_y(y)) for y in g.PAD_Y_MM)};',
-    f'constexpr int32_t PAD_SIZE = {i(g.PAD_MM * P)}, PAD_RADIUS = {i(g.PAD_CORNER_MM * P)};',
+    f'constexpr int32_t PAD_CX[4] = {arr(whole(g.win_x(x)) for x in g.PAD_X_MM)};',
+    f'constexpr int32_t PAD_CY[4] = {arr(whole(g.win_y(y)) for y in g.PAD_Y_MM)};',
+    f'constexpr int32_t PAD_SIZE = {whole(g.PAD_MM * P)}, PAD_RADIUS = {whole(g.PAD_CORNER_MM * P)};',
     '',
-    f'constexpr int32_t KNOB_CX = {i(kx)}, KNOB_CY = {i(ky)}, KNOB_D = {i(g.KNOB_MM * P)};',
+    f'constexpr int32_t KNOB_CX = {whole(kx)}, KNOB_CY = {whole(ky)}, KNOB_D = {whole(g.KNOB_MM * P)};',
     '',
     '// connectors: along the top edge, down the left edge, right edge, bottom edge',
-    *(f'constexpr int32_t {k.upper()}_X = {i(g.win_x(v))};' for k, v in g.JACK_TOP_X_MM.items()),
-    *(f'constexpr int32_t {k.upper()}_Y = {i(g.win_y(v))};' for k, v in g.JACK_LEFT_Y_MM.items()),
-    f'constexpr int32_t POWER_Y = {i(g.win_y(g.POWER_Y_MM))};',
-    f'constexpr int32_t SDCARD_X = {i(g.win_x(g.SDCARD_X_MM))};',
+    *(f'constexpr int32_t {k.upper()}_X = {whole(g.win_x(v))};' for k, v in g.JACK_TOP_X_MM.items()),
+    *(f'constexpr int32_t {k.upper()}_Y = {whole(g.win_y(v))};' for k, v in g.JACK_LEFT_Y_MM.items()),
+    f'constexpr int32_t POWER_Y = {whole(g.win_y(g.POWER_Y_MM))};',
+    f'constexpr int32_t SDCARD_X = {whole(g.win_x(g.SDCARD_X_MM))};',
     '',
     '} // namespace emu_front',
     '',
