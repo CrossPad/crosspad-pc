@@ -432,7 +432,7 @@ static void testRunnerTask(void* pvParam) {
 
 static lv_obj_t* CITest_create(lv_obj_t* parent, App*) {
     lv_obj_t* cont = lv_obj_create(parent);
-    lv_obj_set_size(cont, CP_S(lv_pct(100)), CP_S(lv_pct(100)));
+    lv_obj_set_size(cont, lv_pct(100), lv_pct(100));
     lv_obj_set_style_bg_color(cont, lv_color_hex(0x1A1A2E), 0);
     lv_obj_set_style_pad_all(cont, CP_S(8), 0);
     lv_obj_set_flex_flow(cont, LV_FLEX_FLOW_COLUMN);
