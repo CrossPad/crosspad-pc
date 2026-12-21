@@ -11,6 +11,9 @@
 #include "EmuJackPanel.hpp"
 #include "FrontPicture.hpp"
 #include "front/FrontGeometry.hpp"
+#ifndef __EMSCRIPTEN__
+#include "pc_stubs/PcPower.hpp"
+#endif
 #include <cstdio>
 #include <cmath>
 
@@ -21,9 +24,12 @@ CP_FRONT_PNG(cable_midi_in)
 CP_FRONT_PNG(cable_midi_out)
 CP_FRONT_PNG(cable_out1)
 CP_FRONT_PNG(cable_out2)
+CP_FRONT_PNG(cable_usb2)
 CP_FRONT_PNG(ghost_jack)
 CP_FRONT_PNG(ghost_usb)
 CP_FRONT_PNG(ghost_side)
+CP_FRONT_PNG(ghost_usb2)
+CP_FRONT_PNG(ghost_i2c)
 
 /* ── Layout constants ────────────────────────────────────────────────── */
 
@@ -41,7 +47,8 @@ static constexpr int32_t SIDE_TEXT_X = 8, SIDE_TEXT_W = 74, SIDE_TEXT_DY = 13;
 static constexpr int32_t HIT_W = 72;             // a socket's click area, across its cable
 static constexpr int32_t PLUG_TRAVEL = 18;       // how far out a cable starts when it goes in
 
-static constexpr int32_t DROPDOWN_W = 200;
+static constexpr int32_t DROPDOWN_W = 200;       // the device list, at least
+static constexpr int32_t WINDOW_GAP = 4;         // and how near the window's edge it comes
 
 // Colors
 static constexpr uint32_t COLOR_NAME       = 0xB4B4BC;
@@ -98,12 +105,16 @@ void EmuJackPanel::create(lv_obj_t* parent)
     static lv_draw_buf_t* ghostJack = CP_FRONT_DECODE(ghost_jack, LV_COLOR_FORMAT_A8);
     static lv_draw_buf_t* ghostUsb  = CP_FRONT_DECODE(ghost_usb, LV_COLOR_FORMAT_A8);
     static lv_draw_buf_t* ghostSide = CP_FRONT_DECODE(ghost_side, LV_COLOR_FORMAT_A8);
+    static lv_draw_buf_t* ghostUsb2 = CP_FRONT_DECODE(ghost_usb2, LV_COLOR_FORMAT_A8);
+    static lv_draw_buf_t* ghostI2c  = CP_FRONT_DECODE(ghost_i2c, LV_COLOR_FORMAT_A8);
 
 #define CABLE(name) CP_FRONT_DECODE(cable_##name, LV_COLOR_FORMAT_ARGB8888)
     static const struct { JackId id; int32_t at; const char* name; const lv_draw_buf_t *cable, *ghost; } jacks[] = {
         // left wall (OUT 1 is the lower socket)
         { AUDIO_OUT1, g::OUT1_Y,     "OUT 1",    CABLE(out1),     ghostSide },
         { AUDIO_OUT2, g::OUT2_Y,     "OUT 2",    CABLE(out2),     ghostSide },
+        { I2C,        g::I2C_Y,      "I2C",      nullptr,         ghostI2c },
+        { USB2,       g::USB2_Y,     "USB-C 2",  CABLE(usb2),     ghostUsb2 },
         // top wall, left to right as seen from the front
         { AUDIO_IN1,  g::IN1_X,      "IN 1",     CABLE(in1),      ghostJack },
         { AUDIO_IN2,  g::IN2_X,      "IN 2",     CABLE(in2),      ghostJack },
@@ -141,7 +152,7 @@ void EmuJackPanel::createJack(lv_obj_t* parent, JackId id, int32_t at, const cha
 {
     Jack& jack = jacks_[id];
     jack.id = id;
-    jack.side = (id == AUDIO_OUT1 || id == AUDIO_OUT2);
+    jack.side = (id == AUDIO_OUT1 || id == AUDIO_OUT2 || id == USB2 || id == I2C);
 
     // A picture ends at the wall, its middle at the socket's.
     auto picture = [&](const lv_draw_buf_t* pic) {
@@ -180,7 +191,9 @@ void EmuJackPanel::createJack(lv_obj_t* parent, JackId id, int32_t at, const cha
     // --- The socket's name and the device picked for it ---
     int32_t textX, textY, textW;
     if (jack.side) {
-        textX = SIDE_TEXT_X, textY = at + SIDE_TEXT_DY, textW = SIDE_TEXT_W;
+        // level with I2C's outline, which has no cable; clear of USB's, which hangs lower
+        const int32_t dy = id == I2C ? -6 : id == USB2 ? SIDE_TEXT_DY + 11 : SIDE_TEXT_DY;
+        textX = SIDE_TEXT_X, textY = at + dy, textW = SIDE_TEXT_W;
     } else {
         jack.flag = box(parent, at - FLAG_W / 2, FLAG_Y, FLAG_W, FLAG_H, 0x26262B, 3);
         lv_obj_set_style_border_width(jack.flag, 1, 0);
@@ -209,6 +222,15 @@ void EmuJackPanel::createJack(lv_obj_t* parent, JackId id, int32_t at, const cha
         lv_label_set_long_mode(jack.label, LV_LABEL_LONG_SCROLL_CIRCULAR);
     }
 
+    if (id <= USB) createDropdown(jack, parent, at);
+    applyConnected(jack);
+}
+
+/* What is clicked, and the list of devices it opens. */
+void EmuJackPanel::createDropdown(Jack& jack, lv_obj_t* parent, int32_t at)
+{
+    void* id = (void*)(intptr_t)jack.id;
+
     // --- What takes the mouse: the cable's whole length ---
     jack.hit = lv_obj_create(parent);
     lv_obj_remove_style_all(jack.hit);
@@ -223,7 +245,7 @@ void EmuJackPanel::createJack(lv_obj_t* parent, JackId id, int32_t at, const cha
     lv_obj_remove_flag(jack.hit, (lv_obj_flag_t)(LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICK_FOCUSABLE));
     lv_group_remove_obj(jack.hit);
     lv_obj_set_user_data(jack.hit, this);
-    lv_obj_add_event_cb(jack.hit, onJackClicked, LV_EVENT_CLICKED, (void*)(intptr_t)id);
+    lv_obj_add_event_cb(jack.hit, onJackClicked, LV_EVENT_CLICKED, id);
     // the outline answers the mouse: something goes in here
     auto hover = [](lv_event_t* e) {
         auto* ghost = static_cast<lv_obj_t*>(lv_event_get_user_data(e));
@@ -237,41 +259,39 @@ void EmuJackPanel::createJack(lv_obj_t* parent, JackId id, int32_t at, const cha
     // (--lcd) keeps its dropdowns there too, off the LCD's top layer.
     lv_obj_t* scr = lv_obj_get_screen(parent);
     jack.dropdown = lv_dropdown_create(scr == lv_screen_active() ? lv_layer_top() : scr);
-    lv_dropdown_set_text(jack.dropdown, nullptr);
     lv_dropdown_set_options(jack.dropdown, "(None)");
-    lv_obj_set_style_text_font(jack.dropdown, &lv_font_montserrat_10, 0);
-    lv_obj_set_style_text_font(jack.dropdown, &lv_font_montserrat_10, LV_PART_INDICATOR);
-    lv_obj_set_size(jack.dropdown, DROPDOWN_W, 24);
-    lv_obj_set_style_pad_all(jack.dropdown, 4, 0);
-    lv_obj_set_style_bg_color(jack.dropdown, lv_color_hex(0x2A2A2A), 0);
-    lv_obj_set_style_bg_opa(jack.dropdown, LV_OPA_COVER, 0);
-    lv_obj_set_style_text_color(jack.dropdown, lv_color_hex(0xDDDDDD), 0);
-    lv_obj_set_style_border_color(jack.dropdown, lv_color_hex(0x555555), 0);
-    lv_obj_set_style_border_width(jack.dropdown, 1, 0);
-    lv_obj_set_style_radius(jack.dropdown, 4, 0);
 
-    lv_obj_remove_flag(jack.dropdown, LV_OBJ_FLAG_CLICK_FOCUSABLE);
+    // Only its list is seen; the box itself is a line the list hangs from.
+    lv_obj_remove_style_all(jack.dropdown);
+    lv_obj_set_size(jack.dropdown, DROPDOWN_W, 1);
+    lv_obj_set_style_text_opa(jack.dropdown, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_text_opa(jack.dropdown, LV_OPA_TRANSP, LV_PART_INDICATOR);
+    lv_obj_remove_flag(jack.dropdown, (lv_obj_flag_t)(LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_CLICK_FOCUSABLE));
     lv_group_remove_obj(jack.dropdown);
+    lv_dropdown_set_dir(jack.dropdown, LV_DIR_BOTTOM);
+    if (jack.side) lv_obj_set_pos(jack.dropdown, g::BODY_X + 4, at - 14);
+    else           lv_obj_set_pos(jack.dropdown, at - DROPDOWN_W / 2, g::BODY_Y + 2);
 
-    if (jack.side) {
-        lv_dropdown_set_dir(jack.dropdown, LV_DIR_RIGHT);
-        lv_obj_set_pos(jack.dropdown, g::BODY_X + 4, at - 12);
-    } else {
-        // under its plug, kept inside the window
-        lv_dropdown_set_dir(jack.dropdown, LV_DIR_BOTTOM);
-        lv_obj_set_pos(jack.dropdown, LV_CLAMP(4, at - DROPDOWN_W / 2, g::WIN_W - DROPDOWN_W - 4), g::BODY_Y + 2);
-    }
+    lv_obj_t* list = lv_dropdown_get_list(jack.dropdown);
+    lv_obj_set_style_text_font(list, &lv_font_montserrat_12, 0);
+    lv_obj_set_style_text_color(list, lv_color_hex(0xDDDDDD), 0);
+    lv_obj_set_style_text_line_space(list, 9, 0);
+    lv_obj_set_style_pad_hor(list, 10, 0);
+    lv_obj_set_style_pad_ver(list, 7, 0);
+    lv_obj_set_style_bg_color(list, lv_color_hex(0x2A2A2E), 0);
+    lv_obj_set_style_border_color(list, lv_color_hex(0x55555C), 0);
+    lv_obj_set_style_border_width(list, 1, 0);
+    lv_obj_set_style_radius(list, 4, 0);
+    lv_obj_set_style_max_width(list, g::WIN_W - 2 * WINDOW_GAP, 0);
 
     // Hidden by default
     lv_obj_add_flag(jack.dropdown, LV_OBJ_FLAG_HIDDEN);
 
     lv_obj_set_user_data(jack.dropdown, this);
     lv_obj_add_event_cb(jack.dropdown, onDropdownChanged,
-                        LV_EVENT_VALUE_CHANGED, (void*)(intptr_t)id);
+                        LV_EVENT_VALUE_CHANGED, id);
     lv_obj_add_event_cb(jack.dropdown, onDropdownListCreated,
-                        LV_EVENT_READY, (void*)(intptr_t)id);
-
-    applyConnected(jack);
+                        LV_EVENT_READY, id);
 }
 
 /* ── In or out ───────────────────────────────────────────────────────── */
@@ -376,6 +396,15 @@ void EmuJackPanel::update()
             updateVu(jacks_[i]);
         }
     }
+#ifndef __EMSCRIPTEN__
+    // The second USB is the charger's
+    const PcPowerReading power = pc_power_source();
+    const bool charger = power.noBattery || power.onMains;
+    if (charger != jacks_[USB2].connected) {
+        setConnected(USB2, charger);
+        setDeviceName(USB2, charger ? "power" : "");
+    }
+#endif
 }
 
 /* ── Close all dropdowns ─────────────────────────────────────────────── */
@@ -422,6 +451,10 @@ void EmuJackPanel::onJackClicked(lv_event_t* e)
         self->closeAllDropdowns(jackId);
         lv_obj_remove_flag(jack.dropdown, LV_OBJ_FLAG_HIDDEN);
         lv_dropdown_open(jack.dropdown);
+        // as wide as its longest name: kept inside the window
+        lv_obj_t* list = lv_dropdown_get_list(jack.dropdown);
+        const int32_t right = g::WIN_W - WINDOW_GAP - lv_obj_get_width(list);
+        lv_obj_set_x(list, LV_CLAMP(WINDOW_GAP, lv_obj_get_x(list), LV_MAX(WINDOW_GAP, right)));
     } else {
         lv_dropdown_close(jack.dropdown);
         lv_obj_add_flag(jack.dropdown, LV_OBJ_FLAG_HIDDEN);

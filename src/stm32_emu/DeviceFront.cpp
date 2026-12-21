@@ -12,6 +12,10 @@
 
 #include <crosspad/pad/PadManager.hpp>
 #include "crosspad-gui/components/power_gesture.h"
+#ifndef __EMSCRIPTEN__
+#include "fw/PcFirmware.hpp"
+#endif
+
 CP_FRONT_PNG(front)
 CP_FRONT_PNG(pad_face)
 CP_FRONT_PNG(pad_hot)
@@ -59,6 +63,9 @@ void DeviceFront::create(lv_obj_t* parent, LedSource leds)
     createPads(parent);
     createKnob(parent);
     createPowerButton(parent);
+#ifndef __EMSCRIPTEN__
+    createResetButton(parent);
+#endif
 }
 
 static void onPadEvent(lv_event_t* e)
@@ -160,6 +167,47 @@ void DeviceFront::createPowerButton(lv_obj_t* parent)
     lv_obj_set_style_text_color(label, lv_color_hex(0x77777F), 0);
     lv_obj_set_pos(label, edge + 16, g::POWER_Y - 7);
 }
+
+#ifndef __EMSCRIPTEN__
+void DeviceFront::createResetButton(lv_obj_t* parent)
+{
+    /* A pinhole in the bottom wall, which the front does not show: drawn under
+     * the edge, like the card slot beside it. */
+    constexpr int32_t HOLE = 15, PIN = 7;
+    const int32_t cy = g::BODY_Y + g::BODY_H + 13;
+
+    lv_obj_t* hole = hitArea(parent, g::RESET_X - HOLE / 2, cy - HOLE / 2, HOLE, HOLE);
+    lv_obj_set_ext_click_area(hole, 6);
+    lv_obj_set_style_radius(hole, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_color(hole, lv_color_hex(0x060608), 0);
+    lv_obj_set_style_bg_opa(hole, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(hole, 1, 0);
+    lv_obj_set_style_border_color(hole, lv_color_hex(0x4A4A52), 0);
+    lv_obj_set_style_border_color(hole, lv_color_hex(0xB4B4BC), LV_STATE_HOVERED);
+
+    lv_obj_t* pin = lv_obj_create(hole);
+    lv_obj_remove_style_all(pin);
+    lv_obj_set_size(pin, PIN, PIN);
+    lv_obj_center(pin);
+    lv_obj_set_style_radius(pin, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_color(pin, lv_color_hex(0x6A6A72), 0);
+    lv_obj_set_style_bg_opa(pin, LV_OPA_COVER, 0);
+    lv_obj_remove_flag(pin, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(hole, [](lv_event_t* e) {
+        const lv_event_code_t code = lv_event_get_code(e);
+        if (code != LV_EVENT_PRESSED && code != LV_EVENT_RELEASED && code != LV_EVENT_PRESS_LOST) return;
+        lv_obj_set_style_bg_color(static_cast<lv_obj_t*>(lv_event_get_user_data(e)),
+                                  lv_color_hex(code == LV_EVENT_PRESSED ? 0x2A2A30 : 0x6A6A72), 0);
+    }, LV_EVENT_ALL, pin);
+    lv_obj_add_event_cb(hole, [](lv_event_t*) { pc_fw::restartSelf(); }, LV_EVENT_CLICKED, nullptr);
+
+    lv_obj_t* label = lv_label_create(parent);
+    lv_label_set_text(label, "RST");
+    lv_obj_set_style_text_font(label, &lv_font_montserrat_10, 0);
+    lv_obj_set_style_text_color(label, lv_color_hex(0x999999), 0);
+    lv_obj_set_pos(label, g::RESET_X + HOLE / 2 + 6, cy - lv_font_get_line_height(&lv_font_montserrat_10) / 2);
+}
+#endif
 
 /* ── Live state ───────────────────────────────────────────────────────── */
 

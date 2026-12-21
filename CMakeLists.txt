@@ -400,7 +400,7 @@ endif()
 set(EMU_FRONT_SOURCES "")
 foreach(_name front pad_face pad_hot pad_glow knob knob_light
         cable_in1 cable_in2 cable_usb cable_midi_in cable_midi_out cable_out1 cable_out2
-        ghost_jack ghost_usb ghost_side)
+        cable_usb2 ghost_jack ghost_usb ghost_side ghost_usb2 ghost_i2c)
     set(_in "${CMAKE_SOURCE_DIR}/src/stm32_emu/front/${_name}.png")
     set(_out "${CMAKE_BINARY_DIR}/emu_front/${_name}.c")
     add_custom_command(OUTPUT "${_out}"

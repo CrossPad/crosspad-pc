@@ -6,8 +6,8 @@
  *
  * A picture of the device (src/stm32_emu/front/, rendered from its model by
  * scripts/device_front/) with the parts that move on top of it in register:
- * the light of each pad, its pressed state, the encoder knob and the power
- * button. The LCD is not part of it: Stm32EmuWindow puts its container on
+ * the light of each pad, its pressed state, the encoder knob, the power
+ * button and the reset button. The LCD is not part of it: Stm32EmuWindow puts its container on
  * the picture's black glass.
  */
 
@@ -49,6 +49,7 @@ private:
     void createPads(lv_obj_t* parent);
     void createKnob(lv_obj_t* parent);
     void createPowerButton(lv_obj_t* parent);
+    void createResetButton(lv_obj_t* parent);
     void setLight(Pad& pad, const crosspad::RgbColor& c);
 
     LedSource leds_ = nullptr;

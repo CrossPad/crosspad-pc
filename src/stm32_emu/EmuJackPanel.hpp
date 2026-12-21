@@ -8,6 +8,10 @@
  * barrel; an empty one the outline of the plug. The name of the socket and of
  * the device picked for it are on a flag round the cable. A click opens the
  * list of devices (for USB the serial ports: the board's UART).
+ *
+ * The second USB-C and the I2C socket have no devices to pick. The second USB
+ * charges the board, so its cable is in while the computer is on mains; the
+ * I2C socket has nothing behind it here and stays empty.
  */
 
 #include "lvgl/lvgl.h"
@@ -26,7 +30,9 @@ public:
         MIDI_OUT   = 4,
         MIDI_IN    = 5,
         USB        = 6,
-        JACK_COUNT = 7
+        USB2       = 7,
+        I2C        = 8,
+        JACK_COUNT = 9
     };
 
     /// Callback: (jackId, deviceIndex) where deviceIndex is index into the
@@ -73,7 +79,7 @@ private:
         lv_obj_t* hit        = nullptr;   // what is clicked
         lv_obj_t* dropdown   = nullptr;
         bool      connected  = false;
-        bool      side       = false;     // on the left wall (the outputs)
+        bool      side       = false;     // on the left wall
         JackId    id         = AUDIO_OUT1;
         int16_t   levelL     = 0;
         int16_t   levelR     = 0;
@@ -89,6 +95,7 @@ private:
 
     void applyConnected(Jack& jack);
     void updateVu(Jack& jack);
+    void createDropdown(Jack& jack, lv_obj_t* parent, int32_t at);
     void closeAllDropdowns(int exceptJackId = -1);
 
     static void onJackClicked(lv_event_t* e);

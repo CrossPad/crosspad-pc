@@ -24,7 +24,10 @@ constexpr int32_t MIDI_IN_X = 495;
 constexpr int32_t MIDI_OUT_X = 574;
 constexpr int32_t OUT2_Y = 244;
 constexpr int32_t OUT1_Y = 330;
+constexpr int32_t I2C_Y = 457;
+constexpr int32_t USB2_Y = 517;
 constexpr int32_t POWER_Y = 364;
 constexpr int32_t SDCARD_X = 464;
+constexpr int32_t RESET_X = 539;
 
 } // namespace emu_front

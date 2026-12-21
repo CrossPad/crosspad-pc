@@ -30,8 +30,13 @@ PAD_SCREWS = ((-15, -8.5, 19), (15, -8.5, -9), (-15, -38.5, -31), (15, -38.5, 12
 # Connectors, on the side walls: (x, y) in the model frame
 JACK_TOP_X_MM = {'in1': -22.5, 'in2': -11.0, 'usb': 0.0, 'midi_in': 11.0, 'midi_out': 22.5}
 JACK_LEFT_Y_MM = {'out2': 38.5, 'out1': 26.0}
+# The second USB-C and the I2C socket (JST SH) are one above the other on the
+# same spot of the wall, y = 2.5. Drawn a little apart, or a plug would hide the
+# other socket.
+JACK_LEFT_Y_MM |= {'i2c': 7.4, 'usb2': -1.4}
 POWER_Y_MM = 21.0
 SDCARD_X_MM = 6.5
+RESET_X_MM = 17.4                        # the pinhole in the bottom wall
 
 def win_x(mm):
     return LCD_X + (mm - ACTIVE_LEFT_MM) * PPMM

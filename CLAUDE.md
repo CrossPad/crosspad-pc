@@ -150,7 +150,8 @@ src/
   freertos/                     — FreeRTOS port glue (POSIX, Win32)
   stm32_emu/                    — the default window: DeviceFront (a render of the device's front, `front/*.png`, with LEDs, pressed pads,
                                   knob and power button over it), jack panel (a cable per connected socket, an outline per
-                                  empty one; click = device list), SD slot, keyboard capture
+                                  empty one; click = device list; the second USB is in while on mains, I2C has nothing
+                                  behind it), SD slot, RST (restarts the simulator), keyboard capture
   midi/                         — PcMidi (RtMidi, auto-connect), PcBleMidi (SimpleBLE)
   audio/                        — RtAudio output/input, audio module, sampler/ (core's SamplerEngine: kits, pitched; its README),
                                   pipewire/ (Linux virtual-audio backend, see docs/virtual-audio.md), virtual/

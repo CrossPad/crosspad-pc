@@ -105,10 +105,34 @@ def screw(cx, cy, turn, strength):
     put((17, 17, 20), floor.filter(ImageFilter.GaussianBlur(0.8 * SS)))
 
 
+# The four between the pads sit deep in the case, at the bottom of a hole in the
+# front: mostly shadow, the head's far side just visible.
+def sunk_screw(cx, cy, turn):
+    size = 40
+    n = size * SS
+    c, r = n / 2, 2.4 * P * SS
+    pos = (whole(cx) - size // 2, whole(cy) - size // 2)
+
+    def put(colour, mask):
+        paint(front, colour, shrink(ImageChops.multiply(mask, hole), (size, size)), pos)
+
+    hole = disc(n, c, c, r, 255)
+    rim = ImageChops.subtract(disc(n, c, c, r + 0.7 * SS, 255), disc(n, c - 0.7 * SS, c - 0.8 * SS, r, 255))
+    paint(front, (122, 84, 172), shrink(rim.point(lambda v: v * 130 // 255), (size, size)), pos)
+    put((5, 3, 8), hole)
+    put((16, 15, 19), disc(n, c + 0.5 * SS, c + 0.6 * SS, 0.8 * r, 255))
+    socket = Image.new('L', (n, n), 0)
+    ImageDraw.Draw(socket).regular_polygon((c + 0.5 * SS, c + 0.6 * SS, 1.05 * P * SS), 6, rotation=turn, fill=255)
+    put((3, 3, 4), socket)
+    # the front's shadow down the hole, from the upper left
+    shade = ImageChops.subtract(hole, disc(n, c + 0.34 * r, c + 0.42 * r, 0.86 * r, 255))
+    put((3, 1, 6), shade.filter(ImageFilter.GaussianBlur(2.2 * SS)))
+
+
 for x, y, turn in g.SCREWS:
     screw(g.win_x(x), g.win_y(y), turn, 1.0)
 for x, y, turn in g.PAD_SCREWS:
-    screw(g.win_x(x), g.win_y(y), turn, 0.6)
+    sunk_screw(g.win_x(x), g.win_y(y), turn)
 
 # The knob stands 11 mm above the board: its shadow stays put while it turns.
 kx, ky, kr = g.win_x(g.KNOB_X_MM), g.win_y(g.KNOB_Y_MM), g.KNOB_MM / 2 * P
@@ -269,10 +293,18 @@ for name, lean, curve in (('out1', 3, -3), ('out2', 9, 2)):
     # drawn upright with the light from the other side, then laid to the left
     pic = cable(SIDE, JACK35, BLACK, 7.5, lean, curve, -1).transpose(Image.ROTATE_90)
     shrink(with_shadow(pic, 3, 6), (SIDE, CW)).save(OUT / f'cable_{name}.png', optimize=True)
+
+pic = with_shadow(cable(SIDE, USBC, LIGHT, 8, -12, -2, -1).transpose(Image.ROTATE_90), 3, 6)
+shrink(pic, (SIDE, CW)).save(OUT / 'cable_usb2.png', optimize=True)
+
 G = 74
 shrink(outline(G, JACK35), (CW, G)).save(OUT / 'ghost_jack.png', optimize=True)
 shrink(outline(G, USBC), (CW, G)).save(OUT / 'ghost_usb.png', optimize=True)
 shrink(outline(G, JACK35).transpose(Image.ROTATE_90), (G, CW)).save(OUT / 'ghost_side.png', optimize=True)
+shrink(outline(G, USBC).transpose(Image.ROTATE_90), (G, CW)).save(OUT / 'ghost_usb2.png', optimize=True)
+# nothing plugs into it on a computer: an outline only
+I2C = ((13, 23, 23, GREY, 4, .2, 2),)
+shrink(outline(G, I2C).transpose(Image.ROTATE_90), (G, CW)).save(OUT / 'ghost_i2c.png', optimize=True)
 
 # ── where it all goes ───────────────────────────────────────────────────
 def arr(values):
@@ -302,6 +334,7 @@ lines = [
     *(f'constexpr int32_t {k.upper()}_Y = {whole(g.win_y(v))};' for k, v in g.JACK_LEFT_Y_MM.items()),
     f'constexpr int32_t POWER_Y = {whole(g.win_y(g.POWER_Y_MM))};',
     f'constexpr int32_t SDCARD_X = {whole(g.win_x(g.SDCARD_X_MM))};',
+    f'constexpr int32_t RESET_X = {whole(g.win_x(g.RESET_X_MM))};',
     '',
     '} // namespace emu_front',
     '',
