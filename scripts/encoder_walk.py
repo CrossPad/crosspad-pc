@@ -520,10 +520,13 @@ class Walk:
 
     def look(self, s, n):
         """The display with the focus on @p n, kept for one_mark()."""
+        below = lambda s: [m for m in s.nodes if m["y"] > s.bar_h]   # the bar's figures never rest
         p = Picture(self.sim, s.lcd)
-        for _ in range(4):                 # at rest: the step before may still be drawn
-            q, p = p, Picture(self.sim, s.lcd)
-            if p.px == q.px:
+        for _ in range(6):                 # at rest, and the widgets those of the picture
+            now, q = Screen(self.sim), Picture(self.sim, s.lcd)
+            rests = q.px == p.px and below(now) == below(s)
+            s, p = now, q
+            if rests:
                 break
             self.sim.wait(0.04)
         shown = set()                      # what a press reaches, what is in it and the boxes it is in
