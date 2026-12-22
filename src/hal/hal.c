@@ -227,20 +227,53 @@ static int resized_filter(void * user, SDL_Event * e)
   return 1;
 }
 
+static float s_fit_dpi;   /* the monitor's, as the window's zoom was chosen for */
+
+static float monitor_dpi(SDL_Window * win)
+{
+  float dpi = 0.0f;
+  SDL_GetDisplayDPI(SDL_GetWindowDisplayIndex(win), NULL, &dpi, NULL);
+  return dpi;
+}
+
+static void zoom_to_monitor(lv_display_t * disp, SDL_Window * win)
+{
+  const float zoom = window_zoom(win, lv_display_get_horizontal_resolution(disp),
+                                 lv_display_get_vertical_resolution(disp));
+  s_fit_dpi = monitor_dpi(win);
+  if (zoom == lv_sdl_window_get_zoom(disp)) return;
+  /* Smooth between whole multiples; nearest keeps a whole one exact. */
+  SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, zoom != (float)(int)zoom ? "linear" : "nearest");
+  lv_sdl_window_set_zoom(disp, zoom);
+}
+
+/* Dragged to a monitor of another scaling, or the scaling set anew: zoomed for
+ * it once the button is up, where it was put but inside that screen. */
+static void refit_cb(lv_timer_t * t)
+{
+  lv_display_t * disp = (lv_display_t *)lv_timer_get_user_data(t);
+  SDL_Window * win = sdl_hal_window(disp);
+  SDL_Rect room;
+  if (!win || monitor_dpi(win) == s_fit_dpi || (SDL_GetGlobalMouseState(NULL, NULL) & SDL_BUTTON_LMASK)) return;
+  zoom_to_monitor(disp, win);
+  if (SDL_GetDisplayUsableBounds(SDL_GetWindowDisplayIndex(win), &room) != 0) return;
+  int x = 0, y = 0, w = 0, h = 0, top = 0;
+  SDL_GetWindowPosition(win, &x, &y);
+  SDL_GetWindowSize(win, &w, &h);
+  SDL_GetWindowBordersSize(win, &top, NULL, NULL, NULL);
+  x = SDL_max(room.x, SDL_min(x, room.x + room.w - w));
+  y = SDL_max(room.y + top, SDL_min(y, room.y + room.h - h));
+  SDL_SetWindowPosition(win, x, y);
+}
+
 void sdl_hal_fit_window(lv_display_t * disp)
 {
   SDL_Window * win = sdl_hal_window(disp);
   if (!win) return;
-  const float zoom = window_zoom(win, lv_display_get_horizontal_resolution(disp),
-                                 lv_display_get_vertical_resolution(disp));
-  if (zoom == 1.0f) return;
-  /* Smooth between whole multiples; nearest keeps a whole one exact. */
-  if (zoom != (float)(int)zoom) SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "linear");
-  /* The driver would take the new size back as a resolution, a pixel short
-   * where the division does not come out whole. */
-  SDL_SetEventFilter(resized_filter, NULL);
-  lv_sdl_window_set_zoom(disp, zoom);
-  center(win);
+  zoom_to_monitor(disp, win);
+  if (lv_sdl_window_get_zoom(disp) != 1.0f) center(win);
+  const char * driver = SDL_GetCurrentVideoDriver();
+  if (driver && SDL_strcmp(driver, "windows") == 0) lv_timer_create(refit_cb, 500, disp);
 }
 
 void sdl_hal_fullscreen(lv_display_t * disp)
