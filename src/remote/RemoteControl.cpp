@@ -450,10 +450,12 @@ static void shot_poll() {
     if (!s_shot.on) return;
     const int32_t wait = (int32_t)(s_shot.tick - shot_tick());
     if (twin::locked() ? !twin::held() : wait > 8) return;
+    /* What is due by then comes first: on the CrossPad before the moment, so
+     * that a state it changes is on its way to the view in time. */
+    lv_timer_handler();
     while (!twin::locked() && (int32_t)(s_shot.tick - lv_tick_get()) > 0) std::this_thread::yield();
     s_shot.on = false;
     const uint32_t tick = shot_tick();
-    lv_timer_handler();   // what is due by then
     lv_obj_invalidate(lv_screen_active());
     lv_refr_now(s_disp);
     const auto at = std::chrono::steady_clock::now().time_since_epoch();

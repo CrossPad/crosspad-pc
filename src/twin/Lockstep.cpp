@@ -656,7 +656,8 @@ void padRelease(uint8_t pad) {
 }
 
 void holdAt(uint32_t boardTick) { s_hold = true; s_holdTick = boardTick; }
-bool held() { return s_hold && s_lock && (int32_t)(s_now - s_k - s_holdTick) >= 0; }
+/* Vouched for beyond it: whatever carries that very tick is in. */
+bool held() { return s_hold && s_lock && past_hold(s_vouched) && (int32_t)(s_now - s_k - s_holdTick) >= 0; }
 void resume() { s_hold = false; }
 uint32_t boardTick() { return s_lock ? s_now - s_k : 0; }
 

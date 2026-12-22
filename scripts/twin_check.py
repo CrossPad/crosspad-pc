@@ -6,8 +6,9 @@ own twin_mirror) and a view of it (--follow), headless and silent, joined by a
 local socket in place of USB. Drives the CrossPad through its apps and a REPS
 run, and at each step has both draw the same moment of the CrossPad's clock
 (control verb shot_at) and compares: at 320x240 a screen at rest must be equal
-to the pixel, moving notes within a pixel. The wall clock at the two drawings is
-the view's delay. Exits 1 when a step fails; pictures are in --out.
+to the pixel, moving notes within a pixel. The wall clock at the two drawings gives
+the view's delay, too high by up to 20 ms: for this picture it waits until the
+CrossPad has vouched for time beyond the moment. Exits 1 when a step fails; pictures are in --out.
 
   python3 scripts/twin_check.py                       # bin/CrossPad on both sides
   python3 scripts/twin_check.py --device bin/CrossPad-reps   # the kit's firmware as the CrossPad
@@ -54,9 +55,15 @@ class Sim:
         self.proc.wait(timeout=10)
 
 
-def apart(a, b):
+METERS = (276, 0, 320, 28)   # the top bar's CPU and voices: the CrossPad's own, not sent
+
+
+def apart(a, b, meters=False):
     """Pixels that differ, and those that do so from every pixel around (more than a pixel away)."""
     a, b = (Image.open(p).convert("RGB") for p in (a, b))
+    if not meters:
+        for im in (a, b):
+            im.paste((0, 0, 0), METERS)
     diff = lambda x, y: ImageChops.difference(x, y).convert("L").point(lambda v: 255 if v else 0)
     # b's darkest and brightest 3x3 neighbours bound what one pixel of motion can show
     low, high = b.filter(ImageFilter.MinFilter(3)), b.filter(ImageFilter.MaxFilter(3))
@@ -102,7 +109,7 @@ def main():
     view = Sim("view", os.path.abspath(a.view), a.port + 1, ["--follow", f"tcp:127.0.0.1:{link}", "--lcd"], out)
     failed, delays = [], []
 
-    def compare(name, moving=False):
+    def compare(name, moving=False, meters=True):
         tick = device("twin")["tick"] + 250
         files = [os.path.join(out, f"{name}_{side}.png") for side in ("device", "view")]
         for sim, file in zip((device, view), files):
@@ -113,7 +120,7 @@ def main():
         for file in files:
             Sim.wait(lambda: os.path.exists(file + ".json") and os.path.getsize(file + ".json"), 5, file)
             meta.append(json.load(open(file + ".json")))
-        differ, far = apart(*files)
+        differ, far = apart(*files, meters)
         delay = (meta[1]["us"] - meta[0]["us"]) / 1000
         delays.append(delay)
         # Moving: the device's clock may tick on once more before it draws, and a note crossing the
@@ -138,7 +145,7 @@ def main():
         Sim.wait(lambda: not view("twin")["said"], 10, "the CrossPad's name to leave the picture")
         reps_kit = "Reps" in device("twin")["state"]
         if not reps_kit:                         # the studio: its apps follow from their inputs alone
-            studio(device, tap, compare)
+            studio(device, tap, lambda name: compare(name, meters=False))
             stats = view("twin")["stats"]
             if stats["dHash"] or stats["fixApp"]:
                 failed.append("the safety net had to put an app right")

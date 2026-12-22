@@ -280,7 +280,8 @@ public:
 
     crosspad_gui::VoiceMeter getVoiceMeter() override {
         crosspad_gui::VoiceMeter m;
-        if (!s_meters.voices) return m;
+        // A view has the CrossPad's screen, not its meters: none is better than this computer's.
+        if (!s_meters.voices || crosspad_gui::app_feed::following()) return m;
         const unsigned n = s_meters.voices();
         m.active = (uint8_t)(n > 255 ? 255 : n);
         m.unlimited = true;
@@ -290,7 +291,7 @@ public:
     crosspad_gui::DspLoad getDspLoad() override {
         crosspad_gui::DspLoad d;
         unsigned avg = 0, gaps = 0;
-        if (!s_meters.dspLoad || !s_meters.dspLoad(&avg, &gaps)) return d;
+        if (crosspad_gui::app_feed::following() || !s_meters.dspLoad || !s_meters.dspLoad(&avg, &gaps)) return d;
         d.avgPct = (uint8_t)(avg > 255 ? 255 : avg);
         d.peakPct = d.avgPct;
         d.overruns = gaps;
