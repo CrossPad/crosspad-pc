@@ -102,6 +102,8 @@ public:
 private:
     std::unique_ptr<RtMidiOut> midiOut_;
     std::unique_ptr<RtMidiIn>  midiIn_;
+    std::unique_ptr<RtMidiOut> probeOut_;   // reconnect()'s, for listing
+    std::unique_ptr<RtMidiIn>  probeIn_;
 
     /* Read on the LVGL thread (the reconnect timer, the jack panel) while the
      * reconnect thread opens and closes the ports. */

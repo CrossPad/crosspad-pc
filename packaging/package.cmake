@@ -21,7 +21,6 @@ endif()
 install(TARGETS CrossPad RUNTIME DESTINATION ${_bindir} COMPONENT app)
 # Where pc_platform_find_assets() looks from the binary.
 install(DIRECTORY "${CMAKE_SOURCE_DIR}/bin/assets/" DESTINATION ${_datadir}/assets COMPONENT app)
-install(FILES docs/instructions.md DESTINATION ${_datadir}/assets/docs COMPONENT app)
 install(FILES LICENSE DESTINATION ${_datadir}/licenses COMPONENT app)
 install(DIRECTORY LICENSES/ DESTINATION ${_datadir}/licenses COMPONENT app)
 
@@ -93,6 +92,14 @@ if(APPLE)
                         COMMAND_ERROR_IS_FATAL ANY)
     " COMPONENT app)
 elseif(WIN32)
+    # Whatever DLLs the build put beside the exe (a system SDL2, the Visual C++
+    # runtime when it is not linked in) are part of the program.
+    install(CODE "
+        file(GLOB dlls \"${CMAKE_SOURCE_DIR}/bin/*.dll\")
+        if(dlls)
+            file(INSTALL \${dlls} DESTINATION \"\${CMAKE_INSTALL_PREFIX}\")
+        endif()
+    " COMPONENT app)
     # Installs for the current user, without administrator rights.
     set(CPACK_INNOSETUP_SETUP_PrivilegesRequired lowest)
     set(CPACK_INNOSETUP_SETUP_AppId "app.crosspad.pc")
