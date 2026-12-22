@@ -130,6 +130,26 @@ static void cat_build_window(lv_obj_t* parent, lv_group_t* group) {
     lv_obj_set_style_text_color(info, lv_color_hex(0x888888), 0);
     lv_obj_set_width(info, LV_PCT(100));
 
+    if (crosspad_app_hires()) {
+        lv_obj_t* brow = window_row(parent, "Board layout 320x240");
+        lv_obj_t* bsw = lv_switch_create(brow);
+        lv_obj_set_size(bsw, CP_S(40), CP_S(20));
+        if (crosspad_app_hires_board()) lv_obj_add_state(bsw, LV_STATE_CHECKED);
+        /* Saved here; the hi-res timer takes it up on its next run and builds
+         * the screens again at the new size (hires/PcHires.cpp). */
+        lv_obj_add_event_cb(bsw, [](lv_event_t* e) {
+            crosspad_app_set_hires_board(lv_obj_has_state((lv_obj_t*)lv_event_get_target(e), LV_STATE_CHECKED));
+        }, LV_EVENT_VALUE_CHANGED, nullptr);
+        lv_group_add_obj(group, bsw);
+
+        lv_obj_t* binfo = lv_label_create(parent);
+        lv_label_set_text(binfo, "Every screen laid out as on the CrossPad's 320x240,\n"
+                                 "only larger and sharp. Bars round it.");
+        lv_obj_set_style_text_font(binfo, &lv_font_montserrat_10, 0);
+        lv_obj_set_style_text_color(binfo, lv_color_hex(0x888888), 0);
+        lv_obj_set_width(binfo, LV_PCT(100));
+    }
+
 #ifndef __EMSCRIPTEN__
     lv_obj_t* view = lv_button_create(parent);
     lv_obj_t* vl = lv_label_create(view);

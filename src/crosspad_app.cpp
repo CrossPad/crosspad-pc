@@ -139,6 +139,17 @@ void crosspad_app_set_fullscreen_4x3(bool on) {
 #endif
 }
 
+bool crosspad_app_hires_board() {
+    crosspad_app_fullscreen_4x3();   // the preferences, read once
+    std::lock_guard<std::recursive_mutex> lock(s_prefsMutex);
+    return s_devicePrefs.hiresBoard;
+}
+
+void crosspad_app_set_hires_board(bool on) {
+    setDevicePrefs([on](DevicePreferences& p) { p.hiresBoard = on; });
+    saveDevicePrefs();
+}
+
 void crosspad_app_toggle_fullscreen() {
 #ifndef __EMSCRIPTEN__
     if (!s_lcdOnly) return;

@@ -23,6 +23,7 @@ uint32_t      s_nextAt = 0;
 uint32_t      s_cost   = 0;       // what the last build of the screens took
 int           s_seenW = 0, s_seenH = 0;
 uint32_t      s_seenAt = 0;       // when the window last changed its size
+bool          s_board  = false;   // laid out as the board's 320x240 (crosspad_app_hires_board())
 
 /* A build this quick is done at every new size of a dragged window. A slower
  * one waits for the hand to rest: no event is served while it runs, so in a
@@ -105,6 +106,20 @@ void follow(lv_timer_t*)
     // A view of a CrossPad is its panel, whatever the window.
     const bool panel = twin_view::active();
     if (panel) { w = std::min(w, h * 4 / 3); h = std::min(h, w * 3 / 4); }
+    /* The board's layout: exactly 320x240 at the scale the window allows, so
+     * every screen keeps the proportions it has on the CrossPad. A quarter
+     * step of 320x240 is whole pixels; the renderer draws it one to one in
+     * the middle (integer scale 1), the bars round it black. */
+    const bool board = !panel && crosspad_app_hires_board();
+    if (board) {
+        const float k = scale_for(w, h);
+        w = (int)(320.0f * k);
+        h = (int)(240.0f * k);
+    }
+    if (board != s_board) {
+        s_board = board;
+        SDL_RenderSetIntegerScale(ren, board ? SDL_TRUE : SDL_FALSE);
+    }
     if (w <= 0 || h <= 0 || (w == lv_display_get_horizontal_resolution(s_disp) &&
                              h == lv_display_get_vertical_resolution(s_disp)))
         return;
@@ -125,7 +140,7 @@ void follow(lv_timer_t*)
     /* One display pixel to one of the screen's. The renderer's logical size
      * centres a 4:3 display fullscreen or in a wider window, and brings the
      * mouse, which comes in points, into the display's pixels. */
-    const bool mapped = full || panel || scaled;
+    const bool mapped = full || panel || scaled || board;
     SDL_RenderSetLogicalSize(ren, mapped ? w : 0, mapped ? h : 0);
     dsc->ignore_size_chg = 0;
     crosspad_app_rebuild_ui();
