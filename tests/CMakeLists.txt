@@ -267,5 +267,8 @@ if(Python3_FOUND)
     endif()
     add_test(NAME runtime_apps COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_runtime_apps.py
         $<TARGET_FILE:CrossPad> ${_native})
-    set_tests_properties(runtime_apps PROPERTIES LABELS "gui" TIMEOUT 120 FIXTURES_REQUIRED native_app)
+    add_test(NAME runtime_apps_hires COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_runtime_apps.py
+        $<TARGET_FILE:CrossPad> --lcd --hires)
+    set_tests_properties(runtime_apps runtime_apps_hires PROPERTIES LABELS "gui" TIMEOUT 120)
+    set_tests_properties(runtime_apps PROPERTIES FIXTURES_REQUIRED native_app)
 endif()

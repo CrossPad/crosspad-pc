@@ -99,7 +99,7 @@ void watch(lv_timer_t*)
 void InstalledApp::print(const std::string& line)
 {
     printf("[app %s] %s\n", package.manifest.id.c_str(), line.c_str());
-    log.push_back(line.substr(0, 400));
+    log.push_back(line);
     if (log.size() > kLogLines) log.pop_front();
 }
 

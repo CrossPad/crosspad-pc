@@ -12,6 +12,16 @@ namespace pc_apps {
 namespace {
 
 constexpr int kMaxSide = 8192;
+constexpr size_t kMaxLog = 400;
+
+/// @p line for the log; a long one is cut, between two characters.
+std::string forLog(const std::string& line)
+{
+    if (line.size() <= kMaxLog) return line;
+    size_t end = kMaxLog;
+    while (end && (line[end] & 0xC0) == 0x80) end--;
+    return line.substr(0, end) + " ... (" + std::to_string(line.size()) + " bytes)";
+}
 
 /// Base64 into @p out, which it has to fill exactly.
 bool decodeBase64(const char* in, size_t len, uint8_t* out, size_t size)
@@ -60,7 +70,7 @@ const char* takePicture(Message& m)
 Message parseLine(const std::string& line)
 {
     Message m;
-    m.log = line;
+    m.log = forLog(line);
     if (line.empty() || line[0] != '{' || deserializeJson(m.doc, line) || !m.doc["t"].is<const char*>()) return m;
     m.type = m.doc["t"].as<const char*>();
 
@@ -68,7 +78,7 @@ Message parseLine(const std::string& line)
     if (m.type == "canvas") {
         if (const char* e = takePicture(m)) why = e;
     } else if (m.type != "ui" && m.type != "set" && m.type != "leds" && m.type != "note") {
-        why = "no message is called \"" + m.type + "\"";
+        why = "no message is called \"" + forLog(m.type) + "\"";
     }
     m.log = why.empty() ? "" : "[crosspad] " + why;
     if (!why.empty()) m.type.clear();

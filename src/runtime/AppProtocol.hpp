@@ -22,7 +22,7 @@ struct Picture {
 /// A line an app printed.
 struct Message {
     std::string type;    ///< "ui", "set", "leds", "note", "canvas"; empty: a line for the log
-    std::string log;
+    std::string log;     ///< that line, its start when it is a long one
     JsonDocument doc;    ///< the message; a canvas's pixels are taken out of it
     Picture picture;     ///< canvas
 };
