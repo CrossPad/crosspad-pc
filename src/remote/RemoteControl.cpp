@@ -40,7 +40,7 @@
 
 // Where the LCD sits inside the window — one copy, shared with the layout
 #include "stm32_emu/Stm32EmuWindow.hpp"
-#include "crosspad_app.hpp"
+#include "crosspad_app.hpp"                              // crosspad_app_start() — app_start
 #include "pc_stubs/GuiThread.hpp"
 
 // crosspad-core
@@ -85,8 +85,8 @@
 #include "crosspad-gui/components/transport_bar.h"
 #include "crosspad-gui/platform/IGuiPlatform.h"
 #include "crosspad-gui/components/app_orchestrator.h"   // AppOrchestrator — app_list
-#include "crosspad_app.hpp"
-#include "pc_stubs/GuiThread.hpp"                              // crosspad_app_start() — app_start
+#include "crosspad_app.hpp"                              // crosspad_app_start() — app_start
+#include "pc_stubs/GuiThread.hpp"
 
 // PC platform
 #include "pc_stubs/pc_platform.h"
