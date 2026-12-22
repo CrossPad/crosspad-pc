@@ -178,6 +178,29 @@ try:
             subprocess.run(["cliclick", "c:%d,%d" % (x // ratio, y // ratio)])
             time.sleep(2)
             print("fullscreen: running after the real click:", cmd({"cmd": "app_list"})["running"])
+
+            def port_click(what):
+                cmd({"cmd": "key", "keycode": 27})
+                time.sleep(1.5)
+                print(what, "before:", cmd({"cmd": "app_list"})["running"])
+                it = cmd({"cmd": "ui_find", "text": "Help"})["items"][0]
+                print(what, "port click:", cmd({"cmd": "click", "x": it["x"] + it["w"] // 2, "y": it["y"] + it["h"] // 2}))
+                time.sleep(1.5)
+                print(what, "running after it:", cmd({"cmd": "app_list"})["running"])
+            port_click("fullscreen")
+            cmd({"cmd": "key", "keycode": 0x40000044})   # F11 back to a window
+            time.sleep(4)
+            front(p.pid)
+            subprocess.run(["osascript", "-e", 'tell application "System Events" to tell (first process whose unix id is %d) to set size of window 1 to {900, 600}' % p.pid])
+            time.sleep(4)
+            window(p.pid)
+            s = cmd({"cmd": "screenshot"})
+            print("resized display", s["width"], s["height"])
+            port_click("resized")
+            cmd({"cmd": "key", "keycode": 27})
+            time.sleep(1.5)
+            real_click("Help")
+            subprocess.run(["screencapture", "-x", "out/hires-resized.png"])
         if mode == "lcd":
             # F11 restarts the simulator with the other flag, both ways
             for turn in ("to fullscreen", "back"):
