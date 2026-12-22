@@ -19,6 +19,7 @@
 #include "task.h"
 
 #include <atomic>
+#include <csignal>
 #include <cstdio>
 #include <cstdlib>
 
@@ -77,6 +78,15 @@ int main(int argc, char* argv[])
         return 1;
     }
 
+#ifndef _WIN32
+    // As in the simulator (src/freertos_main.cpp): the port's tick, 1000
+    // signals a second, does not break off a system call.
+    struct sigaction tick = {};
+    if (sigaction(SIGALRM, nullptr, &tick) == 0) {
+        tick.sa_flags |= SA_RESTART;
+        sigaction(SIGALRM, &tick, nullptr);
+    }
+#endif
     vTaskStartScheduler();
 
     return s_testResult.load();

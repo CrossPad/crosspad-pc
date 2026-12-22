@@ -9,7 +9,6 @@
 #include "runtime/AppLink.hpp"
 #include "runtime/AppPackage.hpp"
 
-#include <csignal>
 #include <fstream>
 #include <thread>
 
@@ -28,18 +27,6 @@ static fs::path workDir()
 }
 
 std::string pc_platform_resolve_profile_dir() { return (workDir() / "profile").string(); }
-
-/// The scheduler's tick, 1000 signals a second, does not break off a copy: as
-/// in the simulator (freertos_main.cpp), and not in this program otherwise.
-static void restartAfterTicks()
-{
-#ifndef _WIN32
-    struct sigaction tick = {};
-    sigaction(SIGALRM, nullptr, &tick);
-    tick.sa_flags |= SA_RESTART;
-    sigaction(SIGALRM, &tick, nullptr);
-#endif
-}
 
 static fs::path makeApp(const std::string& folder, const std::string& manifest)
 {
@@ -73,7 +60,6 @@ TEST_CASE("runtime apps: a manifest is checked", "[runtime]")
 
 TEST_CASE("runtime apps: installed whole, replaced, removed", "[runtime]")
 {
-    restartAfterTicks();
     std::string error;
     const fs::path app = makeApp("app", R"({"id":"the-app","name":"A","entry":"main.py"})");
     const std::string id = installPackage(app, error);
@@ -119,12 +105,22 @@ TEST_CASE("runtime apps: a line is a message or goes to the log", "[runtime]")
         CHECK(m.type == "");
         CHECK(m.log == line);
     }
+    // A long one leaves its start, whole characters of it.
+    std::string text = "x";
+    while (text.size() < 1000) text += "\xC5\xBC";
+    CHECK(parseLine(text).log == text.substr(0, 399) + " ... (1001 bytes)");
+
     CHECK(parseLine(R"({"t":"dance"})").log.find("dance") != std::string::npos);
 
     const Message c = parseLine(R"({"t":"canvas","x":-1,"w":2,"h":1,"rgb565":"APgfAA=="})");
     REQUIRE(c.type == "canvas");
     CHECK(c.picture.x == -1);
     CHECK(c.picture.pixels == std::vector<uint16_t>{0xF800, 0x001F});
+    // A pad's disc on a 1920x1080 display is over 64 kB of base64; "t" may be last.
+    const Message big = parseLine(R"({"w":300,"h":300,"rgb565":")" + std::string(240000, '/') + R"(","t":"canvas"})");
+    REQUIRE(big.type == "canvas");
+    CHECK(big.picture.pixels == std::vector<uint16_t>(90000, 0xFFFF));
+
     for (const char* bad : {R"({"t":"canvas","w":2,"h":1,"rgb565":"APgf"})", R"({"t":"canvas","w":2,"h":1})",
                             R"({"t":"canvas","w":0,"h":1,"rgb565":""})", R"({"t":"canvas","w":2,"h":1,"rgb565":"AP!fAA=="})",
                             R"({"t":"canvas","w":99999,"h":99999,"rgb565":""})"}) {

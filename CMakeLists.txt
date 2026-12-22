@@ -183,6 +183,9 @@ FetchContent_Declare(
     GIT_TAG        v7.3.0
 )
 FetchContent_MakeAvailable(ArduinoJson)
+# Strings over 64 kB (a runtime app's canvas). It is part of the library's
+# namespace, so everything that shares a JsonDocument has to have it.
+target_compile_definitions(ArduinoJson INTERFACE ARDUINOJSON_STRING_LENGTH_SIZE=4)
 
 # MIDI support via RtMidi
 if(USE_MIDI AND NOT EMSCRIPTEN)

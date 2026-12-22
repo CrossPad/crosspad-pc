@@ -1,8 +1,8 @@
 /**
  * @file test_subprocess.cpp
- * @brief pc_proc: argv/env built in the parent, EINTR-proof waits, timeouts,
+ * @brief pc_proc: argv/env built in the parent, waits, timeouts,
  *        no inherited descriptors. Runs inside the FreeRTOS test task, so the
- *        port's SIGALRM ticks interrupt every blocking call it makes.
+ *        port's SIGALRM ticks land in every blocking call it makes.
  */
 
 #ifndef _WIN32

@@ -38,6 +38,36 @@ static void touch_read(lv_indev_t * indev, lv_indev_data_t * data)
 static bool s_ignore_pointer;
 void sdl_hal_ignore_pointer(void) { s_ignore_pointer = true; }
 
+#ifdef _WIN32
+/* Windows paths on every drive. LVGL takes the letter off a path and has one
+ * driver, for 'C', which then opens the rest on the current drive: here every
+ * letter but 'A' (LVGL's stdio driver) has one that puts it back. */
+static void * (*s_open)(lv_fs_drv_t *, const char *, lv_fs_mode_t);
+
+static void * open_on_drive(lv_fs_drv_t * drv, const char * path, lv_fs_mode_t mode)
+{
+  char full[1024];
+  lv_snprintf(full, sizeof full, "%c:%s", drv->letter, path);
+  return s_open(drv, full, mode);
+}
+
+static void every_drive(void)
+{
+  static lv_fs_drv_t drives[26];
+  lv_fs_drv_t * c = lv_fs_get_drv('C');
+  if (!c || s_open) return;
+  s_open = c->open_cb;
+  c->open_cb = open_on_drive;
+  for (char letter = 'B'; letter <= 'Z'; letter++) {
+    if (letter == 'C') continue;
+    lv_fs_drv_t * d = &drives[letter - 'A'];
+    *d = *c;
+    d->letter = letter;
+    lv_fs_drv_register(d);
+  }
+}
+#endif
+
 static int touch_watch(void * user, SDL_Event * e)
 {
   (void)user;
@@ -278,6 +308,9 @@ static void set_window_icon(lv_display_t * disp)
 
 lv_display_t * sdl_hal_init(int32_t w, int32_t h)
 {
+#ifdef _WIN32
+  every_drive();
+#endif
 
   lv_group_set_default(lv_group_create());
 

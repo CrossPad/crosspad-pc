@@ -113,7 +113,9 @@ def hello(sim, work):
     folder = work / "hello"
     shutil.copytree(EXAMPLES / "hello", folder)
     main = folder / "main.py"
-    main.write_text(main.read_text().replace("app = App()", "app = App()\nimport os\nprint('pid', os.getpid())"))
+    main.write_text(main.read_text()
+                    .replace("app = App()", "app = App(sharp=True)\nimport os\nprint('pid', os.getpid())")
+                    .replace("def start(w, h):", "def start(w, h):\n    print('width', w)"))
 
     sim.install(folder, "Hello")
     check("--list-apps", "Hello" in sim.run("--list-apps").stdout)
@@ -122,6 +124,8 @@ def hello(sim, work):
 
     sim.do("app_start", name="hello")
     sim.wait_text("Press a pad")
+    check("it is as wide as the display", "width %d" % sim.do("screenshot", region="lcd")["width"]
+          in sim.state("hello")["log"])
     before = sim.shot("hello")
     sim.do("pad_press", pad=5, velocity=100)
     sim.wait_text("Pad 6, velocity 100")
@@ -282,6 +286,8 @@ def main():
         if options.native:
             native(sim, options.native)
         check("the simulator still answers", sim.alive())
+        check("every picture was found", "unknown driver letter" not in
+              (work / "profile" / "simulator.log").read_text(errors="replace"))
     except AssertionError as e:
         print("FAILED", e)
         if sim:
