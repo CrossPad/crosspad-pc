@@ -9,6 +9,7 @@
 #include "PcMidi.hpp"
 
 #include <cstdlib>
+#include <type_traits>
 #include <cstdio>
 #include <algorithm>
 #include <cctype>
@@ -209,31 +210,24 @@ bool PcMidi::reconnect()
 
     // Check if port list changed since last connect — if not, skip the
     // expensive teardown/reopen cycle to avoid spamming logs.
-    auto probeOutputs = [&]() {
-        std::vector<std::string> ports;
+    // One pair of probes for every poll: a new RtMidiIn on a computer with no
+    // MIDI input prints a warning, and is a new client to ALSA.
+    auto ports = [](auto& probe) {
+        std::vector<std::string> names;
         try {
-            RtMidiOut probe;
-            for (unsigned int i = 0; i < probe.getPortCount(); i++)
-                ports.push_back(probe.getPortName(i));
+            if (!probe) probe.reset(new typename std::decay_t<decltype(probe)>::element_type);
+            for (unsigned int i = 0; i < probe->getPortCount(); i++)
+                names.push_back(probe->getPortName(i));
         } catch (...) {}
-        return ports;
-    };
-    auto probeInputs = [&]() {
-        std::vector<std::string> ports;
-        try {
-            RtMidiIn probe;
-            for (unsigned int i = 0; i < probe.getPortCount(); i++)
-                ports.push_back(probe.getPortName(i));
-        } catch (...) {}
-        return ports;
+        return names;
     };
 
-    auto currentOut = probeOutputs();
-    auto currentIn  = probeInputs();
+    auto currentOut = ports(probeOut_);
+    auto currentIn  = ports(probeIn_);
 
     std::lock_guard<std::recursive_mutex> life(lifeMutex_);
     bool portsChanged = (currentOut != lastOutputPorts_) || (currentIn != lastInputPorts_);
-    bool outputLost   = !outputOpen_;
+    bool outputLost   = !outputOpen_ && !currentOut.empty();
 
     // Nothing changed and output still works — skip reconnect
     if (!portsChanged && !outputLost)
