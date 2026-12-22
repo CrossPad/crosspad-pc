@@ -46,6 +46,7 @@ bin/CrossPad
 - [PC simulator](https://crosspad.app/docs/start-here/pc-simulator/): build and run on Linux, macOS and Windows, and run the tests; [macOS notes](docs/building-macos.md)
 - [Write your first app](https://crosspad.app/docs/how-to/new-app/) · [Platform parity](https://crosspad.app/docs/concepts/platform-parity/) · [Troubleshooting](https://crosspad.app/docs/troubleshooting/#simulator)
 - [Virtual audio devices on Linux](docs/virtual-audio.md)
+- [Runtime apps](docs/runtime-apps.md): write an app in Python, or C++, and install it into a running CrossPad
 - [CLAUDE.md](CLAUDE.md): contributor notes (CMake options, architecture, app manager, remote-control port)
 
 ## License

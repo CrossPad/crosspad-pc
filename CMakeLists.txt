@@ -433,6 +433,9 @@ else()
     list(APPEND MAIN_SOURCES src/uart/PcUart.cpp src/remote/RemoteControl.cpp src/remote/ControlJson.cpp
          src/remote/RemoteCursor.cpp
          src/fw/PcFirmware.cpp src/fw/PcFwDesc.cpp src/fw/PcFwViewService.cpp)
+    # Apps installed while CrossPad runs (docs/runtime-apps.md)
+    list(APPEND MAIN_SOURCES src/runtime/RuntimeApps.cpp src/runtime/AppPackage.cpp src/runtime/AppProtocol.cpp
+         src/runtime/AppLink.cpp src/runtime/Coprocess.cpp src/runtime/ProcessApp.cpp src/runtime/NativeApp.cpp)
 endif()
 # Sources from outside this repository, built into the simulator as its own are.
 # With any given, hal.c calls `void crosspad_platform_start(lv_display_t*)`, which
@@ -812,6 +815,8 @@ endforeach()
 foreach(_asset ${_crosspad_gui_assets} ${_crosspad_app_assets})
     file(COPY "${_asset}" DESTINATION "${_crosspad_asset_stage}")
 endforeach()
+# The Python SDK of the runtime apps, where src/runtime/ProcessApp.cpp has it found
+configure_file(sdk/python/crosspad_app.py "${_crosspad_asset_stage}/python/crosspad_app.py" COPYONLY)
 # The Instructions app's text.
 file(COPY "${CMAKE_SOURCE_DIR}/docs/instructions.md" DESTINATION "${_crosspad_asset_stage}/docs")
 # Kit icons (config/fw_kits/icons/<kit>.png) as the board draws them, for a
@@ -854,6 +859,10 @@ include(${CP_CORE_DIR}/cmake/crosspad_git_rev.cmake)
 crosspad_git_rev(CROSSPAD_CORE_REV "${CP_CORE_DIR}")
 crosspad_git_rev(CROSSPAD_GUI_REV  "${CP_GUI_DIR}")
 
+
+# Room for the built-in apps and as many installed ones; the SDK for native ones
+set(CROSSPAD_MAX_APPS 64)
+include(cmake/plugin_sdk.cmake)
 
 # Auto-generate app registry initialization
 include(${CP_CORE_DIR}/cmake/crosspad_app_registry.cmake)
@@ -987,6 +996,7 @@ target_compile_definitions(CrossPad PRIVATE
     CP_LCD_VER_RES=240
     PLATFORM_PC=1
     CROSSPAD_REGISTER_APP_NAMED_FUNCTIONS=1
+    CROSSPAD_MAX_APPS=${CROSSPAD_MAX_APPS}
     CROSSPAD_CORE_REV="${CROSSPAD_CORE_REV}"
     CROSSPAD_GUI_REV="${CROSSPAD_GUI_REV}"
     CROSSPAD_PC_VERSION="${CP_VERSION}"

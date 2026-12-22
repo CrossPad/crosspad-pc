@@ -63,6 +63,12 @@ set(CORE_TEST_SOURCES
     ${PROJECT_SOURCE_DIR}/lib/crosspad-core/src/control/WaveStatus.cpp
     ${PROJECT_SOURCE_DIR}/src/remote/ControlJson.cpp
 
+    # Runtime apps: the parts without a screen
+    ${PROJECT_SOURCE_DIR}/src/runtime/AppPackage.cpp
+    ${PROJECT_SOURCE_DIR}/src/runtime/AppProtocol.cpp
+    ${PROJECT_SOURCE_DIR}/src/runtime/AppLink.cpp
+    ${PROJECT_SOURCE_DIR}/src/runtime/Coprocess.cpp
+
     # The sampler's waveform cache and loader (test_waveform_loader)
     ${PROJECT_SOURCE_DIR}/src/apps/crosspad-sampler/src/SamplerPlatformCallbacks.cpp
     ${PROJECT_SOURCE_DIR}/src/apps/crosspad-sampler/src/port/SamplerRtos.cpp
@@ -98,6 +104,7 @@ set(TEST_SOURCES
     test_e2e_scenarios.cpp
     test_control_json.cpp
     test_waveform_loader.cpp
+    test_runtime_apps.cpp
 )
 
 # Child processes (POSIX): the helper and its test
@@ -245,3 +252,20 @@ set_tests_properties(gui_audio_citest PROPERTIES
     LABELS "gui;flaky"
     TIMEOUT 60
 )
+
+# ── Runtime apps end to end (docs/runtime-apps.md): the examples installed,
+# driven, killed and removed in a running simulator ──
+find_package(Python3 COMPONENTS Interpreter)
+if(Python3_FOUND)
+    set(_native "")
+    if(NOT WIN32)
+        add_test(NAME runtime_apps_native_build COMMAND ${CMAKE_CTEST_COMMAND}
+            --build-and-test ${PROJECT_SOURCE_DIR}/sdk/examples/hello-native ${CMAKE_BINARY_DIR}/hello-native
+            --build-generator ${CMAKE_GENERATOR} --build-options -DCrossPadPlugin_DIR=${CMAKE_BINARY_DIR}/sdk)
+        set_tests_properties(runtime_apps_native_build PROPERTIES LABELS "gui" FIXTURES_SETUP native_app)
+        set(_native --native ${CMAKE_BINARY_DIR}/hello-native/hello-native)
+    endif()
+    add_test(NAME runtime_apps COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_runtime_apps.py
+        $<TARGET_FILE:CrossPad> ${_native})
+    set_tests_properties(runtime_apps PROPERTIES LABELS "gui" TIMEOUT 120 FIXTURES_REQUIRED native_app)
+endif()

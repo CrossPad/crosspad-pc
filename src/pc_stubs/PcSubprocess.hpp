@@ -50,6 +50,15 @@ Result run(const std::vector<std::string>& argv, const Options& opt = {});
 /// session of its own (setsid), so it outlives us and our terminal.
 pid_t spawn(const std::vector<std::string>& argv, bool quiet, bool newSession);
 
+/// Start @p argv in the directory @p dir and return at once: its pid, or -1.
+/// @p in is its stdin, @p out its stdout and stderr; Options' environment
+/// applies. A session of its own, so kill(-pid) reaches what it started too.
+pid_t spawnOn(int in, int out, const std::vector<std::string>& argv, const std::string& dir,
+              const Options& opt);
+
+/// pipe() whose ends no child inherits.
+bool cloexecPipe(int fd[2]);
+
 /// Reap @p pid: true once it has ended, with @p exitCode its status (-1
 /// when it did not exit normally, or is no child of ours). @p block waits for
 /// that; otherwise false while it still runs.
