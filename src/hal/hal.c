@@ -84,6 +84,40 @@ static int touch_watch(void * user, SDL_Event * e)
   return 0;
 }
 
+/* The wheel turns the rotary encoder, the middle button pushes it. Its own
+ * driver like the mouse's: LVGL's finds its indev by the read callback, which
+ * a wrapper (twin_mirror) replaces. */
+static struct { int32_t diff; bool down; } s_wheel;
+
+static void encoder_read(lv_indev_t * indev, lv_indev_data_t * data)
+{
+  (void)indev;
+  data->enc_diff = (int16_t)s_wheel.diff;
+  data->state = s_wheel.down ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
+  s_wheel.diff = 0;
+}
+
+static int encoder_watch(void * user, SDL_Event * e)
+{
+  (void)user;
+  if (!s_encoder || !s_disp || s_ignore_pointer) return 0;
+  if (e->type == SDL_MOUSEWHEEL) {
+#ifdef __EMSCRIPTEN__
+    s_wheel.diff += e->wheel.y < 0 ? 1 : e->wheel.y > 0 ? -1 : 0;   /* a page's steps come in pixels */
+#else
+    if (e->wheel.windowID != SDL_GetWindowID(sdl_hal_window(s_disp))) return 0;
+    s_wheel.diff += -e->wheel.y;
+#endif
+  }
+  else if ((e->type == SDL_MOUSEBUTTONDOWN || e->type == SDL_MOUSEBUTTONUP) &&
+           e->button.button == SDL_BUTTON_MIDDLE) {
+    s_wheel.down = e->type == SDL_MOUSEBUTTONDOWN;
+  }
+  else return 0;
+  lv_indev_read(s_encoder);
+  return 0;
+}
+
 lv_indev_t * sdl_hal_get_encoder(void)
 {
   return s_encoder;
@@ -248,7 +282,11 @@ lv_display_t * sdl_hal_init(int32_t w, int32_t h)
   /* The rotary encoder. Left without a group on purpose: crosspad-gui hands it
    * one per screen (launcher, settings, the quick-settings drawer), the same
    * way indev_encoderTop is wired on the board. */
-  s_encoder = lv_sdl_mousewheel_create();
+  s_encoder = lv_indev_create();
+  lv_indev_set_type(s_encoder, LV_INDEV_TYPE_ENCODER);
+  lv_indev_set_read_cb(s_encoder, encoder_read);
+  lv_indev_set_mode(s_encoder, LV_INDEV_MODE_EVENT);
+  SDL_AddEventWatch(encoder_watch, NULL);
   lv_indev_set_display(s_encoder, disp);
 
   lv_indev_t * kb = lv_sdl_keyboard_create();

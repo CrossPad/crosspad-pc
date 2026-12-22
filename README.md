@@ -15,6 +15,12 @@ cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug && cmake --build build
 ./bin/CrossPad
 ```
 
+## Your CrossPad on the big screen
+
+`./bin/CrossPad --follow` shows live what the CrossPad on USB shows, in a window or (`--fullscreen`) on the whole
+monitor. In the simulator: Settings -> Window -> *Show the connected CrossPad*. REPS on the CrossPad has SHOW ON PC.
+It needs firmware v1.1.1 or newer, for REPS its version 0.2.0.
+
 ## Documentation
 
 - [PC simulator](https://crosspad.app/docs/start-here/pc-simulator/): build and run on Linux, macOS and Windows (Visual Studio 2022 + vcpkg), and run the tests

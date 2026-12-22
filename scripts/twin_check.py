@@ -3,7 +3,7 @@
 
 Starts a simulator that plays the CrossPad (CROSSPAD_TWIN_LISTEN, the firmware's
 own twin_mirror) and a view of it (--follow), headless and silent, joined by a
-local socket in place of USB. Drives the CrossPad through its screens and a REPS
+local socket in place of USB. Drives the CrossPad through its apps and a REPS
 run, and at each step has both draw the same moment of the CrossPad's clock
 (control verb shot_at) and compares: at 320x240 a screen at rest must be equal
 to the pixel, moving notes within a pixel. The wall clock at the two drawings is
@@ -27,7 +27,7 @@ class Sim:
         os.makedirs(profile)
         env = dict(os.environ, CROSSPAD_REMOTE_PORT=str(port), CROSSPAD_PROFILE_DIR=profile, CROSSPAD_AUDIO="off",
                    CROSSPAD_NO_MIDI="1", CROSSPAD_NO_SPLASH="1", SDL_VIDEODRIVER="dummy", SDL_RENDER_DRIVER="software",
-                   CROSSPAD_ASSETS=os.path.join(ROOT, "bin", "assets"), **env)
+                   CROSSPAD_ASSETS=os.path.join(ROOT, "bin", "assets"), CROSSPAD_FAKE_BATTERY="57", **env)
         self.proc = subprocess.Popen([binary, *args], env=env, stdout=self.log, stderr=subprocess.STDOUT)
         self.wait(lambda: self("ping"), 20, name + " to start")
 
@@ -63,6 +63,27 @@ def apart(a, b):
     outside = ImageChops.lighter(ImageChops.subtract(low, a), ImageChops.subtract(a, high))
     count = lambda im: sum(im.convert("L").point(lambda v: 1 if v > 24 else 0).getdata())
     return count(diff(a, b)), count(outside)
+
+
+def studio(device, tap, compare):
+    """From the pad map: Settings by touch and encoder, the Mixer. Not the Sampler:
+    what a card (or none) makes it say is no input."""
+    def back():
+        device("power_click")
+        time.sleep(1.5)
+    compare("map")
+    tap(280, 60, 1.2); compare("settings")
+    device("drag", x1=160, y1=200, x2=160, y2=80, ms=300); time.sleep(3); compare("settings_scrolled")
+    tap(160, 120, 1.2); compare("settings_page")
+    back()
+    for _ in range(3):
+        device("encoder_rotate", delta=1)
+        time.sleep(0.3)
+    compare("settings_encoder")
+    back(); back()
+    tap(200, 130, 1.2); compare("mixer")
+    device("drag", x1=60, y1=120, x2=60, y2=90, ms=400, rest_ms=200); time.sleep(1.5); compare("mixer_fader")
+    back()
 
 
 def main():
@@ -114,8 +135,13 @@ def main():
 
     try:
         Sim.wait(lambda: view("twin")["stats"]["lock"], 15, "the view to lock on")
-        time.sleep(2.5)
-        if device("app_list").get("running", "") != "Reps":
+        Sim.wait(lambda: not view("twin")["said"], 10, "the CrossPad's name to leave the picture")
+        reps_kit = "Reps" in device("twin")["state"]
+        if not reps_kit:                         # the studio: its apps follow from their inputs alone
+            studio(device, tap, compare)
+            stats = view("twin")["stats"]
+            if stats["dHash"] or stats["fixApp"]:
+                failed.append("the safety net had to put an app right")
             device("app_start", name="Reps")
         Sim.wait(lambda: view("twin")["stats"]["feeds"] > 2, 10, "REPS' state in the view")
         time.sleep(1)
@@ -149,7 +175,7 @@ def main():
         device = Sim("device", os.path.abspath(a.device), a.port, ["--lcd"], out, CROSSPAD_TWIN_LISTEN=str(link))
         Sim.wait(lambda: view("twin")["stats"]["lock"], 15, "the view to lock on again")
         time.sleep(2.5)
-        if device("app_list").get("running", "") != "Reps":
+        if not reps_kit:
             device("app_start", name="Reps")
         time.sleep(4)
         compare("back_again")

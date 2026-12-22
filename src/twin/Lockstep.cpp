@@ -30,6 +30,7 @@
 #include "crosspad/song/ISongEngine.hpp"
 #include "crosspad/status/CrosspadStatus.hpp"
 #include "crosspad-gui/components/app_orchestrator.h"
+#include "crosspad-gui/components/mode_overlay.h"
 #include "crosspad-gui/components/power_gesture.h"
 #include "crosspad-gui/theme/crosspad_theme.h"
 #include "crosspad-gui/design/cp_scale.h"
@@ -623,24 +624,20 @@ void openApp(const std::string& app, int launcher) {
         cfg->launcherStyle = (crosspad::LauncherStyle)launcher;
         rebuild = true;
     }
-    auto& orch = crosspad_gui::AppOrchestrator::getInstance();
-    // `open`: the app on screen, started or still starting (the Sampler's kit list comes
-    // before it starts); it is closed before another opens, or to go home
-    crosspad_gui::ILvglApp* open = orch.getRunningApp();
-    crosspad_gui::ILvglApp* running = open && open->isStarted() ? open : nullptr;
-    const std::string cur = running ? running->getName() : "-";
-    if (app == "-" || app.empty()) {
-        if (open || rebuild) crosspad_app_go_home();
+    if (rebuild) crosspad_app_go_home();
+    // An app on screen that never started (the Sampler's kit list comes before it) is
+    // nobody's: it goes with everything else. A running one makes way for the next.
+    const std::string cur = appName();
+    const bool halfOpen = cur == "-" && crosspad_gui::AppOrchestrator::getInstance().getForegroundApp();
+    if (app == "-" || app.empty() || halfOpen) crosspad_gui::mode_overlay_go_home();
+    if (app == "-" || app.empty() || (!strcasecmp(cur.c_str(), app.c_str()) && !rebuild)) return;
+    for (const auto& a : crosspad_gui::AppOrchestrator::getInstance().getApps()) {
+        if (!a || strcasecmp(a->getName(), app.c_str()) != 0) continue;
+        printf("[twin] following the board into %s\n", a->getName());
+        crosspad_gui::mode_overlay_open_app(a->getName());
         return;
     }
-    if (!strcasecmp(cur.c_str(), app.c_str()) && !rebuild) return;
-    crosspad_gui::ILvglApp* want = nullptr;
-    for (const auto& a : orch.getApps())
-        if (a && !strcasecmp(a->getName(), app.c_str())) want = a.get();
-    if (!want) { printf("[twin] no app '%s' here\n", app.c_str()); return; }
-    printf("[twin] following the board into %s\n", want->getName());
-    if (open || rebuild) crosspad_app_go_home();
-    crosspad_gui::AppOrchestrator::onAppSelected(want, crosspad_app_container());
+    printf("[twin] no app '%s' here\n", app.c_str());
 }
 
 std::string appName() {

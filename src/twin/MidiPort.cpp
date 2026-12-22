@@ -77,7 +77,8 @@ std::unique_ptr<Port> openMidiPort(const std::string& match, Port::Receive recei
         auto p = std::make_unique<MidiPort>(match, std::move(receive));
         if (p->open()) return p;
     } catch (RtMidiError& e) {
-        printf("[follow] MIDI: %s\n", e.what());
+        static std::string said;                      // asked every second: once is enough
+        if (said != e.what()) printf("[follow] MIDI: %s\n", (said = e.what()).c_str());
     }
     return nullptr;
 }

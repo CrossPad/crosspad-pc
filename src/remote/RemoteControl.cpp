@@ -81,6 +81,7 @@
 #define REMOTE_HAS_SMPL 1
 #endif
 #include "crosspad-gui/components/power_gesture.h"
+#include "crosspad-gui/twin/twin_mirror.h"
 #include "crosspad-gui/components/status_bar.h"
 #include "crosspad-gui/components/touch_gesture.h"
 #include "crosspad-gui/components/transport_bar.h"
@@ -783,6 +784,7 @@ static std::string handle_top_bar() {
  * these verbs exercise exactly the code the hardware button reaches — the
  * device-side equivalent is the CDC verb PWR_GESTURE CLICK|HOLD. */
 static std::string handle_power_click() {
+    twin_mirror_power(false);
     const crosspad_gui::BackResult r = crosspad_gui::powerBack();
     return "{" + json_bool("ok", true) + "," +
            json_string("gesture", "click") + "," +
@@ -790,6 +792,7 @@ static std::string handle_power_click() {
 }
 
 static std::string handle_power_hold() {
+    twin_mirror_power(true);
     const bool acted = crosspad_gui::powerToggleQuickSettings();
     return "{" + json_bool("ok", true) + "," +
            json_string("gesture", "hold") + "," +

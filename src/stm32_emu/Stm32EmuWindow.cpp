@@ -297,7 +297,7 @@ void Stm32EmuWindow::handleEncoderWheel(int dy)
 {
     front_.handleWheelDelta(dy);
 
-    /* LVGL's SDL mousewheel indev is the encoder, and it already saw this event
+    /* The encoder's indev (hal.c) already saw this event
      * — moving focus inside whatever group crosspad-gui handed it. Scrolling on
      * top of that would move two things at once, so the old scroll fallback now
      * only runs for screens that never built a group. */
