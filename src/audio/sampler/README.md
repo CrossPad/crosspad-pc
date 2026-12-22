@@ -119,8 +119,7 @@ finds the board's port.
 Four things to know when driving the simulator:
 
 - **One simulator per port.** A second instance on a port that is taken prints
-  "Failed to bind port" and keeps running headless. `pkill -x CrossPad` does
-  not find it — the process `comm` is `Scheduler`, so match on the path.
+  "NO CONTROL PORT" and keeps running, but cannot be driven.
 - **One client at a time.** `handle_client()` runs inline in the accept loop,
   so the MCP daemon's persistent connection locks every other client out.
 - **A press and a release in the same tick are invisible** to LVGL's indev

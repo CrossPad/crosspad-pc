@@ -8,7 +8,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-CrossPad PC — a desktop simulator for the CrossPad embedded device. Runs the same LVGL GUI + crosspad-core/crosspad-gui libraries on desktop via SDL2 and FreeRTOS, with MIDI I/O (RtMidi), BLE MIDI (SimpleBLE), audio in/out (RtAudio; PipeWire virtual sinks on Linux, see `docs/virtual-audio.md`), and an STM32 hardware emulator window (4x4 pad grid, rotary encoder, power button). Used for rapid development before deploying to the ESP32-S3 board (firmware: [platform-idf](https://github.com/CrossPad/platform-idf)). What differs from the board: [Platform parity](https://crosspad.app/docs/concepts/platform-parity/).
+CrossPad PC — a desktop simulator for the CrossPad embedded device. Runs the same LVGL GUI + crosspad-core/crosspad-gui libraries on desktop via SDL2, with MIDI I/O (RtMidi), BLE MIDI (SimpleBLE), audio in/out (RtAudio; PipeWire virtual sinks on Linux, see `docs/virtual-audio.md`), and an STM32 hardware emulator window (4x4 pad grid, rotary encoder, power button). Used for rapid development before deploying to the ESP32-S3 board (firmware: [platform-idf](https://github.com/CrossPad/platform-idf)). What differs from the board: [Platform parity](https://crosspad.app/docs/concepts/platform-parity/).
 
 ## Docs
 
@@ -34,8 +34,6 @@ Day to day: `cmake --preset linux-debug && cmake --build --preset linux-debug` (
 - `ctest -LE gui` skips the tests that need a display (`gui_integration`, and `gui_audio_citest`, which is also labelled `flaky`); `ctest -L gui -LE flaky` runs the stable GUI ones: `gui_integration` and `gui_encoder_walk` (a minute).
 
 ### CMake Options
-
-FreeRTOS is always on (there is no `USE_FREERTOS` option any more).
 
 | Option | Default | Description |
 |---|---|---|
@@ -68,8 +66,8 @@ emulator), board-data and test tools, the build wrapper and the docs live in
 which has this repository as a submodule; it sets `CROSSPAD_WEB_OUT` (where the
 build goes) and `CROSSPAD_WEB_ASSETS` (a board's mirrored assets partition).
 Browser-only code here is `src/wasm/` (bridge over `src/twin/Lockstep.cpp`, Web MIDI/Audio/Serial, the
-board's data and `src/wasm/board/` headers for its Settings/Firmware apps) and
-`src/freertos/wasm/` (tasks as fibers). `--lcd` (any build) makes the display
+board's data and `src/wasm/board/` headers for its Settings/Firmware apps,
+threads as fibers, `fibers.cpp`). `--lcd` (any build) makes the display
 the LCD alone.
 
 ### Fullscreen (`--fullscreen`, not in the browser build)
@@ -169,7 +167,7 @@ library is checked by. Tests: `ctest -R runtime`.
 
 ### Compile Defines
 
-The `CrossPad` target gets: `PLATFORM_PC=1`, `USE_LVGL=1`, `USE_FREERTOS=1`, `CP_LCD_HOR_RES=320`, `CP_LCD_VER_RES=240`, `CROSSPAD_REGISTER_APP_NAMED_FUNCTIONS=1`, `CROSSPAD_MAX_APPS=64`, the build's `CROSSPAD_CORE_REV` / `CROSSPAD_GUI_REV` / `CROSSPAD_PC_VERSION` and the kit's `CROSSPAD_FW_KIT_*` / `CROSSPAD_FW_STANDALONE_APP` / `CROSSPAD_FW_TOP_BAR`, plus `USE_MIDI=1`, `USE_AUDIO=1`, `USE_BLE=1`, `USE_VIRTUAL_AUDIO=1` when those options are ON, and `CROSSPAD_DEV_BUILD=1` when `BUILD_TESTING` is ON. On Linux and macOS `lv_async_call` is the simulator's (`GuiThread.cpp`; LVGL's is compiled as `lv_async_call_direct`).
+The `CrossPad` target gets: `PLATFORM_PC=1`, `USE_LVGL=1`, `CP_LCD_HOR_RES=320`, `CP_LCD_VER_RES=240`, `CROSSPAD_REGISTER_APP_NAMED_FUNCTIONS=1`, `CROSSPAD_MAX_APPS=64`, the build's `CROSSPAD_CORE_REV` / `CROSSPAD_GUI_REV` / `CROSSPAD_PC_VERSION` and the kit's `CROSSPAD_FW_KIT_*` / `CROSSPAD_FW_STANDALONE_APP` / `CROSSPAD_FW_TOP_BAR`, plus `USE_MIDI=1`, `USE_AUDIO=1`, `USE_BLE=1`, `USE_VIRTUAL_AUDIO=1` when those options are ON, and `CROSSPAD_DEV_BUILD=1` when `BUILD_TESTING` is ON. On Linux and macOS `lv_async_call` is the simulator's (`GuiThread.cpp`; LVGL's is compiled as `lv_async_call_direct`).
 
 ### Core / GUI version gate
 
@@ -179,7 +177,13 @@ The `CrossPad` target gets: `PLATFORM_PC=1`, `USE_LVGL=1`, `USE_FREERTOS=1`, `CP
 
 ### Entry Points & Init Flow
 
-`src/freertos_main.cpp` is the only entry point: `main()` handles `--versions`, then the firmware-slot arguments (`--fw-slot`, `--recovery`, and `--boot`, which starts the boot slot and ends there; § Firmware kits), installs the shutdown signal handlers, creates the LVGL task (priority 1) and starts the scheduler. The LVGL task opens the SDL window, calls `crosspad_app_init()` and runs the LVGL loop on `crosspad_app_tick()`, asleep between passes until LVGL's next timer (at most 5 ms, 10 ms at rest: the window's events are polled) or until `pc_gui::post()` or a control-port command wakes it; once that reports the boot finished (the launcher is built) it attaches the board's screen-wide swipes to the mouse and starts the remote control server (`remote::start`).
+`src/main.cpp` is the only entry point: `main()` handles `--versions`, then the firmware-slot arguments (`--fw-slot`, `--recovery`, and `--boot`, which starts the boot slot and ends there; § Firmware kits), installs the shutdown signal handlers and becomes the LVGL thread (the process's first, as Cocoa wants it): it opens the SDL window, calls `crosspad_app_init()` and runs the LVGL loop on `crosspad_app_tick()`, asleep between passes until LVGL's next timer (at most 5 ms, 10 ms at rest: the window's events are polled) or until `pc_gui::post()` or a control-port command wakes it; once that reports the boot finished (the launcher is built) it attaches the board's screen-wide swipes to the mouse and starts the remote control server (`remote::start`).
+
+Every way out -- the window's close, Power off, SIGINT/SIGTERM, a restart into another slot -- is `crosspad_app_quit()`, from any thread: the loop ends, `main()` ends and joins the tasks (`vTaskEndScheduler()`), runs `crosspad_app_shutdown()` (the default sink back, the virtual sinks gone) and ends the process without destructors, because a download or a device may still hold a thread.
+
+### Tasks
+
+Code shared with the board, and this repo's own workers, use FreeRTOS's API; `src/compat/freertos/` is the part of it in use, on `std::thread`. Tasks run in parallel, as on the board's two cores: state two of them touch needs a lock or an atomic. Stack size, priority and core are ignored. A long-lived worker is a task (`xTaskCreate`, waiting in `vTaskDelay()`, a queue or a semaphore), so it ends and is joined at the shutdown; ending it unwinds it out of that wait, so a destructor that waits on a semaphore has to be `noexcept(false)`. A call that isn't there is added to those two files. ThreadSanitizer finds what is shared without a lock: `-DCMAKE_C_FLAGS=-fsanitize=thread -DCMAKE_CXX_FLAGS=-fsanitize=thread` in a build directory of its own, run under `setarch -R`.
 
 `crosspad_app_init()` in `src/crosspad_app.cpp` runs on the LVGL thread and hands the slow part to a worker:
 1. `pc_fw::boot()` — which firmware slot this binary is, and that firmware's own settings in place before they are read
@@ -194,13 +198,13 @@ The `CrossPad` target gets: `PLATFORM_PC=1`, `USE_LVGL=1`, `USE_FREERTOS=1`, `CP
 
 ```
 src/
-  freertos_main.cpp             — entry point (LVGL task + scheduler)
+  main.cpp                      — the command line, the window and LVGL's loop
   crosspad_app.cpp              — the boot, the launcher, the window's modes, the shutdown
   DevicePrefs.cpp               — device_preferences.json: one table of keys
   crosspad_deps.hpp             — required crosspad-core / crosspad-gui versions
   hal/hal.c                     — SDL2 HAL (display, mouse as the touch panel -- its own driver, so crosspad-gui's touch_gesture can wrap it --, keyboard)
   hal/encoder.cpp               — the encoder (wheel, middle button, control port), read on LVGL's timer like the board's, with its speed-up
-  freertos/                     — FreeRTOS port glue; posix/port.c is the POSIX port without ticks while every task waits
+  compat/                       — ESP-IDF's headers for the board's code; freertos/ is FreeRTOS's API on threads (§ Tasks)
   stm32_emu/                    — the default window: DeviceFront (a render of the device's front, `front/*.png`, with LEDs, pressed pads,
                                   knob and power button over it), jack panel (a cable per connected socket, an outline per
                                   empty one; click = device list; the second USB is in while on mains, I2C has nothing
@@ -223,7 +227,7 @@ src/
   pc_stubs/
     PcPlatformStubs.cpp         — PC impls: PcClock, PcLedStrip, PcKeyValueStore, PcGuiPlatform, etc.
     PcApp.hpp                   — the App class, which is crosspad-gui's App (AppBase)
-    FreeRtosEventBus.cpp        — the IEventBus
+    PcEventBus.cpp              — the IEventBus
     PcSubprocess.cpp            — child processes through posix_spawnp(), never fork() (a forked child of this many-threaded process could hang on an allocator lock)
     PcHttpClient.cpp            — HTTP for the App Store / updater
     pc_platform.h               — public API: pc_platform_init(), OUT2/input setters, LED readback, PC-only settings (update check, USB autoconnect, SD path)
@@ -232,7 +236,7 @@ src/
 lib/ml_synth/                   — vendored ML_SynthTools FM synth engine
 lib/crosspad-core/              — submodule: portable C++ library
 lib/crosspad-gui/               — submodule: shared LVGL UI components
-lvgl/, FreeRTOS/                — upstream submodules
+lvgl/                           — upstream submodule
 config/fw_kits/                 — firmware kits (§ Firmware kits)
 scripts/
   app_manager.py                — Python app manager (wrapper for crosspad-apps core)
@@ -253,7 +257,6 @@ docs/                           — design notes; instructions.md is the in-app 
 - **crosspad-core**: Portable C++ library — AppRegistry, IEventBus, PadManager, PadLedController, CrosspadSettings (IKeyValueStore), Stm32MessageHandler, platform interfaces (IClock, IMidiOutput, ILedStrip, IAudioOutput, ISynthEngine). Originally an ESP-IDF component; sources are auto-discovered (`file(GLOB_RECURSE)`) in CMakeLists.txt, minus `SyncEventBus` and `Stm32Manager`.
 - **crosspad-gui**: LVGL UI components — theme, styles, launcher, status bar, widgets (keypad buttons, spinbox, radial menu, VU meter, file explorer, DFU panel, modals/toasts). Originally an ESP-IDF component; `.cpp` and `.c` sources (fonts, icons) auto-discovered.
 - **lvgl**: LVGL v9.x graphics library
-- **FreeRTOS**: FreeRTOS Kernel (MSVC-MingW port on Windows, GCC POSIX on Linux/Mac)
 
 **Installable apps** (in `src/apps/crosspad-*/`, managed by app manager):
 
@@ -286,7 +289,7 @@ crosspad-core defines portable interfaces; this repo provides PC implementations
 | Interface | PC Implementation | Notes |
 |---|---|---|
 | `IClock` | `PcClock` (std::chrono) | |
-| `IEventBus` | `FreeRtosEventBus` (src/pc_stubs) | `post*()` queued to a dispatch task, `send*()` synchronous |
+| `IEventBus` | `PcEventBus` (src/pc_stubs) | `post*()` queued to a dispatch task, `send*()` synchronous |
 | `ILedStrip` | `PcLedStrip` | 16 virtual RGB pixels, readable via `pc_get_led_color()` |
 | `IMidiOutput` | core's `MidiInputHandler` → `PcMidi` / `PcBleMidi` | `MidiInputHandler` is what `setMidiOutput()` registers; it fans out to `PcMidi` (`setUsbOutput`) and `PcBleMidi` (`setBleOutput`) |
 | `IAudioOutput` | `PcAudioOutput` behind `PcAudioModule` | The module is registered with `getPlatformServices().setAudioModule()`; its output streams wrap `PcAudioOutput` (OUT1, OUT2). `setAudioOutput()` is not used on PC |
@@ -449,6 +452,5 @@ Used by the [crosspad-mcp](https://github.com/CrossPad/crosspad-mcp) simulator t
 - A screen that paints its state on a timer sets styles and texts with crosspad-gui's `design/cp_style.h`: LVGL redraws on every set, the same value too, and an idle screen then costs as much as a moving one.
 - A Debug build has LVGL's object, style and heap checks (`lv_conf.h`), a third of what the UI costs; a Release build does not. LVGL's demos, examples and ThorVG are not built.
 - Docs for where this goes: `docs/plugin-and-daw.md`.
-- FreeRTOS heap is 32 MB (`config/FreeRTOSConfig.h`). The MSVC-MingW port uses Windows threads under the hood.
 - FetchContent pulls ArduinoJson 7.3.0 (required by crosspad-core settings), RtMidi 6.0.0, RtAudio 6.0.0, SimpleBLE v0.7.3 with fmt 11.0.2 (when `USE_BLE`), and Catch2 v3.5.0 (tests).
 - Platform repos stay thin: logic that could run on another platform goes to crosspad-core, UI to crosspad-gui (https://crosspad.app/docs/concepts/where-code-belongs/, https://crosspad.app/docs/concepts/manifesto/).

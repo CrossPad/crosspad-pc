@@ -24,7 +24,7 @@ Sizes: S up to a day, M a few days, L weeks.
 
 | | Today | Matters for |
 |---|---|---|
-| FreeRTOS | Owns the process: `main()` ends in the scheduler, ticks are signals (POSIX). Used only as threads, queues, semaphores and notifications | plugin |
+| The end | The process ends without destructors: engines, LVGL and the threads that wait for a device or the network are the system's to clear. Tasks are joined (`vTaskEndScheduler()`) | plugin |
 | One of everything | `getPlatformServices()`, `getPadManager()`, `CrosspadSettings`, `getMixerEngine()`, `getSequencer()`, the file statics of `src/audio/sampler`, `src/song`, `src/sampletools`, the C globals of `lib/ml_synth`, LVGL | a second instance in one host |
 | Block size | Fixed at the start (`AudioModuleConfig::frameCount`), at least 128 | plugin, latency |
 | Sample rate | Fixed at the start; a change restarts the program | plugin |
@@ -43,9 +43,9 @@ Sizes: S up to a day, M a few days, L weeks.
 2. **Notes to the engine at their sample (M).** A lock-free queue of note events
    with a frame offset, read by `process()`; the PadManager hears of them
    afterwards, for the lights and the screen.
-3. **FreeRTOS's API on `std::thread` (M).** The calls used fit in one small file
-   beside `src/freertos/wasm`, which did the same with fibers. No scheduler, no
-   signals, no tick: `main()` is an ordinary one, on every system.
+3. **An end that leaves nothing (S-M).** The tasks end already, on threads that
+   are the process's own (`src/compat/freertos`). Left: the threads opened
+   beside them, and the statics in an order that can be destroyed.
 4. **A plugin with one instance (M, after 1-3).** A CLAP entry: `activate()`
    starts the engine at the host's rate, `process()` passes notes, transport and
    audio, the state is the song's folder packed. The window is SDL's, floating.

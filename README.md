@@ -59,7 +59,7 @@ needs firmware v1.1.1 or newer; REPS itself is shown from its version 0.2.0.
 
 GPL-3.0-or-later, see [LICENSE](LICENSE). Code from LVGL's `lv_port_pc_vscode` template is MIT
 ([LICENSES/MIT-lv_port_pc_vscode.txt](LICENSES/MIT-lv_port_pc_vscode.txt)); `lib/ml_synth/`
-(ML_SynthTools, Marcel Licence) is GPL-3.0-or-later. Submodules (LVGL, FreeRTOS, crosspad-core,
+(ML_SynthTools, Marcel Licence) is GPL-3.0-or-later. Submodules (LVGL, crosspad-core,
 crosspad-gui, the apps) and the libraries CMake fetches (RtMidi, RtAudio, ArduinoJson, SimpleBLE, fmt,
 Catch2) keep their own licenses; SimpleBLE is GPL-3.0, with a commercial license sold by its authors.
 

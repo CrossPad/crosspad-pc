@@ -1,8 +1,7 @@
 /**
  * @file test_subprocess.cpp
  * @brief pc_proc: argv/env built in the parent, waits, timeouts,
- *        no inherited descriptors. Runs inside the FreeRTOS test task, so the
- *        port's SIGALRM ticks land in every blocking call it makes.
+ *        no inherited descriptors.
  */
 
 #ifndef _WIN32
@@ -26,8 +25,7 @@ TEST_CASE("pc_proc::run captures stdout and the exit status", "[subprocess]") {
     CHECK(r.out == "hello");
 }
 
-TEST_CASE("pc_proc::run reads a long output through the scheduler's ticks", "[subprocess]") {
-    // A pause first, so the 1 kHz SIGALRM lands while the read is blocked.
+TEST_CASE("pc_proc::run reads a long output that is late to start", "[subprocess]") {
     const auto r = pc_proc::run({"sh", "-c", "sleep 0.2; head -c 200000 /dev/zero | tr '\\0' x"});
     REQUIRE(r.started);
     CHECK(r.exitCode == 0);

@@ -36,7 +36,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 USER_PORT = 19840
 GDB_BASE = ["gdb", "-batch", "-ex",
-            "handle SIGUSR1 SIGUSR2 SIGALRM SIG34 SIG35 SIG36 SIGPIPE nostop noprint pass"]
+            "handle SIGUSR1 SIGUSR2 SIG34 SIG35 SIG36 SIGPIPE nostop noprint pass"]
 
 
 def port_open(port):
