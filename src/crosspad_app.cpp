@@ -7,6 +7,9 @@
  */
 
 #include "crosspad_app.hpp"
+#ifndef __EMSCRIPTEN__
+#include "runtime/RuntimeApps.hpp"
+#endif
 
 #include <cstdio>
 #include <cctype>
@@ -1853,6 +1856,9 @@ static void boot_finish()
         extern void AppRegistry_InitAll();
         AppRegistry_InitAll();
     }
+#ifndef __EMSCRIPTEN__
+    pc_apps::start();
+#endif
     crosspad_gui::launcher_register_power_off();
 
     /* Styles, orchestrator, main screen */

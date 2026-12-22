@@ -1,0 +1,7 @@
+{
+  "id": "hello-native",
+  "name": "Hello Native",
+  "version": "1.0",
+  "type": "native",
+  "entry": "hello-native.so"
+}

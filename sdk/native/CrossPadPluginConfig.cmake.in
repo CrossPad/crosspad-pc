@@ -1,0 +1,30 @@
+# Native apps for this CrossPad (@CROSSPAD_PLUGIN_ABI@):
+#
+#   find_package(CrossPadPlugin REQUIRED)
+#   crosspad_add_app(my-app main.cpp)
+#
+# builds the app beside the manifest.json of the source folder into
+# <build>/my-app/, the folder for `CrossPad --install-app`. Pass
+# -DCrossPadPlugin_DIR=<CrossPad's build>/sdk, or the prefix the SDK is
+# installed under as CMAKE_PREFIX_PATH.
+set(_crosspad_sdk_includes "@_sdk_includes@")
+set(_crosspad_sdk_definitions "@_sdk_definitions@")
+
+function(crosspad_add_app name)
+    add_library(${name} MODULE ${ARGN})
+    set(app_dir "${CMAKE_CURRENT_BINARY_DIR}/${name}")
+    set_target_properties(${name} PROPERTIES PREFIX "" SUFFIX ".so" CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON
+                          LIBRARY_OUTPUT_DIRECTORY "${app_dir}")
+    # Default visibility on purpose: the singletons in CrossPad's headers have
+    # to be CrossPad's own, and hidden they would be copies.
+    target_include_directories(${name} SYSTEM PRIVATE ${_crosspad_sdk_includes})
+    target_compile_definitions(${name} PRIVATE ${_crosspad_sdk_definitions})
+    if(APPLE)
+        target_link_options(${name} PRIVATE "LINKER:-undefined,dynamic_lookup")   # CrossPad has the rest
+    endif()
+    file(MAKE_DIRECTORY "${app_dir}")
+    file(GLOB files CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/manifest.json" "${CMAKE_CURRENT_SOURCE_DIR}/*.png")
+    foreach(f ${files})
+        configure_file("${f}" "${app_dir}/" COPYONLY)
+    endforeach()
+endfunction()

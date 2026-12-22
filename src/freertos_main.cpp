@@ -25,6 +25,7 @@
 #endif
 #ifndef __EMSCRIPTEN__
 #include "fw/PcFirmware.hpp"
+#include "runtime/AppPackage.hpp"
 #endif
 #include "remote/RemoteControl.hpp"
 #include "crosspad-gui/components/touch_gesture.h"
@@ -190,6 +191,11 @@ int main(int argc, char** argv)
         printf("APPVER: end count=%zu\n", crosspad::appVersionCount());
         return 0;
     }
+
+#ifndef __EMSCRIPTEN__
+    const int appsDone = pc_apps::runCommandLine(argc, argv);
+    if (appsDone >= 0) return appsDone;
+#endif
 
     for (int i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--lcd") == 0) crosspad_app_set_lcd_only(true);

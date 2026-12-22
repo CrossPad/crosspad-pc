@@ -121,7 +121,7 @@ Result run(const std::vector<std::string>& argv, const Options& opt)
 {
     Result r;
     int pipefd[2] = {-1, -1};
-    if (opt.captureStdout && pipe2(pipefd, O_CLOEXEC) != 0) return r;
+    if (opt.captureStdout && !cloexecPipe(pipefd)) return r;
 
     posix_spawn_file_actions_t fa;
     posix_spawn_file_actions_init(&fa);
@@ -185,6 +185,37 @@ pid_t spawn(const std::vector<std::string>& argv, bool quiet, bool newSession)
     const pid_t pid = spawn_with(argv, child_env(Options{}), &fa, newSession);
     posix_spawn_file_actions_destroy(&fa);
     return pid;
+}
+
+pid_t spawnOn(int in, int out, const std::vector<std::string>& argv, const std::string& dir,
+              const Options& opt)
+{
+#ifdef __EMSCRIPTEN__
+    (void)in; (void)out; (void)argv; (void)dir; (void)opt;
+    return -1;
+#else
+    posix_spawn_file_actions_t fa;
+    posix_spawn_file_actions_init(&fa);
+    posix_spawn_file_actions_adddup2(&fa, in, STDIN_FILENO);
+    posix_spawn_file_actions_adddup2(&fa, out, STDOUT_FILENO);
+    posix_spawn_file_actions_adddup2(&fa, out, STDERR_FILENO);
+    posix_spawn_file_actions_addchdir_np(&fa, dir.c_str());
+    const pid_t pid = spawn_with(argv, child_env(opt), &fa, true);
+    posix_spawn_file_actions_destroy(&fa);
+    return pid;
+#endif
+}
+
+bool cloexecPipe(int fd[2])
+{
+#ifdef __APPLE__   // no pipe2(): a child started between the two calls keeps an end
+    if (pipe(fd) != 0) return false;
+    fcntl(fd[0], F_SETFD, FD_CLOEXEC);
+    fcntl(fd[1], F_SETFD, FD_CLOEXEC);
+    return true;
+#else
+    return pipe2(fd, O_CLOEXEC) == 0;
+#endif
 }
 
 } // namespace pc_proc
