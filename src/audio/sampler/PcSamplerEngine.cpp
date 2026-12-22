@@ -427,9 +427,9 @@ void swap_pad(const TakePadSpec& ps, uint8_t p, const TakeSpec* plan) {
     KitPad next;
     build_pad(ps.kitPath, ps.pad, ps.layers, p, s.headBytes, next);
     const KitPad old = s.kit.pad[p];
-    /* One copy: a note reading the pad meanwhile plays a sample of either
-     * kit, both loaded, and no old one goes back while a voice reads it. */
-    s.kit.pad[p] = next;
+    /* A note meanwhile plays the pad of either kit: both are loaded, and no
+     * old sample goes back while a voice reads it. */
+    s.node.engine.replacePad(s.kit, p, next, [] { vTaskDelay(1); });
 
     for (uint8_t i = 0; i < next.layerCount; ++i) {
         if (next.layers[i].slot < SampleStore::kMaxSlots) s.retired &= ~(1ull << next.layers[i].slot);

@@ -234,7 +234,9 @@ TEST_CASE("PcAudioModule: paced audio thread sustains nominal production rate",
     // Regression for the crackle bug: relative sleep_for pacing loses the
     // kernel wakeup overshoot every cycle (~5% deficit at 128/48000 on a
     // desktop scheduler), starving the RtAudio ring. Absolute-deadline pacing
-    // keeps long-run production exact; 3% tolerance absorbs CI jitter.
+    // keeps long-run production exact; 3% tolerance absorbs CI jitter. By the
+    // clock: a second's sleep takes longer on a shared machine (1.12 s on
+    // GitHub's macOS).
     TestablePcAudioModule m;
     CapturingInt16Stream s0, s1;
     m.s0 = &s0; m.s1 = &s1;
@@ -244,14 +246,16 @@ TEST_CASE("PcAudioModule: paced audio thread sustains nominal production rate",
     cfg.frameCount = 128;
     REQUIRE(m.setup(cfg));
 
+    const auto started = std::chrono::steady_clock::now();
     m.start();
     std::this_thread::sleep_for(std::chrono::milliseconds(1000));
     m.stop();
+    const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
 
-    const auto frames = static_cast<uint32_t>(s0.captured.size() / 2);
-    INFO("produced " << frames << " frames in ~1s (nominal 48000)");
-    REQUIRE(frames >= 46500);
-    REQUIRE(frames <= 53000);
+    const double frames = static_cast<double>(s0.captured.size() / 2);
+    INFO("produced " << frames << " frames in " << seconds << " s (nominal 48000 a second)");
+    REQUIRE(frames >= 48000 * seconds * 0.97);
+    REQUIRE(frames <= 48000 * seconds * 1.03);
 
     // The wall-clock frame count above masks small drifts with start/stop
     // window latency — the sharp oracle is the measured average loop period.
