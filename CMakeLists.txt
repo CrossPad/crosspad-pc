@@ -410,7 +410,7 @@ foreach(_name front pad_face pad_hot pad_glow knob knob_light
     list(APPEND EMU_FRONT_SOURCES "${_out}")
 endforeach()
 
-set(MAIN_SOURCES ${WIN_RESOURCES} src/hal/hal.c
+set(MAIN_SOURCES ${WIN_RESOURCES} src/hal/hal.c src/hal/encoder.cpp
     src/stm32_emu/Stm32EmuWindow.cpp
     src/stm32_emu/EmuJackPanel.cpp
     src/stm32_emu/DeviceFront.cpp

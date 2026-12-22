@@ -243,6 +243,15 @@ set_tests_properties(gui_integration PROPERTIES
     TIMEOUT 60
 )
 
+# Every control of the shared screens with the encoder alone (its docstring);
+# without --core, by hand, every app.
+find_package(Python3 COMPONENTS Interpreter)
+if(Python3_FOUND AND NOT WIN32)
+    add_test(NAME gui_encoder_walk COMMAND ${Python3_EXECUTABLE}
+        ${PROJECT_SOURCE_DIR}/scripts/encoder_walk.py --core --jobs 5 --binary $<TARGET_FILE:CrossPad>)
+    set_tests_properties(gui_encoder_walk PROPERTIES LABELS "gui" TIMEOUT 180)
+endif()
+
 add_test(NAME gui_audio_citest COMMAND gui_tests "[citest]")
 set_tests_properties(gui_audio_citest PROPERTIES
     LABELS "gui;flaky"

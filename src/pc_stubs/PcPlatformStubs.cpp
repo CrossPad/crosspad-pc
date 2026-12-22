@@ -756,8 +756,16 @@ std::string pc_platform_resolve_sdcard_path(const std::string& virtualPath) {
     const std::string root = pc_platform_get_sdcard_path();
     if (root.empty()) return virtualPath;
 
-    // Map "/crosspad/..." → "<sdcard_root>/crosspad/..."
-    if (virtualPath.size() >= 9 && virtualPath.compare(0, 9, "/crosspad") == 0) {
+    // The board's "/" is its card: "/crosspad/..." and whatever else is in
+    // the card's root are the card's here too, so that browsing up from a
+    // folder ends there and not in the computer's own root. A path that is
+    // already the computer's passes through.
+    if (virtualPath.empty() || virtualPath[0] != '/' || virtualPath.compare(0, root.size(), root) == 0) {
+        return virtualPath;
+    }
+    const std::string top = virtualPath.substr(0, virtualPath.find('/', 1));
+    std::error_code ec;
+    if (top == "/" || virtualPath.compare(0, 9, "/crosspad") == 0 || std::filesystem::exists(root + top, ec)) {
         return root + virtualPath;
     }
     return virtualPath;
