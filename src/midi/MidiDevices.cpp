@@ -6,163 +6,156 @@
 #include "MidiDevices.hpp"
 
 #include "DevicePrefs.hpp"
+#include "midi/PcMidi.hpp"
+#include "midi/PortChoice.hpp"
 #include "pc_stubs/GuiThread.hpp"
-#include "stm32_emu/Stm32EmuWindow.hpp"
+#ifdef USE_BLE
+#include "apps/settings/settings_app.h"
+#include "midi/PcBleMidi.hpp"
+#endif
 
+#include "crosspad/midi/MidiInputHandler.hpp"
 #include "crosspad/pad/PadManager.hpp"
+#include "crosspad/platform/PlatformServices.hpp"
 #include "crosspad/protocol/Stm32MessageHandler.hpp"
+#include "crosspad/settings/CrosspadSettings.hpp"
+#include "crosspad/status/CrosspadStatus.hpp"
 
-#include <algorithm>
-#include <cctype>
+#include <atomic>
 #include <cstdio>
-#include <thread>
-#include <vector>
+#include <mutex>
 
-static PcMidi midi;
-static Stm32EmuWindow* s_window = nullptr;
-static crosspad::Stm32MessageHandler* s_stm32 = nullptr;
+#ifdef USE_BLE
+PcBleMidi bleMidi;   // Settings talks to it too
+#endif
 
 namespace midi_devices {
 
-PcMidi& usb() { return midi; }
+static PcMidi            s_usb;
+static Controls          s_controls;
+static std::mutex        s_lock;             ///< which ports to open, and opening them
+static bool              s_unplugged[2];     ///< [isOut] "nothing" was picked in this run
+static std::atomic<bool> s_looking{false};
 
-/// Find port index by name substring (case-insensitive).
-int findMidiPortByName(const std::string& name, bool isOutput) {
-    if (name.empty()) return -1;
-
-    std::string lower = name;
-    std::transform(lower.begin(), lower.end(), lower.begin(), ::tolower);
-
-    // RtMidi throws when the system has no MIDI backend (no ALSA sequencer):
-    // then no port matches.
-    try {
-        if (isOutput) {
-            RtMidiOut probe;
-            for (unsigned int i = 0; i < probe.getPortCount(); i++) {
-                std::string pn = probe.getPortName(i);
-                std::string pnLower = pn;
-                std::transform(pnLower.begin(), pnLower.end(), pnLower.begin(), ::tolower);
-                if (pnLower.find(lower) != std::string::npos || lower.find(pnLower) != std::string::npos
-                    || pn == name) {
-                    return (int)i;
-                }
-            }
+/* RtMidi and SimpleBLE call from threads of their own; the pads, their LEDs
+ * and the event bus (a FreeRTOS queue) belong to the LVGL thread. */
+static void play(const char* from, uint8_t channel, uint8_t note, uint8_t velocity)
+{
+    printf("[%s IN] Note%s ch=%u note=%u vel=%u\n", from, velocity ? "On " : "Off", channel + 1, note, velocity);
+    pc_gui::post([=] {
+        auto& pads = crosspad::getPadManager();
+        const uint8_t pad = pads.getPadForMidiNote(note);
+        if (pad < 16) {
+            if (velocity) pads.handlePadPress(pad, velocity);
+            else          pads.handlePadRelease(pad);
         } else {
-            RtMidiIn probe;
-            for (unsigned int i = 0; i < probe.getPortCount(); i++) {
-                std::string pn = probe.getPortName(i);
-                std::string pnLower = pn;
-                std::transform(pnLower.begin(), pnLower.end(), pnLower.begin(), ::tolower);
-                if (pnLower.find(lower) != std::string::npos || lower.find(pnLower) != std::string::npos
-                    || pn == name) {
-                    return (int)i;
-                }
-            }
+            if (velocity) pads.handleMidiNoteOn(channel, note, velocity);
+            else          pads.handleMidiNoteOff(channel, note);
         }
-    } catch (const RtMidiError& e) {
-        printf("[MIDI] cannot list %s ports: %s\n", isOutput ? "output" : "input", e.what());
-    }
-    return -1;
+    });
 }
 
-void setup(Stm32EmuWindow& window, crosspad::Stm32MessageHandler& stm32)
+/// Look what ports there are and open the right ones; true when that changed
+/// which are open.
+static bool update()
 {
-    s_window = &window;
-    s_stm32 = &stm32;
-    // The handlers before the ports open: RtMidi's thread calls them from the
-    // first message on.
-    midi.setHandleNoteOn([](uint8_t channel, uint8_t note, uint8_t velocity) {
-        printf("[MIDI IN] NoteOn  ch=%u note=%u vel=%u\n", channel + 1, note, velocity);
-        struct D { uint8_t ch, note, vel; };
-        auto* d = new D{channel, note, velocity};
-        pc_gui::post([](void* ud) {
-            auto* n = static_cast<D*>(ud);
-            auto& pm = crosspad::getPadManager();
-            uint8_t padIdx = pm.getPadForMidiNote(n->note);
-            if (padIdx < 16) pm.handlePadPress(padIdx, n->vel);
-            else pm.handleMidiNoteOn(n->ch, n->note, n->vel);
-            delete n;
-        }, d);
-    });
-    midi.setHandleNoteOff([](uint8_t channel, uint8_t note, uint8_t velocity) {
-        printf("[MIDI IN] NoteOff ch=%u note=%u vel=%u\n", channel + 1, note, velocity);
-        struct D { uint8_t ch, note; };
-        auto* d = new D{channel, note};
-        pc_gui::post([](void* ud) {
-            auto* n = static_cast<D*>(ud);
-            auto& pm = crosspad::getPadManager();
-            uint8_t padIdx = pm.getPadForMidiNote(n->note);
-            if (padIdx < 16) pm.handlePadRelease(padIdx);
-            else pm.handleMidiNoteOff(n->ch, n->note);
-            delete n;
-        }, d);
-    });
-    /* Like the notes, on the LVGL thread: the encoder's state is what the
-     * emulator's timer draws and turns into LVGL key events, and a SysEx frame
-     * drives the PadManager, its LEDs and the event bus -- a FreeRTOS queue,
-     * which a thread outside the scheduler must not touch at all. */
-    midi.setHandleControlChange([](uint8_t channel, uint8_t cc, uint8_t value) {
+    std::lock_guard<std::mutex> lk(s_lock);
+    const DevicePreferences prefs = devicePrefs();
+    const auto outs = PcMidi::ports(true), ins = PcMidi::ports(false);
+    const int out = s_unplugged[true] ? -1 : choosePort(outs, prefs.midiOut);
+    const int in  = s_unplugged[false] ? -1 : choosePort(ins, prefs.midiIn);
+    if (s_usb.portName(true) == (out < 0 ? std::string{} : outs[out]) &&
+        s_usb.portName(false) == (in < 0 ? std::string{} : ins[in])) return false;
+    s_usb.begin(out, in);
+    return true;
+}
+
+void open(const Controls& controls)
+{
+    s_controls = controls;
+    // The handlers before the ports: RtMidi calls from the first message on.
+    s_usb.setHandleNoteOn([](uint8_t ch, uint8_t n, uint8_t vel) { play("MIDI", ch, n, vel); });
+    s_usb.setHandleNoteOff([](uint8_t ch, uint8_t n, uint8_t) { play("MIDI", ch, n, 0); });
+    s_usb.setHandleControlChange([](uint8_t channel, uint8_t cc, uint8_t value) {
         printf("[MIDI IN] CC      ch=%u cc=%u  val=%u\n", channel + 1, cc, value);
         if (channel != 0 || (cc != 1 && cc != 64)) return;
-        struct D { uint8_t cc, value; };
-        pc_gui::post([](void* ud) {
-            auto* d = static_cast<D*>(ud);
-            if (d->cc == 1) s_window->handleEncoderCC(d->value, 31, 18);
-            else            s_window->handleEncoderPress(d->value >= 64);
-            delete d;
-        }, new D{cc, value});
+        pc_gui::post([=] {
+            if (cc == 1) s_controls.encoderTurned(value);
+            else         s_controls.encoderPressed(value >= 64);
+        });
     });
-    midi.setHandleSystemExclusive([](uint8_t* data, unsigned size) {
-        auto* frame = new std::vector<uint8_t>(data, data + size);
-        pc_gui::post([](void* ud) {
-            auto* f = static_cast<std::vector<uint8_t>*>(ud);
-            s_stm32->handleMessage(f->data(), static_cast<unsigned>(f->size()));
-            delete f;
-        }, frame);
+    s_usb.setHandleSystemExclusive([](uint8_t* data, unsigned size) {
+        pc_gui::post([frame = std::vector<uint8_t>(data, data + size)]() mutable {
+            s_controls.sysEx->handleMessage(frame.data(), (unsigned)frame.size());
+        });
     });
+    update();
 }
 
-void open()
-{
-    int outPort = findMidiPortByName(s_devicePrefs.midiOut, true);
-    int inPort  = findMidiPortByName(s_devicePrefs.midiIn, false);
+crosspad::IMidiOutput& usbOut() { return s_usb; }
 
-    if (outPort >= 0 && inPort >= 0) {
-        midi.begin((unsigned)outPort, (unsigned)inPort);
-        midi.setAutoConnectKeyword("CrossPad");
-        printf("[MIDI] Connected from saved prefs: out=%d in=%d\n", outPort, inPort);
-    } else {
-        midi.beginAutoConnect("CrossPad");
-    }
-}
-
-void watch(EmuJackPanel& panel)
+void startWatch(void (*changed)())
 {
-    static EmuJackPanel* s_panel;
-    s_panel = &panel;
-    // Periodic MIDI reconnect check (3s).
-    // IMPORTANT: RtMidi port enumeration is BLOCKING (100-500ms on Windows).
-    // We only check connection state on the LVGL thread — the actual reconnect
-    // (with its blocking enumeration) runs on a background thread.
-    static std::atomic<bool> s_midiReconnecting{false};
+    static void (*s_changed)();
+    s_changed = changed;
     lv_timer_create([](lv_timer_t*) {
-        // Reconnect if output died, OR if we don't have a keyword match
-        // (a new CrossPad device may have appeared). reconnect() itself
-        // short-circuits if nothing changed, so this is cheap.
-        bool needsReconnect = !midi.isOutputOpen() || !midi.isKeywordConnected();
-        if (needsReconnect && !s_midiReconnecting.load()) {
-            s_midiReconnecting.store(true);
-            std::thread([]() {
-                midi.reconnect();
-                s_midiReconnecting.store(false);
-            }).detach();
-        }
-
-        // Update jack panel from current MIDI state (no enumeration — just read cached names)
-        auto& jp = *s_panel;
-        jp.setConnected(EmuJackPanel::MIDI_OUT, midi.isOutputOpen());
-        jp.setConnected(EmuJackPanel::MIDI_IN, midi.isInputOpen());
+        if (s_looking.exchange(true)) return;
+        pc_gui::background([] {
+            if (update()) pc_gui::post([] { s_changed(); });
+            s_looking = false;
+        });
     }, 3000, nullptr);
 }
+
+std::string openPort(bool isOut) { return s_usb.portName(isOut); }
+
+std::vector<std::string> list(bool isOut) { return PcMidi::ports(isOut); }
+
+void pick(bool isOut, const std::string& port)
+{
+    {
+        std::lock_guard<std::mutex> lk(s_lock);
+        s_unplugged[isOut] = port.empty();
+    }
+    setDevicePrefs([&](DevicePreferences& p) { (isOut ? p.midiOut : p.midiIn) = port; });
+    saveDevicePrefs();
+    update();
+}
+
+#ifdef USE_BLE
+void openBle(crosspad::MidiInputHandler& router)
+{
+    auto& wireless = crosspad::CrosspadSettings::getInstance()->wireless;
+    const uint8_t saved = devicePrefs().bleMode;
+    if (saved <= 1) wireless.bleMidiMode = saved;
+    bleMidi.setNoteOffset(wireless.bleMidiNoteOffset);
+    // What it hears of its own is filtered by PcBleMidi already.
+    bleMidi.setHandleNoteOn([](uint8_t ch, uint8_t n, uint8_t vel) {
+        ble_settings_log_midi_in(0x90 | ch, n, vel);
+        play("BLE", ch, n, vel);
+    });
+    bleMidi.setHandleNoteOff([](uint8_t ch, uint8_t n, uint8_t vel) {
+        ble_settings_log_midi_in(0x80 | ch, n, vel);
+        play("BLE", ch, n, 0);
+    });
+    bleMidi.setHandleControlChange([](uint8_t ch, uint8_t cc, uint8_t value) {
+        printf("[BLE IN] CC      ch=%u cc=%u  val=%u\n", ch + 1, cc, value);
+        ble_settings_log_midi_in(0xB0 | ch, cc, value);
+    });
+    bleMidi.begin(wireless.bleMidiMode == 0 ? crosspad::BleMidiMode::Host : crosspad::BleMidiMode::Server);
+    bleMidi.setOnConnectionChanged([](bool connected, const crosspad::BleMidiDevice& dev) {
+        printf("[BLE MIDI] %s: %s (%s)\n", connected ? "Connected" : "Disconnected", dev.name.c_str(),
+               dev.address.c_str());
+        pc_gui::post([connected, address = dev.address] {
+            if (auto* st = crosspad::getPlatformServices().status) st->bluetoothConnected = connected;
+            if (!connected) return;
+            setDevicePrefs([&](DevicePreferences& p) { p.bleDevice = address; });
+            saveDevicePrefs();
+        });
+    });
+    crosspad::getPlatformServices().setBleMidi(&bleMidi);
+    router.setBleOutput(&bleMidi);   // the pads' notes
+}
+#endif
 
 } // namespace midi_devices

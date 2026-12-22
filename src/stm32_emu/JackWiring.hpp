@@ -5,16 +5,12 @@
  */
 #pragma once
 
-class Stm32EmuWindow;
+class EmuJackPanel;
 
 namespace jack_wiring {
 
-/// List what the audio sockets offer. Blocks, so before start(), off the LVGL
-/// thread.
-void listAudioDevices();
-
 /// Show what is open, answer picks, follow what comes and goes, and feed the
 /// level meters. LVGL thread, once the devices are up.
-void start(Stm32EmuWindow& window);
+void start(EmuJackPanel& panel);
 
 } // namespace jack_wiring

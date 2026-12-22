@@ -39,27 +39,12 @@ public:
 
     // ── Lifecycle (Arduino-style) ────────────────────────────────────────
 
-    /**
-     * @brief Initialize MIDI. Lists available ports and opens specified indices.
-     * @param outPort Output port index (default 0 = first available)
-     * @param inPort  Input port index (default 0 = first available)
-     * @return true if at least one port was opened
-     */
-    bool begin(unsigned int outPort = 0, unsigned int inPort = 0);
+    /// The names of the computer's ports. Blocks (100-500 ms on Windows).
+    static std::vector<std::string> ports(bool isOut);
 
-    /**
-     * @brief Auto-connect to the first port whose name contains @p keyword
-     *        (case-insensitive). Falls back to port 0 if no match is found.
-     * @param keyword  Substring to search for in port names (e.g. "CrossPad")
-     * @return true if at least one port was opened
-     */
-    bool beginAutoConnect(const std::string& keyword = "CrossPad");
-
-    /**
-     * @brief Close all ports and try auto-connect again using the last keyword.
-     * @return true if at least one port was (re)opened
-     */
-    bool reconnect();
+    /// Open these ports in place of the open ones, -1 for none. True when one
+    /// is open.
+    bool begin(int outPort, int inPort);
 
     /// Close all ports and release resources
     void end();
@@ -85,31 +70,22 @@ public:
 
     // ── Port management ──────────────────────────────────────────────────
 
-    unsigned int getOutputPortCount() const;
-    unsigned int getInputPortCount() const;
-    std::string getOutputPortName(unsigned int index) const;
-    std::string getInputPortName(unsigned int index) const;
-
     bool isOutputOpen() const;
     bool isInputOpen() const;
 
-    /// Set the keyword used by reconnect() without triggering a connection.
-    void setAutoConnectKeyword(const std::string& keyword);
-
-    /// Returns true if the last beginAutoConnect() found a port matching the keyword.
-    bool isKeywordConnected() const;
+    /// The name of the open port, "" when none is.
+    std::string portName(bool isOut) const;
 
 private:
     std::unique_ptr<RtMidiOut> midiOut_;
     std::unique_ptr<RtMidiIn>  midiIn_;
 
-    /* Read on the LVGL thread (the reconnect timer, the jack panel) while the
-     * reconnect thread opens and closes the ports. */
+    /* Read on the LVGL thread (the reconnect timer, the jack panel) while
+     * another opens and closes the ports. */
     std::atomic<bool> outputOpen_{false};
     std::atomic<bool> inputOpen_{false};
 
-    std::string autoConnectKeyword_;
-    std::atomic<bool> autoConnectFound_{false};   // true when keyword match was found
+    int outPort_ = -1, inPort_ = -1;
 
     // Cached port lists — only log when devices change
     std::vector<std::string> lastOutputPorts_;
@@ -121,10 +97,7 @@ private:
     ControlChangeCallback ccCb_;
     SysExCallback         sysExCb_;
 
-    /* begin/end/reconnect and everything that reads the RtMidi objects: the
-     * reconnect timer runs reconnect() on a thread of its own, the jack panel
-     * begin() and end() and the port lists on the LVGL thread. The RtMidiOut
-     * one of them was using was the one the other had just freed. */
+    // begin(), end() and what reads the RtMidi objects: from several threads
     mutable std::recursive_mutex lifeMutex_;
 
     // midiOut_ and outputOpen_ between a send and the port being replaced;

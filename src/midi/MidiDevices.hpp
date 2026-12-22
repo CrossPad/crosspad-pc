@@ -1,32 +1,52 @@
 /**
  * @file MidiDevices.hpp
- * @brief The computer's MIDI ports: which are open, and what comes in on them.
+ * @brief The computer's MIDI ports and the Bluetooth one: which are open, and
+ *        where what comes in on them goes.
  */
 #pragma once
 
-#include "midi/PcMidi.hpp"
-
+#include <cstdint>
 #include <string>
+#include <vector>
 
-class EmuJackPanel;
-class Stm32EmuWindow;
-namespace crosspad { class Stm32MessageHandler; }
+namespace crosspad {
+class IMidiOutput;
+class MidiInputHandler;
+class Stm32MessageHandler;
+}
 
 namespace midi_devices {
 
-PcMidi& usb();
+/// What a CrossPad on USB sends besides notes. Called on the LVGL thread.
+struct Controls {
+    void (*encoderTurned)(uint8_t position);
+    void (*encoderPressed)(bool down);
+    crosspad::Stm32MessageHandler* sysEx;
+};
 
-/// Port index by name substring (case-insensitive); -1 when none matches.
-int findMidiPortByName(const std::string& name, bool isOutput);
+/// Open the saved ports, or the ones that call themselves CrossPad, or the
+/// first there are. Their notes go to the PadManager. Blocks.
+void open(const Controls& controls);
 
-/// Where notes, the encoder's CCs and SysEx go. Before open(): RtMidi's thread
-/// calls from the first message on.
-void setup(Stm32EmuWindow& window, crosspad::Stm32MessageHandler& stm32);
+/// Where the pads' notes go out.
+crosspad::IMidiOutput& usbOut();
 
-/// The saved ports, or the first that calls itself CrossPad. Blocks.
-void open();
+/// Every 3 s: open what came back or was plugged in; @p changed is told on the
+/// LVGL thread. From that thread.
+void startWatch(void (*changed)());
 
-/// Every 3 s: open again what is gone, show it on the panel. LVGL thread.
-void watch(EmuJackPanel& panel);
+/// The name of the open port, "" when none is.
+std::string openPort(bool isOut);
+/// The names of the ports there are. Blocks (100-500 ms on Windows).
+std::vector<std::string> list(bool isOut);
+/// Open the port of this name ("" = none) in place of the open one and save
+/// the pick. Blocks.
+void pick(bool isOut, const std::string& port);
+
+#ifdef USE_BLE
+/// Start the Bluetooth adapter in the saved mode, join it to @p router and
+/// take its notes. Blocks.
+void openBle(crosspad::MidiInputHandler& router);
+#endif
 
 } // namespace midi_devices

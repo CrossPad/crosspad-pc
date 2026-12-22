@@ -5,13 +5,12 @@
  *        from, and what happens when a device goes away.
  *
  * Nothing here knows of a window: a slot that changes is told to one listener.
- * Everything that opens a device or lists them blocks (100-500 ms), so never
- * on the LVGL thread.
+ * Everything that opens or lists devices blocks (100-500 ms): never on the
+ * LVGL thread.
  */
 #pragma once
 
 #include "audio/PcAudio.hpp"
-#include "audio/PcAudioInput.hpp"
 
 #include <cstdint>
 #include <string>
@@ -23,43 +22,43 @@ namespace audio_devices {
 
 constexpr int kSlots = 2;
 
-PcAudioOutput& outputOf(int slot);
-PcAudioInput&  inputOf(int slot);
+PcAudioOutput& output(int slot);
 
 /// Open the saved picks, or the defaults, for an engine at @p engineRate, and
-/// make CrossPad's virtual sinks.
+/// make CrossPad's virtual sinks. Once.
 void open(uint32_t engineRate);
 
 /// Mirror OUT 1/2 to the virtual source "CrossPad Out" (PipeWire).
-void startTap(crosspad_pc::PcAudioModule& module, uint32_t sampleRate);
+void startTap(crosspad_pc::PcAudioModule& module);
 
 /// Close everything and give the system its default sink back.
 void shutdown(crosspad_pc::PcAudioModule& module);
 
-/// The picks a slot offers, "(None)" first, listed anew.
-std::vector<std::string> refreshOutUiCache();
-std::vector<std::string> refreshInUiCache();
+/// What the slots offer, "(None)" first.
+struct Lists { std::vector<std::string> out, in; };
+Lists list();
 
-/// Open the pick of this label ("" = nothing) on a slot; true when the slot is
-/// connected afterwards, @p outLabel what it then plays or hears.
-bool appAudioOutSelect(int slot, const std::string& label, std::string& outLabel);
-bool appAudioInSelect(int slot, const std::string& label, std::string& outLabel);
+/// Open the pick a list calls @p label ("" = nothing) on a slot and save it.
+/// A pick that will not open is refused: an output goes back to what it
+/// played, so a bad pick never leaves it silent. True when the slot is
+/// connected afterwards; @p shown is what it then plays or hears.
+bool pick(bool isOut, int slot, const std::string& label, std::string& shown);
 /// The same by the position in the last list.
-bool appAudioOutSelectIdx(int slot, int uiIndex, std::string& outLabel);
-bool appAudioInSelectIdx(int slot, int uiIndex, std::string& outLabel);
+bool pickIndex(bool isOut, int slot, int index, std::string& shown);
 
 struct SlotView { bool connected; std::string label; };
-SlotView slotView(bool isOut, int slot);
+SlotView view(bool isOut, int slot);
 
-/// Told on any thread when a slot changes on its own.
-using SlotChanged = void (*)(bool isOut, int slot, bool connected, std::string label);
+/// Told, on any thread, what a slot plays or hears when that changes.
+using SlotChanged = void (*)(bool isOut, int slot, const SlotView& now);
 void setOnSlotChanged(SlotChanged cb);
 
-/// Every couple of seconds: reopen what died, go back to a pick that works again.
-void routeWatchStart();
+/// Every couple of seconds: open again what died, go back to a pick that works
+/// again.
+void startWatch();
 
-/// Called some 60 times a second: says when a ring between two clocks ran dry
-/// or overflowed.
-void checkHealth(crosspad_pc::PcAudioModule& module);
+/// Called now and then: says when a ring between two clocks ran dry or
+/// overflowed since the last time.
+void checkHealth(const crosspad_pc::PcAudioModule& module);
 
 } // namespace audio_devices

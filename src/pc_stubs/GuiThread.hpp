@@ -17,6 +17,8 @@
 
 #include "lvgl/lvgl.h"
 
+#include <functional>
+
 namespace pc_gui {
 
 /// The calling thread is the LVGL thread from now on. Once, on the LVGL
@@ -29,6 +31,13 @@ bool onGuiThread();
 /// Run @p cb(@p user) on the LVGL thread: lv_async_call() there, queued for
 /// the next runPosted() from anywhere else.
 void post(lv_async_cb_t cb, void* user);
+
+/// The same for a closure, with what it captured.
+void post(std::function<void()> fn);
+
+/// Run @p fn on a thread of its own: what blocks on a device or the network.
+/// The browser has no threads; there it runs at once.
+void background(std::function<void()> fn);
 
 /// The LVGL thread's loop, each pass: what the other threads posted, in order.
 void runPosted();

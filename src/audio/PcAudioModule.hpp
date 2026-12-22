@@ -114,6 +114,10 @@ public:
 
     bool isRunning() const { return running_.load(); }
 
+    /// Blocks the open outputs did not get in time so far. What was heard: a
+    /// late pass alone their rings cover.
+    unsigned missedBlocks() const;
+
 private:
     PcRtAudioOutputStream outputs_[NUM_OUTPUTS];
     AudioMixerEngine* mixer_ = nullptr;

@@ -62,6 +62,7 @@ set(CORE_TEST_SOURCES
     ${PROJECT_SOURCE_DIR}/lib/crosspad-core/src/control/PitchedStatus.cpp
     ${PROJECT_SOURCE_DIR}/lib/crosspad-core/src/control/WaveStatus.cpp
     ${PROJECT_SOURCE_DIR}/src/remote/ControlJson.cpp
+    ${PROJECT_SOURCE_DIR}/src/DevicePrefs.cpp
 
     # The sampler's waveform cache and loader (test_waveform_loader)
     ${PROJECT_SOURCE_DIR}/src/apps/crosspad-sampler/src/SamplerPlatformCallbacks.cpp
@@ -97,6 +98,7 @@ set(TEST_SOURCES
     test_settings.cpp
     test_e2e_scenarios.cpp
     test_control_json.cpp
+    test_device_choice.cpp
     test_waveform_loader.cpp
 )
 

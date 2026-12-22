@@ -502,7 +502,6 @@ static PadAnimator      s_padAnimator;
 static PadManager       s_padManager;
 
 // PC-specific: dual audio outputs/inputs (managed by crosspad_app.cpp mixer)
-static IAudioOutput* s_audioOutput2 = nullptr;
 static IAudioInput*  s_audioInputs[2] = { nullptr, nullptr };
 
 static bool s_initialized = false;
@@ -638,10 +637,6 @@ extern "C" void pc_platform_init() {
 // =============================================================================
 // PC-specific device management (dual outputs/inputs not in PlatformServices)
 // =============================================================================
-
-void pc_platform_set_audio_output_2(IAudioOutput* audio) {
-    s_audioOutput2 = audio;
-}
 
 void pc_platform_set_audio_input(int index, IAudioInput* input) {
     if (index >= 0 && index < 2) {

@@ -7,99 +7,65 @@
  */
 
 #include "crosspad_app.hpp"
+
 #include "DevicePrefs.hpp"
-
-#include <cstdio>
-#include <cctype>
-#include <cstring>
-#include <cmath>
-#include <cstdlib>
-#include <vector>
-#include <atomic>
-#include <thread>
-#include <mutex>
-#include <set>
-#include <sstream>
-#include <algorithm>
-#include <chrono>
-#include <fstream>
-#include <filesystem>
-#include <string>
-
-#include "lvgl/lvgl.h"
-
-#include "pc_stubs/pc_platform.h"
-#include "pc_stubs/PcApp.hpp"
+#include "hal/hal.h"
 #include "pc_stubs/GuiThread.hpp"
-#include "updater/PcUpdater.hpp"
-
-// crosspad-core
-#include "crosspad/app/AppRegistry.hpp"
-#include "crosspad/control/AppName.hpp"
-#include "crosspad/pad/PadManager.hpp"
-#include "crosspad/platform/PlatformServices.hpp"
-#include "crosspad/platform/PlatformCapabilities.hpp"
-
-// STM32 hardware emulator window
+#include "pc_stubs/PcApp.hpp"
+#include "pc_stubs/pc_platform.h"
 #include "stm32_emu/JackWiring.hpp"
 #include "stm32_emu/Stm32EmuWindow.hpp"
-#include "remote/RemoteControl.hpp"
-
-// crosspad-gui
-#include "crosspad-gui/theme/crosspad_theme.h"
-#include "crosspad-gui/styles/styles.h"
-#include "crosspad-gui/components/status_bar.h"
-#include "crosspad-gui/components/app_launcher.h"
-#include "crosspad-gui/components/main_screen.h"
-#include "crosspad-gui/components/app_orchestrator.h"
-#include "crosspad-gui/platform/IGuiPlatform.h"
-#include "crosspad-gui/components/volume_overlay.h"
-#include "crosspad-gui/components/ui_toast.h"
-#include "hal/hal.h"
-#include "crosspad-gui/components/power_gesture.h"
-#include "crosspad-gui/fw/IFwViewService.h"
+#include "uart/PcUart.hpp"
+#include "updater/PcUpdater.hpp"
 #ifdef __EMSCRIPTEN__
 void fw_view_service_install(void);   // the board's (platform-idf main/fw_view_service.cpp)
 #else
 #include "fw/PcFirmware.hpp"
 #include "fw/PcFwViewService.hpp"
 #endif
-#include "crosspad-gui/components/boot_splash.h"
-
-#ifdef USE_MIDI
-#include "midi/MidiDevices.hpp"
-#include "crosspad/protocol/Stm32MessageHandler.hpp"
-#include "crosspad/status/CrosspadStatus.hpp"
-#endif
-
-#include "crosspad/midi/MidiInputHandler.hpp"
-
-#ifdef USE_BLE
-#include "midi/PcBleMidi.hpp"
-#include "apps/settings/settings_app.h"
-#endif
-
 #ifdef USE_AUDIO
 #include "audio/AudioDevices.hpp"
 #include "audio/AudioEngine.hpp"
-#include "InstanceEnv.hpp"
 #include "audio/sampler/PcSamplerPort.hpp"
-#include <crosspad-sampler/logic/kit_gate.hpp>
-#include "crosspad-gui/components/vu_meter.h"
-#include "crosspad/audio/PeakMeter.hpp"
-#if __has_include("crosspad-mixer/AudioMixerEngine.hpp")
 #include "song/PcSongSounds.hpp"
-#define HAS_MIXER 1
+#include <crosspad-sampler/logic/kit_gate.hpp>
 #endif
-#include <RtAudio.h>
+#if defined(USE_MIDI) || defined(USE_BLE)
+#include "midi/MidiDevices.hpp"
 #endif
 
-#include "uart/PcUart.hpp"
-#include <ArduinoJson.h>
+#include "crosspad-gui/components/app_launcher.h"
+#include "crosspad-gui/components/app_orchestrator.h"
+#include "crosspad-gui/components/boot_splash.h"
+#include "crosspad-gui/components/main_screen.h"
+#include "crosspad-gui/components/power_gesture.h"
+#include "crosspad-gui/components/status_bar.h"
+#include "crosspad-gui/components/ui_toast.h"
+#include "crosspad-gui/components/volume_overlay.h"
+#include "crosspad-gui/fw/IFwViewService.h"
+#include "crosspad-gui/platform/IGuiPlatform.h"
+#include "crosspad-gui/styles/styles.h"
+#include "crosspad-gui/theme/crosspad_theme.h"
+#include "crosspad/app/AppRegistry.hpp"
+#include "crosspad/control/AppName.hpp"
+#include "crosspad/midi/MidiInputHandler.hpp"
+#include "crosspad/pad/PadManager.hpp"
+#include "crosspad/platform/PlatformServices.hpp"
+#include "crosspad/protocol/Stm32MessageHandler.hpp"
+#include "crosspad/settings/CrosspadSettings.hpp"
+#include "crosspad/status/CrosspadStatus.hpp"
 
 #include "FreeRTOS.h"
 #include "semphr.h"
 #include "task.h"
+
+#include <atomic>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <string>
+#include <vector>
 
 /* ── Constants ────────────────────────────────────────────────────────── */
 
@@ -144,16 +110,6 @@ MidiInputHandler& getMidiInputHandler() { return s_midiHandler; }
 #ifdef USE_MIDI
 static crosspad::Stm32MessageHandler stm32Handler;
 extern CrosspadStatus status;
-#endif
-
-#ifdef USE_BLE
-PcBleMidi bleMidi;
-#endif
-
-#ifdef USE_AUDIO
-#ifdef USE_VIRTUAL_AUDIO
-static std::atomic<bool> s_shutdownRan{false};
-#endif
 #endif
 
 /* ── Virtual USB/UART ─────────────────────────────────────────────────── */
@@ -336,132 +292,37 @@ static void boot_splash_begin()
 static void boot_devices()
 {
 #ifdef USE_MIDI
-    midi_devices::setup(stm32Emu, stm32Handler);
-    { BootUnlocked unlocked; midi_devices::open(); }
-    s_midiHandler.setUsbOutput(&midi_devices::usb());
-#endif
-
-#ifdef USE_BLE
-    // ── BLE MIDI — same pattern as USB MIDI ──
     {
-        auto* settings = crosspad::CrosspadSettings::getInstance();
-        // Use saved mode from device prefs if available
-        if (s_devicePrefs.bleMode <= 1) {
-            settings->wireless.bleMidiMode = s_devicePrefs.bleMode;
-        }
-        auto mode = settings->wireless.bleMidiMode == 0
-            ? crosspad::BleMidiMode::Host : crosspad::BleMidiMode::Server;
-
-        bleMidi.setNoteOffset(settings->wireless.bleMidiNoteOffset);
-        {
-            BootUnlocked unlocked;
-            bleMidi.begin(mode);
-        }
-
-        // Wire into routing system
-        crosspad::getPlatformServices().setBleMidi(&bleMidi);
-        s_midiHandler.setBleOutput(&bleMidi);  // Route pad output to BLE
-
-        // Input callbacks — dispatch to LVGL thread via pc_gui::post().
-        // RtMidi callbacks run on a separate thread, but PadManager/LED updates
-        // touch LVGL which is NOT thread-safe. Must dispatch to the LVGL task.
-        // Echo is already filtered by PcBleMidi's anti-loopback ring buffer.
-        bleMidi.setHandleNoteOn([](uint8_t channel, uint8_t note, uint8_t velocity) {
-            printf("[BLE IN] NoteOn  ch=%u note=%u vel=%u\n", channel + 1, note, velocity);
-            ble_settings_log_midi_in(0x90 | channel, note, velocity);
-
-            struct NoteData { uint8_t ch; uint8_t note; uint8_t vel; };
-            auto* d = new NoteData{channel, note, velocity};
-            pc_gui::post([](void* ud) {
-                auto* n = static_cast<NoteData*>(ud);
-                auto& pm = crosspad::getPadManager();
-                uint8_t padIdx = pm.getPadForMidiNote(n->note);
-                if (padIdx < 16)
-                    pm.handlePadPress(padIdx, n->vel);
-                else
-                    pm.handleMidiNoteOn(n->ch, n->note, n->vel);
-                delete n;
-            }, d);
-        });
-        bleMidi.setHandleNoteOff([](uint8_t channel, uint8_t note, uint8_t velocity) {
-            printf("[BLE IN] NoteOff ch=%u note=%u vel=%u\n", channel + 1, note, velocity);
-            ble_settings_log_midi_in(0x80 | channel, note, velocity);
-
-            struct NoteData { uint8_t ch; uint8_t note; };
-            auto* d = new NoteData{channel, note};
-            pc_gui::post([](void* ud) {
-                auto* n = static_cast<NoteData*>(ud);
-                auto& pm = crosspad::getPadManager();
-                uint8_t padIdx = pm.getPadForMidiNote(n->note);
-                if (padIdx < 16)
-                    pm.handlePadRelease(padIdx);
-                else
-                    pm.handleMidiNoteOff(n->ch, n->note);
-                delete n;
-            }, d);
-        });
-        bleMidi.setHandleControlChange([](uint8_t channel, uint8_t cc, uint8_t value) {
-            printf("[BLE IN] CC      ch=%u cc=%u  val=%u\n", channel + 1, cc, value);
-            ble_settings_log_midi_in(0xB0 | channel, cc, value);
-        });
-
-        // Connection state → status bar bluetooth icon + persist device address
-        // On SimpleBLE's thread; the status bar reads the flag on the LVGL
-        // thread, and the preferences are written from there too.
-        bleMidi.setOnConnectionChanged([](bool connected, const crosspad::BleMidiDevice& dev) {
-            printf("[BLE MIDI] %s: %s (%s)\n",
-                   connected ? "Connected" : "Disconnected",
-                   dev.name.c_str(), dev.address.c_str());
-            struct D { bool connected; std::string address; };
-            pc_gui::post([](void* ud) {
-                auto* d = static_cast<D*>(ud);
-                auto* st = crosspad::getPlatformServices().status;
-                if (st) st->bluetoothConnected = d->connected;
-                if (d->connected) {
-                    setDevicePrefs([&](DevicePreferences& p) { p.bleDevice = d->address; });
-                    saveDevicePrefs();
-                }
-                delete d;
-            }, new D{connected, dev.address});
-        });
+        BootUnlocked unlocked;
+        midi_devices::open({[](uint8_t position) { stm32Emu.handleEncoderCC(position, 31, 18); },
+                            [](bool down) { stm32Emu.handleEncoderPress(down); }, &stm32Handler});
+    }
+    s_midiHandler.setUsbOutput(&midi_devices::usbOut());
+#endif
+#ifdef USE_BLE
+    {
+        BootUnlocked unlocked;
+        midi_devices::openBle(s_midiHandler);
     }
 #endif
-
 #ifdef USE_AUDIO
-    // ── Audio OUT1/OUT2: the saved pick, or the default ──
-    //
-    // The preferences hold the pick: a sink (audioOutNPa, the stream created
-    // on it), an RtAudio device by name, or nothing (the default). An output
-    // that would follow a default that is, or is about to be, CrossPad's own
-    // goes to a named real sink instead (openOutput). A fallback is not
-    // written back, so the pick returns once it works again (the route watch).
     // One engine rate, whatever the devices run at: the setting the board has
     // for it. Each device and virtual sink converts at its own edge.
 #ifdef __EMSCRIPTEN__
-    const uint32_t engineRate = 48000;   // the page's AudioContext
+    const uint32_t rate = 48000;   // the page's AudioContext
 #else
-    auto* rateSettings = crosspad::CrosspadSettings::getInstance();
-    const uint32_t wantedRate = rateSettings ? rateSettings->audioEngine.sampleRate : 0;
-    const uint32_t engineRate = crosspad::AudioEngineSettings::isValidSampleRate(wantedRate) ? wantedRate : 48000;
+    const uint32_t wanted = crosspad::CrosspadSettings::getInstance()->audioEngine.sampleRate;
+    const uint32_t rate = crosspad::AudioEngineSettings::isValidSampleRate(wanted) ? wanted : 48000;
 #endif
-    { BootUnlocked unlocked; audio_devices::open(engineRate); }
-
-    audio_engine::module().setOutputDevice(0, &audio_devices::outputOf(0));
-    audio_engine::module().setOutputDevice(1, &audio_devices::outputOf(1));
-    audio_engine::start(engineRate, kit_gate_host());
-
-    { BootUnlocked unlocked; audio_devices::startTap(audio_engine::module(), engineRate); }
-
-    // Save preferences now that we know actual connected device names
-    saveDevicePrefs();
-
-    // What the jack panel's dropdowns offer: an enumeration that opens every
-    // device, so here rather than on the LVGL thread. CROSSPAD_AUDIO=off opens
-    // none, so it offers none.
-    if (crosspad_pc::instance::audioEnabled()) {
-        BootUnlocked unlocked;
-        jack_wiring::listAudioDevices();
-    }
+    { BootUnlocked unlocked; audio_devices::open(rate); }
+    auto& module = audio_engine::module();
+    for (int slot = 0; slot < audio_devices::kSlots; ++slot)
+        module.setOutputDevice(slot, &audio_devices::output(slot));
+    audio_engine::start(rate, kit_gate_host());
+    { BootUnlocked unlocked; audio_devices::startTap(module); }
+#ifndef __EMSCRIPTEN__
+    audio_devices::startWatch();
+#endif
 #endif
 }
 
@@ -482,10 +343,6 @@ static void boot_devices_task(void*)
 /// The rest of the boot, on the LVGL thread once the devices are up.
 static void boot_finish()
 {
-#ifdef USE_MIDI
-    midi_devices::watch(stm32Emu.getJackPanel());
-#endif
-
     /* Register all apps (auto-generated by cmake/generate_registry.cmake) */
     {
         extern void AppRegistry_InitAll();
@@ -497,7 +354,7 @@ static void boot_finish()
     initStyles();
     InitializeOrchestrator();
     crosspad_gui::AppOrchestrator::getInstance().populateApps(app_c);
-#ifdef HAS_MIXER
+#ifdef USE_AUDIO
     // The open song's kit and instrument, now that the orchestrator can say
     // which app is in front.
     crosspad_pc::song_sounds_start();
@@ -535,16 +392,16 @@ static void boot_finish()
 #else
     if (pc_platform_get_auto_check_updates()) {
 #endif
-        std::thread([]() {
+        pc_gui::background([] {
             PcUpdater updater;
             auto info = updater.checkForUpdate();
             pc_updater_set_cached_check_result(info);
             if (info.updateAvailable)
                 printf("[Updater] Update available: v%s\n", info.latestVersion.c_str());
-        }).detach();
+        });
     }
 
-    jack_wiring::start(stm32Emu);
+    jack_wiring::start(stm32Emu.getJackPanel());
 
     printf("[CrossPad] App init complete\n");
 }
@@ -778,18 +635,6 @@ void crosspad_app_update_pad_icon()
     }
 }
 
-/* ── Audio device accessors & global mixer ────────────────────────────── */
-
-#ifdef USE_AUDIO
-PcAudioOutput* pc_platform_get_audio_output(int index)
-{
-    return index == 0 || index == 1 ? &audio_devices::outputOf(index) : nullptr;
-}
-
-#else
-PcAudioOutput* pc_platform_get_audio_output(int /*index*/) { return nullptr; }
-#endif
-
 /* ── UART accessor ────────────────────────────────────────────────────── */
 
 PcUart& pc_platform_get_uart() { return pcUart; }
@@ -798,9 +643,8 @@ PcUart& pc_platform_get_uart() { return pcUart; }
 
 void crosspad_app_shutdown()
 {
-#if defined(USE_AUDIO) && defined(USE_VIRTUAL_AUDIO)
-    bool expected = false;
-    if (!s_shutdownRan.compare_exchange_strong(expected, true)) return;
-    audio_devices::shutdown(audio_engine::module());
+#ifdef USE_AUDIO
+    static std::atomic<bool> s_ran{false};
+    if (!s_ran.exchange(true)) audio_devices::shutdown(audio_engine::module());
 #endif
 }

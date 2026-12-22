@@ -9,6 +9,7 @@
 #endif
 
 #include <atomic>
+#include <memory>
 #include <mutex>
 #include <thread>
 #include <utility>
@@ -74,6 +75,23 @@ void post(lv_async_cb_t cb, void* user)
         s_posted.push_back({cb, user});
     }
     wake();
+}
+
+void post(std::function<void()> fn)
+{
+    post([](void* user) {
+        std::unique_ptr<std::function<void()>> f(static_cast<std::function<void()>*>(user));
+        (*f)();
+    }, new std::function<void()>(std::move(fn)));
+}
+
+void background(std::function<void()> fn)
+{
+#ifdef __EMSCRIPTEN__
+    fn();
+#else
+    std::thread(std::move(fn)).detach();
+#endif
 }
 
 void wake()

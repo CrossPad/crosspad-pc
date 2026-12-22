@@ -179,6 +179,13 @@ void PcAudioModule::setOutputDevice(uint8_t index, PcAudioOutput* device) {
     }
 }
 
+unsigned PcAudioModule::missedBlocks() const {
+    unsigned missed = 0;
+    for (const auto& out : outputs_)
+        if (out.isOpen()) missed += out.getDevice()->diagRingShortfalls_.load();
+    return missed;
+}
+
 // ── Thread management ──────────────────────────────────────────────────────
 
 void PcAudioModule::start() {

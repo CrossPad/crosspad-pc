@@ -88,18 +88,4 @@ void process_pending();
 /// @param busy    true while a load is in flight.
 void set_kit_loader(void (*loader)(int), bool (*busy)());
 
-/// Audio-device control the platform hands in — same reason as the kit loader:
-/// the device objects live in crosspad_app.cpp, not here. list() returns the
-/// dropdown labels ("(None)" at index 0); select(slot, index, &label) opens the
-/// device at that index and reports whether it connected, writing the shown
-/// label back. select() blocks (ALSA/PA open) and runs on the server thread.
-struct AudioDeviceCtl {
-    std::vector<std::string> (*outList)() = nullptr;
-    std::vector<std::string> (*inList)()  = nullptr;
-    bool (*outSelect)(int slot, int index, std::string& label) = nullptr;
-    bool (*inSelect)(int slot, int index, std::string& label)  = nullptr;
-};
-
-void set_audio_device_ctl(const AudioDeviceCtl& ctl);
-
 } // namespace remote

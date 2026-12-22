@@ -40,6 +40,9 @@
 
 // Where the LCD sits inside the window — one copy, shared with the layout
 #include "stm32_emu/Stm32EmuWindow.hpp"
+#ifdef USE_AUDIO
+#include "audio/AudioDevices.hpp"
+#endif
 #include "crosspad_app.hpp"                              // crosspad_app_start() — app_start
 #include "pc_stubs/GuiThread.hpp"
 
@@ -1253,52 +1256,32 @@ static std::string handle_audio_level(const std::string& json) {
 
 static void (*s_kitLoader)(int) = nullptr;
 static bool (*s_kitBusy)()      = nullptr;
-static remote::AudioDeviceCtl s_audioCtl;
 
-static std::string audio_list_json(std::vector<std::string> (*fn)()) {
-    if (!fn) {
-        return "{" + json_bool("ok", false) + "," +
-               json_string("error", "no audio device control") + "}";
-    }
-    auto names = fn();
-    std::string out = "{" + json_bool("ok", true) + "," +
-                      json_int("count", (int)names.size()) + ",\"devices\":[";
-    for (size_t i = 0; i < names.size(); ++i) {
-        if (i) out += ",";
-        out += json_quote(names[i]);
-    }
-    return out + "]}";
+static std::string error_reply(const std::string& msg) {
+    return "{" + json_bool("ok", false) + "," + json_string("error", msg) + "}";
 }
 
-static std::string audio_set_json(const std::string& json,
-                                  bool (*fn)(int, int, std::string&)) {
-    if (!fn) {
-        return "{" + json_bool("ok", false) + "," +
-               json_string("error", "no audio device control") + "}";
-    }
+#ifdef USE_AUDIO
+// The device picks of the audio sockets. On the client's thread: they block.
+static std::string audio_list_json(const std::vector<std::string>& names) {
+    std::string out;
+    for (const auto& name : names) out += (out.empty() ? "" : ",") + json_quote(name);
+    return "{" + json_bool("ok", true) + "," + json_int("count", (int)names.size()) + ",\"devices\":[" + out + "]}";
+}
+
+static std::string audio_set_json(const std::string& json, bool isOut) {
     const int slot  = json_get_int(json, "slot", 0);
     const int index = json_get_int(json, "index", -1);
-    if (slot < 0 || slot > 1 || index < 0) {
-        return "{" + json_bool("ok", false) + "," +
-               json_string("error", "slot 0/1 and index >= 0 required") + "}";
-    }
+    if (slot < 0 || slot >= audio_devices::kSlots || index < 0)
+        return error_reply("slot 0/1 and index >= 0 required");
+    // ok = the command was applied, connected = a device is live on the slot:
+    // index 0 is "(None)", a deliberate disconnect.
     std::string label;
-    bool connected = fn(slot, index, label);
-    // ok = the command was applied; connected = a device is live on the slot.
-    // index 0 is "(None)", a deliberate disconnect, so ok stays true.
-    return "{" + json_bool("ok", true) + "," + json_int("slot", slot) + "," +
-           json_int("index", index) + "," + json_bool("connected", connected) +
-           "," + json_string("name", label) + "}";
+    const bool connected = audio_devices::pickIndex(isOut, slot, index, label);
+    return "{" + json_bool("ok", true) + "," + json_int("slot", slot) + "," + json_int("index", index) + "," +
+           json_bool("connected", connected) + ",\"name\":" + json_quote(label) + "}";
 }
-
-static std::string handle_audio_out_list() { return audio_list_json(s_audioCtl.outList); }
-static std::string handle_audio_in_list()  { return audio_list_json(s_audioCtl.inList); }
-static std::string handle_audio_out_set(const std::string& j) {
-    return audio_set_json(j, s_audioCtl.outSelect);
-}
-static std::string handle_audio_in_set(const std::string& j) {
-    return audio_set_json(j, s_audioCtl.inSelect);
-}
+#endif
 
 // Per-channel and per-output mixer peaks + routing — the sim's parallel to the
 // board's MIX_LVL CDC verb (shared crosspad-mixer AudioMixerEngine), so HIL can
@@ -1590,18 +1573,12 @@ static std::string dispatch_command(const std::string& json) {
     if (cmd == "ui_find") {
         return handle_ui_find(json);
     }
-    if (cmd == "audio_out_list") {
-        return handle_audio_out_list();
-    }
-    if (cmd == "audio_in_list") {
-        return handle_audio_in_list();
-    }
-    if (cmd == "audio_out_set") {
-        return handle_audio_out_set(json);
-    }
-    if (cmd == "audio_in_set") {
-        return handle_audio_in_set(json);
-    }
+#ifdef USE_AUDIO
+    if (cmd == "audio_out_list") return audio_list_json(audio_devices::list().out);
+    if (cmd == "audio_in_list")  return audio_list_json(audio_devices::list().in);
+    if (cmd == "audio_out_set")  return audio_set_json(json, true);
+    if (cmd == "audio_in_set")   return audio_set_json(json, false);
+#endif
     if (cmd == "mix_lvl") {
         return handle_mix_lvl();
     }
@@ -1693,9 +1670,6 @@ static bool send_all(socket_t s, const std::string& data) {
     return true;
 }
 
-static std::string error_reply(const std::string& msg) {
-    return "{" + json_bool("ok", false) + "," + json_string("error", msg) + "}";
-}
 
 /// Cheap shape check before the string-scanning readers see a line: they
 /// answer a garbage line with defaults, which would run an unintended command.
@@ -1901,10 +1875,6 @@ void stop() {
 void set_kit_loader(void (*loader)(int), bool (*busy)()) {
     s_kitLoader = loader;
     s_kitBusy   = busy;
-}
-
-void set_audio_device_ctl(const AudioDeviceCtl& ctl) {
-    s_audioCtl = ctl;
 }
 
 void process_pending() {
