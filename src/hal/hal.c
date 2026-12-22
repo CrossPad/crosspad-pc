@@ -19,6 +19,17 @@ static lv_display_t * s_disp = NULL;
 extern void crosspad_platform_start(lv_display_t * disp);
 #endif
 
+#ifdef __APPLE__
+/* A window of real pixels on a Retina screen: without the flag macOS draws it
+ * at half of them and scales up. LVGL's SDL driver passes no flags, so it is
+ * compiled with SDL_CreateWindow renamed to this (CMakeLists.txt). The window
+ * and the mouse stay in points; the renderer's output is what has the pixels. */
+SDL_Window * cp_sdl_create_window(const char * title, int x, int y, int w, int h, Uint32 flags)
+{
+  return SDL_CreateWindow(title, x, y, w, h, flags | SDL_WINDOW_ALLOW_HIGHDPI);
+}
+#endif
+
 /* The mouse as the board's touch panel. Not LVGL's lv_sdl_mouse: its event
  * handler finds its indev by comparing read_cb against its own, so the
  * moment crosspad-gui's touch_gesture wraps read_cb -- as it does the panel's
@@ -217,9 +228,7 @@ static void center(SDL_Window * win)
  * display and LVGL down under the screens. The window's RESIZED event, once
  * the size is ours: it takes that as a new display resolution (window size /
  * zoom), but fullscreen keeps the LCD's and lets the renderer's logical size
- * scale it, a scaled window would lose a pixel where the division does not
- * come out whole, and a hi-res window follows its size itself
- * (hires/PcHires.cpp). */
+ * scale it, and a hi-res window follows its size itself (hires/PcHires.cpp). */
 static void (*s_on_quit)(void) = NULL;
 static bool s_size_is_ours = false;
 
@@ -239,18 +248,57 @@ void sdl_hal_on_quit(void (*quit)(void))
   SDL_SetEventFilter(driver_filter, NULL);
 }
 
+static float s_fit_dpi;   /* the monitor's, as the window's zoom was chosen for */
+
+static float monitor_dpi(SDL_Window * win)
+{
+  float dpi = 0.0f;
+  SDL_GetDisplayDPI(SDL_GetWindowDisplayIndex(win), NULL, &dpi, NULL);
+  return dpi;
+}
+
+static void zoom_to_monitor(lv_display_t * disp, SDL_Window * win)
+{
+  const float zoom = window_zoom(win, lv_display_get_horizontal_resolution(disp),
+                                 lv_display_get_vertical_resolution(disp));
+  s_fit_dpi = monitor_dpi(win);
+  if (zoom == lv_sdl_window_get_zoom(disp)) return;
+  /* Smooth between whole multiples; nearest keeps a whole one exact. */
+  SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, zoom != (float)(int)zoom ? "linear" : "nearest");
+  lv_sdl_window_set_zoom(disp, zoom);
+  /* The zoom made new buffers and drew nothing in them: LVGL's driver goes on
+   * showing the freed one at the next expose unless a frame is drawn now. */
+  lv_obj_invalidate(lv_display_get_screen_active(disp));
+  lv_refr_now(disp);
+}
+
+/* Dragged to a monitor of another scaling, or the scaling set anew: zoomed for
+ * it once the button is up, where it was put but inside that screen. */
+static void refit_cb(lv_timer_t * t)
+{
+  lv_display_t * disp = (lv_display_t *)lv_timer_get_user_data(t);
+  SDL_Window * win = sdl_hal_window(disp);
+  SDL_Rect room;
+  if (!win || monitor_dpi(win) == s_fit_dpi || (SDL_GetGlobalMouseState(NULL, NULL) & SDL_BUTTON_LMASK)) return;
+  zoom_to_monitor(disp, win);
+  if (SDL_GetDisplayUsableBounds(SDL_GetWindowDisplayIndex(win), &room) != 0) return;
+  int x = 0, y = 0, w = 0, h = 0, top = 0;
+  SDL_GetWindowPosition(win, &x, &y);
+  SDL_GetWindowSize(win, &w, &h);
+  SDL_GetWindowBordersSize(win, &top, NULL, NULL, NULL);
+  x = SDL_max(room.x, SDL_min(x, room.x + room.w - w));
+  y = SDL_max(room.y + top, SDL_min(y, room.y + room.h - h));
+  SDL_SetWindowPosition(win, x, y);
+}
+
 void sdl_hal_fit_window(lv_display_t * disp)
 {
   SDL_Window * win = sdl_hal_window(disp);
   if (!win) return;
-  const float zoom = window_zoom(win, lv_display_get_horizontal_resolution(disp),
-                                 lv_display_get_vertical_resolution(disp));
-  if (zoom == 1.0f) return;
-  /* Smooth between whole multiples; nearest keeps a whole one exact. */
-  if (zoom != (float)(int)zoom) SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "linear");
-  s_size_is_ours = true;
-  lv_sdl_window_set_zoom(disp, zoom);
-  center(win);
+  zoom_to_monitor(disp, win);
+  if (lv_sdl_window_get_zoom(disp) != 1.0f) center(win);
+  const char * driver = SDL_GetCurrentVideoDriver();
+  if (driver && SDL_strcmp(driver, "windows") == 0) lv_timer_create(refit_cb, 500, disp);
 }
 
 void sdl_hal_fullscreen(lv_display_t * disp)

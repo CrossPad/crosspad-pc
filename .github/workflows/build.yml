@@ -52,7 +52,15 @@ jobs:
           sudo apt-get install -y ninja-build ccache libsdl2-dev libasound2-dev libpulse-dev libdbus-1-dev libpipewire-0.3-dev
       - name: Build tools (macOS)
         if: runner.os == 'macOS'
-        run: brew install ninja ccache
+        # Both are for Intel and Apple silicon; Homebrew has no Intel packages any more.
+        run: |
+          get() { curl -fsSL -o "$RUNNER_TEMP/$1" "$2" && echo "$3  $RUNNER_TEMP/$1" | shasum -a 256 -c; }
+          get ninja.zip https://github.com/ninja-build/ninja/releases/download/v1.13.2/ninja-mac.zip c99048673aa765960a99cf10c6ddb9f1fad506099ff0a0e137ad8960a88f321b
+          get ccache.tgz https://github.com/ccache/ccache/releases/download/v4.14.4/ccache-4.14.4-darwin.tar.gz de1429cbcd37d761c5b01153aa99f6f7df7b9a6796d0bd6661bea72782954c72
+          mkdir "$RUNNER_TEMP/bin"
+          unzip -q "$RUNNER_TEMP/ninja.zip" -d "$RUNNER_TEMP/bin"
+          tar -xzf "$RUNNER_TEMP/ccache.tgz" --strip-components 1 -C "$RUNNER_TEMP/bin"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
       - name: Build tools (Windows)
         if: runner.os == 'Windows'
         run: choco install ccache -y --no-progress
@@ -104,7 +112,15 @@ jobs:
           sudo apt-get install -y ninja-build ccache libsdl2-dev libasound2-dev libpulse-dev libdbus-1-dev libpipewire-0.3-dev
       - name: Build tools (macOS)
         if: runner.os == 'macOS'
-        run: brew install ninja ccache
+        # Both are for Intel and Apple silicon; Homebrew has no Intel packages any more.
+        run: |
+          get() { curl -fsSL -o "$RUNNER_TEMP/$1" "$2" && echo "$3  $RUNNER_TEMP/$1" | shasum -a 256 -c; }
+          get ninja.zip https://github.com/ninja-build/ninja/releases/download/v1.13.2/ninja-mac.zip c99048673aa765960a99cf10c6ddb9f1fad506099ff0a0e137ad8960a88f321b
+          get ccache.tgz https://github.com/ccache/ccache/releases/download/v4.14.4/ccache-4.14.4-darwin.tar.gz de1429cbcd37d761c5b01153aa99f6f7df7b9a6796d0bd6661bea72782954c72
+          mkdir "$RUNNER_TEMP/bin"
+          unzip -q "$RUNNER_TEMP/ninja.zip" -d "$RUNNER_TEMP/bin"
+          tar -xzf "$RUNNER_TEMP/ccache.tgz" --strip-components 1 -C "$RUNNER_TEMP/bin"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
       - name: Build tools (Windows)
         if: runner.os == 'Windows'
         run: choco install ccache -y --no-progress

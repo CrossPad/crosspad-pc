@@ -92,8 +92,13 @@ void follow(lv_timer_t*)
 {
     SDL_Window* win = sdl_hal_window(s_disp);
     if (!win || (SDL_GetWindowFlags(win) & SDL_WINDOW_MINIMIZED)) return;
-    int w = 0, h = 0;
-    SDL_GetWindowSize(win, &w, &h);
+    // The window is sized in points, the display in the renderer's pixels:
+    // two to a point on a Retina screen, the same number elsewhere.
+    SDL_Renderer* ren = (SDL_Renderer*)lv_sdl_window_get_renderer(s_disp);
+    int w = 0, h = 0, pw = 0, ph = 0;
+    SDL_GetWindowSize(win, &pw, &ph);
+    if (SDL_GetRendererOutputSize(ren, &w, &h) != 0) { w = pw; h = ph; }
+    const bool scaled = w != pw || h != ph;
     // Fullscreen is one more size of the window; "force 4:3" takes its middle.
     const bool full = (SDL_GetWindowFlags(win) & SDL_WINDOW_FULLSCREEN) != 0;
     if (full && crosspad_app_fullscreen_4x3() && w * 3 > h * 4) w = h * 4 / 3;
@@ -117,8 +122,11 @@ void follow(lv_timer_t*)
     s_frame = false;   // the buffers are new until the refresh below
     dsc->ignore_size_chg = 1;
     lv_display_set_resolution(s_disp, w, h);
-    // One to one: fullscreen it centres a 4:3 display and its mouse.
-    SDL_RenderSetLogicalSize((SDL_Renderer*)lv_sdl_window_get_renderer(s_disp), full || panel ? w : 0, full || panel ? h : 0);
+    /* One display pixel to one of the screen's. The renderer's logical size
+     * centres a 4:3 display fullscreen or in a wider window, and brings the
+     * mouse, which comes in points, into the display's pixels. */
+    const bool mapped = full || panel || scaled;
+    SDL_RenderSetLogicalSize(ren, mapped ? w : 0, mapped ? h : 0);
     dsc->ignore_size_chg = 0;
     crosspad_app_rebuild_ui();
     lv_refr_now(s_disp);

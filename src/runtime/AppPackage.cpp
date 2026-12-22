@@ -15,6 +15,12 @@
 #include <cstring>
 #include <fstream>
 
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#endif
+
 namespace fs = std::filesystem;
 
 namespace pc_apps {
@@ -42,20 +48,58 @@ uint64_t stampOf(const fs::path& file)
     return ec ? 0 : static_cast<uint64_t>(t.time_since_epoch().count());
 }
 
+/// The system's own tar, where it reads zips (bsdtar); empty where there is none.
+/// Named in full: a search would take a tar.exe lying beside the download.
+fs::path systemTar()
+{
+#if defined(_WIN32)
+    wchar_t dir[MAX_PATH];
+    const UINT n = GetSystemDirectoryW(dir, MAX_PATH);
+    const fs::path tar = n && n < MAX_PATH ? fs::path(dir) / "tar.exe" : fs::path();
+#elif defined(__APPLE__)
+    const fs::path tar = "/usr/bin/tar";
+#else
+    const fs::path tar;     // GNU tar reads no zips
+#endif
+    std::error_code ec;
+    return fs::exists(tar, ec) ? tar : fs::path();
+}
+
+/// What is in the archive is a stranger's: the unpacker runs outside the folder
+/// it fills, and Python isolated, so that neither takes a module or a program
+/// from the archive. Neither writes outside @p to (no tar -P).
 bool unzip(const fs::path& zip, const fs::path& to)
 {
+    const std::string from = fs::absolute(zip).string(), into = fs::absolute(to).string();
+    const fs::path profile = fs::absolute(pc_platform_resolve_profile_dir());
+    // Windows' tar reads its arguments in the old code page, which has no "Ł":
+    // it gets ASCII names from the folder it runs in, a copy of the archive too.
+    const fs::path copy = fs::path(to).concat(".zip");
+    std::vector<std::vector<std::string>> unpackers;
+    if (const fs::path tar = systemTar(); !tar.empty()) {
+        fs::copy_file(from, copy, fs::copy_options::overwrite_existing);
+        unpackers.push_back({tar.string(), "-xf", fs::relative(copy, profile).string(), "-C",
+                             fs::relative(to, profile).string()});
+    }
     for (auto cmd : pythonCommands()) {
-        for (const char* a : {"-m", "zipfile", "-e"}) cmd.emplace_back(a);
-        cmd.push_back(fs::absolute(zip).string());
-        cmd.push_back(to.string());
-        auto child = Coprocess::start(cmd, to.string(), {});
+        for (const char* a : {"-I", "-m", "zipfile", "-e"}) cmd.emplace_back(a);
+        cmd.push_back(from);
+        cmd.push_back(into);
+        unpackers.push_back(std::move(cmd));
+    }
+    bool done = false;
+    for (const auto& cmd : unpackers) {
+        fs::remove_all(to);             // what a failed one left
+        fs::create_directories(to);
+        auto child = Coprocess::start(cmd, profile.string(), {});
         if (!child) continue;
         child->closeInput();
         char out[512];
         while (child->read(out, sizeof out)) {}
-        if (child->wait() == 0) return true;
+        if ((done = child->wait() == 0)) break;
     }
-    return false;
+    fs::remove(copy);
+    return done;
 }
 
 /// Where the manifest is: @p dir, or the one folder in it (a zip of a folder).

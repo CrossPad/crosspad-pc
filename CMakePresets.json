@@ -89,7 +89,8 @@
       "name": "base",
       "hidden": true,
       "output": { "outputOnFailure": true },
-      "filter": { "exclude": { "label": "gui" } }
+      "filter": { "exclude": { "label": "gui" } },
+      "execution": { "timeout": 180 }
     },
     { "name": "linux-debug", "inherits": "base", "configurePreset": "linux-debug" },
     { "name": "macos-debug", "inherits": "base", "configurePreset": "macos-debug" },
