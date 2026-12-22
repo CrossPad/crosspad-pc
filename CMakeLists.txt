@@ -467,6 +467,12 @@ elseif(MSVC OR MINGW)
     list(APPEND MAIN_SOURCES src/freertos_main.cpp src/freertos/freertos_win32_port.c ${FREERTOS_SOURCES})
 else()
     list(APPEND MAIN_SOURCES src/freertos_main.cpp ${FREERTOS_PORT_DIR}/utils/wait_for_event.c ${FREERTOS_SOURCES})
+    if(APPLE)
+        # Cocoa: the window's task on the process's first thread (src/freertos/posix_main_thread.h)
+        list(APPEND MAIN_SOURCES src/freertos/posix_main_thread.c)
+        set_source_files_properties(${FREERTOS_PORT_DIR}/port.c PROPERTIES
+            COMPILE_DEFINITIONS pthread_create=cp_port_pthread_create)
+    endif()
 endif()
 if(EMSCRIPTEN)
     list(APPEND MAIN_LIBS freertos_config)
@@ -479,6 +485,9 @@ if(EMSCRIPTEN)
     list(APPEND MAIN_LIBS m)
 elseif(NOT MSVC)
     list(APPEND MAIN_LIBS m pthread)
+endif()
+if(APPLE)
+    list(APPEND MAIN_LIBS "-framework IOKit" "-framework CoreFoundation")   # PcUart's USB names
 endif()
 
 # MIDI sources and libraries

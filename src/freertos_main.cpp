@@ -32,6 +32,9 @@
 #include "pc_stubs/CrashHandler.hpp"
 #include "pc_stubs/ShutdownSignals.hpp"
 #include "pc_stubs/pc_platform.h"
+#ifdef __APPLE__
+#include "freertos/posix_main_thread.h"
+#endif
 
 #include "crosspad/app/AppVersions.hpp"
 
@@ -210,6 +213,9 @@ int main(int argc, char** argv)
     pc_install_crash_handler((pc_platform_resolve_profile_dir() + "/crash.log").c_str());
 #endif
 
+#ifdef __APPLE__
+    cp_main_thread_adopt_next_task();   // Cocoa wants the window on this thread
+#endif
     if (xTaskCreate(lvgl_task, "LVGL", 8192, NULL, 1, NULL) != pdPASS) {
         printf("Error creating LVGL task\n");
     }
@@ -227,6 +233,10 @@ int main(int argc, char** argv)
         sigaction(SIGALRM, &tick, nullptr);
     }
 #endif
+#ifdef __APPLE__
+    cp_main_thread_run();
+#else
     vTaskStartScheduler();
+#endif
     return 0;
 }
