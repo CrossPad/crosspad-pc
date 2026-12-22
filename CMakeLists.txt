@@ -987,8 +987,9 @@ if(TARGET twin_source_id)
     target_compile_definitions(CrossPad PRIVATE TWIN_HELLO=1)   # else a firmware from before it
 endif()
 set_target_properties(CrossPad PROPERTIES OUTPUT_NAME "${CROSSPAD_EXE_NAME}")
-# A Windows release starts without a console window; a redirected stdout still
-# gets the output.
+# On Windows a Release build (what the installers hold) opens no console window;
+# the other builds are console programs and show the log. A redirected stdout
+# gets it either way.
 if(CMAKE_BUILD_TYPE STREQUAL "Release")
     set_target_properties(CrossPad PROPERTIES WIN32_EXECUTABLE TRUE)
 endif()
@@ -1187,16 +1188,6 @@ if(USE_AUDIO)
             lib/ml_synth/ml_utils_stub.cpp
             PROPERTIES COMPILE_FLAGS "-w"
         )
-    endif()
-endif()
-
-# On Windows, GUI applications do not show a console by default,
-# which hides log output. This ensures a console is available for logging.
-if (WIN32)
-    if (MSVC)
-        target_link_options(CrossPad PRIVATE "/SUBSYSTEM:CONSOLE")
-    else()
-        target_link_options(CrossPad PRIVATE "-mconsole")
     endif()
 endif()
 
