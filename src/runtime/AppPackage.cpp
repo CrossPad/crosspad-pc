@@ -132,6 +132,16 @@ std::vector<Package> listPackages()
     return out;
 }
 
+/// Takes the app out in one step, or not at all: Windows refuses while the
+/// app is open, its process being in the folder.
+static void takeOut(const std::string& id)
+{
+    const fs::path old = appsDir() / ".old";
+    fs::remove_all(old);
+    if (fs::exists(fs::symlink_status(appsDir() / id))) fs::rename(appsDir() / id, old);
+    fs::remove_all(old);
+}
+
 std::string installPackage(const fs::path& from, std::string& error)
 {
     // Put together beside the apps, under a name no scan looks at, and moved
@@ -141,7 +151,10 @@ std::string installPackage(const fs::path& from, std::string& error)
     try {
         fs::remove_all(staging);
         fs::create_directories(staging);
-        if (fs::is_directory(from)) {
+        fs::permissions(appsDir(), fs::perms::owner_all);      // what is in it runs as the owner
+        if (from.root_name().string().size() > 2) {
+            error = "not from the network: " + from.string();      // a Windows share (UNC)
+        } else if (fs::is_directory(from)) {
             fs::copy(from, staging, fs::copy_options::recursive);
         } else if (!fs::is_regular_file(from)) {
             error = "no such folder or .zip: " + from.string();
@@ -152,7 +165,7 @@ std::string installPackage(const fs::path& from, std::string& error)
         if (error.empty() && readManifest(root, m, error)) {
             // A .zip does not keep it.
             fs::permissions(root / m.entry, fs::perms::owner_exec, fs::perm_options::add);
-            fs::remove_all(appsDir() / m.id);
+            takeOut(m.id);
             fs::rename(root, appsDir() / m.id);
         }
     } catch (const fs::filesystem_error& e) {
@@ -166,8 +179,13 @@ std::string installPackage(const fs::path& from, std::string& error)
 bool removePackage(const std::string& id, std::string& error)
 {
     std::error_code ec;
-    if (!validId(id) || !fs::is_directory(appsDir() / id, ec)) error = "no app is installed as " + id;
-    else if (fs::remove_all(appsDir() / id, ec); ec) error = ec.message();
+    if (!validId(id) || !fs::is_directory(appsDir() / id, ec)) {
+        error = "no app is installed as " + id;
+    } else try {
+        takeOut(id);
+    } catch (const fs::filesystem_error& e) {
+        error = e.what();
+    }
     return error.empty();
 }
 

@@ -116,39 +116,21 @@ InstalledApp* findInstalled(const char* name)
     return nullptr;
 }
 
-std::string control(const std::string& request)
+std::string statusJson()
 {
-    JsonDocument in, out;
-    deserializeJson(in, request);
-    const std::string cmd = in["cmd"] | "";
-    std::string error;
-    if (cmd == "runtime_apps") {
-        JsonArray list = out["apps"].to<JsonArray>();
-        for (const auto& a : s_apps) {
-            if (a.gone) continue;
-            JsonObject o = list.add<JsonObject>();
-            o["id"] = a.package.manifest.id;
-            o["name"] = a.package.manifest.name;
-            o["type"] = a.package.manifest.native ? "native" : "process";
-            o["version"] = a.package.manifest.version;
-            o["error"] = a.package.error;
-            for (const auto& line : a.log) o["log"].add(line);
-        }
-    } else {
-        crosspad_app_go_home();
-        endClosedProcess();
-        std::string id = in["id"] | "";
-        if (cmd == "app_install") id = installPackage(in["path"] | "", error);
-        else removePackage(id, error);
-        if (sync()) crosspad_app_refresh_apps();
-        if (const InstalledApp* a = error.empty() ? current(id) : nullptr) {
-            error = a->package.error;
-            out["name"] = a->package.manifest.name;
-        }
-        out["id"] = id;
+    JsonDocument out;
+    out["ok"] = true;
+    JsonArray list = out["apps"].to<JsonArray>();
+    for (const auto& a : s_apps) {
+        if (a.gone) continue;
+        JsonObject o = list.add<JsonObject>();
+        o["id"] = a.package.manifest.id;
+        o["name"] = a.package.manifest.name;
+        o["type"] = a.package.manifest.native ? "native" : "process";
+        o["version"] = a.package.manifest.version;
+        o["error"] = a.package.error;
+        for (const auto& line : a.log) o["log"].add(line);
     }
-    out["ok"] = error.empty();
-    if (!error.empty()) out["error"] = error;
     std::string reply;
     serializeJson(out, reply);
     return reply;

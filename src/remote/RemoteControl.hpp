@@ -46,7 +46,6 @@
  *                             widget around each: tap a button by its name
  *   app_list                — registered apps + the running one
  *   runtime_apps            — installed runtime apps, their state and last log lines
- *   app_install {path}      — install a runtime app (folder or .zip), app_remove {id}
  *                             (parity with the board's APP_LIST verb)
  *   smpl_peak               — sample engine peak, free sample slots, load
  *                             (parity with the board's SMPL_PEAK verb)

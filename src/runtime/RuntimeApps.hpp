@@ -32,14 +32,12 @@ void start();
 /// The app registered under this launcher name, or nullptr.
 InstalledApp* findInstalled(const char* name);
 
-/// The control port's verbs: runtime_apps, app_install {path}, app_remove
-/// {id}. The last two go back to the launcher, which is built again.
-std::string control(const std::string& request);
+/// The control port's runtime_apps: each app, its error and its last lines.
+/// Read only: whoever can reach the port must not get to install a program.
+std::string statusJson();
 
 /// ProcessApp.cpp: fills the entry's screen and pad logic.
 bool loadProcessApp(const InstalledApp& app, crosspad::AppEntry& entry, std::string& error);
-/// Waits until the process of the app closed last is gone, and sees to it.
-void endClosedProcess();
 /// NativeApp.cpp: loads the library; false and why when it does not fit.
 bool loadNativeApp(const InstalledApp& app, crosspad::AppEntry& entry, std::string& error);
 

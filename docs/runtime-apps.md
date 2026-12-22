@@ -48,7 +48,7 @@ CrossPad --remove-app hello
 ```
 
 A CrossPad that is running picks it up within a second, the next time no app is in front: on the pad map it is
-under *More*. A folder copied or linked into `<profile>/apps/` by hand does the same (`~/.crosspad/apps/`; the
+under *More*. On Windows an app that is open cannot be replaced or removed: close it first. A folder copied or linked into `<profile>/apps/` by hand does the same (`~/.crosspad/apps/`; the
 folder's name is the id), so while you write an app, link it there: `ln -s "$PWD/hello" ~/.crosspad/apps/hello`.
 Then every start of the app runs the files as they are.
 
@@ -145,7 +145,9 @@ moved out of the headers.
 
 ## For tools
 
-The control port (`CLAUDE.md`, Remote Control Server) has `app_install {"path"}`, `app_remove {"id"}` and
-`runtime_apps`, the last with each app's error and its last 50 lines. The first two go back to the launcher first.
+`--install-app` and `--remove-app` are the one way in, for a person and for a tool: they write into the profile,
+which the system lets only its owner do. The control port (`CLAUDE.md`, Remote Control Server) has no verb for it,
+since any user of the computer can reach it. It has `runtime_apps`: each app, why it is not usable (a name that is
+taken, a library for another CrossPad) and its last 50 lines.
 The code is `src/runtime/`; it stays in this repository because the device starts no processes and loads no
 libraries.
