@@ -418,6 +418,7 @@ endforeach()
 set(MAIN_SOURCES ${WIN_RESOURCES} src/hal/hal.c
     src/stm32_emu/Stm32EmuWindow.cpp
     src/stm32_emu/EmuJackPanel.cpp
+    src/stm32_emu/JackWiring.cpp
     src/stm32_emu/DeviceFront.cpp
     src/stm32_emu/FrontPicture.cpp
     src/stm32_emu/EmuSdCardSlot.cpp
@@ -471,7 +472,7 @@ endif()
 
 # MIDI sources and libraries
 if(USE_MIDI)
-    list(APPEND MAIN_SOURCES src/midi/PcMidi.cpp)
+    list(APPEND MAIN_SOURCES src/midi/PcMidi.cpp src/midi/MidiDevices.cpp)
     if(NOT EMSCRIPTEN)
         list(APPEND MAIN_LIBS rtmidi)
     endif()
