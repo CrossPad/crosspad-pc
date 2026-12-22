@@ -362,6 +362,7 @@ void stop() {
 }
 
 void process_pending() {
+    pollShot();
     // One request at a time, the queue unlocked while it runs, and a bounded
     // batch per call: a client flooding commands must not hold the LVGL task
     // out of lv_timer_handler.

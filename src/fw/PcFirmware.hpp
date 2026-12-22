@@ -111,6 +111,8 @@ bool removePackage(const std::string& pkg);
 bool installAndSwitch(const std::string& pkg, bool allowUnknownBuild);
 /// Starts the other slot and ends this process. False when refused.
 bool switchToOther(bool clearRollback);
+/// Starts this binary with @p args beside this process, which goes on.
+bool launchSelf(std::vector<std::string> args);
 /// Starts this binary again with the arguments it was started with and ends
 /// this process: the simulator's restart. False when it could not be started.
 /// With @p from and @p to, the argument @p from is replaced by @p to.

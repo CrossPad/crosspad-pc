@@ -15,7 +15,7 @@ CrossPad PC — a desktop simulator for the CrossPad embedded device. Runs the s
 Setup, build, run and tests for Linux, macOS and Windows are on the site, not here:
 
 - https://crosspad.app/docs/start-here/pc-simulator/ — deps, clone, build, run, tests
-- https://crosspad.app/docs/troubleshooting/#simulator — SDL2/ALSA/DBus not found, `build.bat` without vcvarsall, no window, port 19840 taken, vcpkg
+- https://crosspad.app/docs/troubleshooting/#simulator — SDL2/ALSA/DBus not found, no window, port 19840 taken
 - https://crosspad.app/docs/how-to/new-app/ — writing an app (the "No board? Use the PC simulator" aside covers `scripts/app_manager.py new`)
 - https://crosspad.app/docs/concepts/architecture/, https://crosspad.app/docs/concepts/where-code-belongs/, https://crosspad.app/docs/concepts/manifesto/
 
@@ -23,12 +23,12 @@ A change that breaks a docs page (command, output, path) opens an issue in Cross
 
 ## Build
 
-Day to day: `cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug && cmake --build build`, run `bin/CrossPad` (`bin\CrossPad.exe`), test with `ctest --test-dir build --output-on-failure -LE gui`. Gotchas the site does not need:
+Day to day: `cmake --preset linux-debug && cmake --build --preset linux-debug` (`macos-debug`, `windows-debug`; on Windows from an x64 Native Tools prompt), run `bin/CrossPad` (`bin\CrossPad.exe`), test with `ctest --preset linux-debug`. The `*-release` presets build into `build-release/` what the installers hold. Installers: CPack, described in `packaging/`; install notes in `docs/installing.md`; CI (`.github/workflows/build.yml`) builds, tests, packages and smoke-tests all three systems on every pull request. Gotchas the site does not need:
 
 - `scripts/install_desktop.sh` puts CrossPad into the Linux application list and the dock (window class `CrossPad`); `--remove` takes it out.
 - `scripts/run.sh` builds (Linux/macOS, Ninja, Debug) when `bin/CrossPad` or `build/` is missing or any source under `src/`, `lib/crosspad-core/src` or `lib/crosspad-gui/src` is newer than `bin/CrossPad`, then launches it. CMake also has a `run` target.
 - `bin/CrossPad --versions` prints one `APPVER: <component> id=… commit=… ref=… dirty=…` line per core / gui / app it was built with, then `APPVER: end count=N`, and exits — the simulator's answer to the firmware's APP_VERSIONS, used by the app manager.
-- Windows: `build.bat` calls Visual Studio 2022 **Community**'s `vcvarsall.bat x64`, **wipes `build/` every time**, then configures with the vcpkg toolchain (`C:/vcpkg/scripts/buildsystems/vcpkg.cmake`). For incremental builds run the two cmake lines by hand from an x64 Native Tools prompt. A post-build step copies `SDL2.dll` (from the vcpkg tree) next to the exe.
+- SDL2: Linux uses the system's (`libsdl2-dev`); Windows and macOS fetch a pinned release and link it static (`packaging/sdl2.cmake`). `-DCROSSPAD_SYSTEM_SDL2=ON|OFF` overrides.
 - Linux: `libdbus-1-dev` is only needed for `USE_BLE` (SimpleBLE); without it configure with `-DUSE_BLE=OFF`. `libpipewire-0.3-dev` is optional: without it CMake prints "PipeWire dev headers not found" and the virtual sinks fall back to `pactl` at runtime.
 - Platforms: the simulator runs on Linux, Windows and macOS. Serial ports (`src/uart/PcUart.cpp`: the virtual USB/UART jack, the serial monitor app, `Capability::Usb`) work on Windows (COM ports) and Linux (`/dev/ttyACM*` and `/dev/ttyUSB*` through termios; any tty path saved as `uart_port` in `device_preferences.json`, a `socat` pty pair for instance, opens too) and macOS (`/dev/cu.usb*`, the same termios code). On macOS, MIDI (CoreMIDI) and audio (CoreAudio) are not well tested; `docs/building-macos.md` lists what works there and what is missing.
 - `ctest -LE gui` skips the tests that need a display (`gui_integration`, and `gui_audio_citest`, which is also labelled `flaky`); `ctest -L gui -LE flaky` runs the stable GUI ones: `gui_integration` and `gui_encoder_walk` (a minute).
@@ -43,6 +43,7 @@ FreeRTOS is always on (there is no `USE_FREERTOS` option any more).
 | `USE_AUDIO` | ON | Audio via RtAudio + FM synth (FetchContent) |
 | `USE_BLE` | ON | BLE MIDI via SimpleBLE (FetchContent; `libdbus-1-dev` on Linux) |
 | `USE_VIRTUAL_AUDIO` | ON | OS-visible virtual audio sinks (system mixer) |
+| `CROSSPAD_SYSTEM_SDL2` | ON on Linux, else OFF | The system's SDL2 instead of the pinned static one |
 | `USE_PIPEWIRE` | ON (Linux) | Native PipeWire virtual sinks/source; falls back to `pactl` at runtime when the daemon or dev headers are unavailable |
 | `BUILD_TESTING` | ON | Catch2 tests (`crosspad_tests`, `gui_tests`). OFF = release build: the App Store app and `CROSSPAD_DEV_BUILD` are left out |
 | `LV_USE_DRAW_SDL` | OFF | SDL GPU-accelerated drawing |
@@ -66,7 +67,7 @@ emulator), board-data and test tools, the build wrapper and the docs live in
 [CrossPad/crosspad-web-twin](https://github.com/CrossPad/crosspad-web-twin),
 which has this repository as a submodule; it sets `CROSSPAD_WEB_OUT` (where the
 build goes) and `CROSSPAD_WEB_ASSETS` (a board's mirrored assets partition).
-Browser-only code here is `src/wasm/` (bridge, Web MIDI/Audio/Serial, the
+Browser-only code here is `src/wasm/` (bridge over `src/twin/Lockstep.cpp`, Web MIDI/Audio/Serial, the
 board's data and `src/wasm/board/` headers for its Settings/Firmware apps) and
 `src/freertos/wasm/` (tasks as fibers). `--lcd` (any build) makes the display
 the LCD alone.
@@ -115,6 +116,37 @@ MEM / FPS columns): C1 is the LVGL thread and C0 the process's other threads
 (100 % = one core), DSP the longest render pass and XR the blocks an output
 missed, RAM / MIN the computer's free memory and its lowest, PS / BLK LVGL's
 pool (what PSRAM is to the board's UI), FPS the frames drawn.
+
+### A view of a connected CrossPad (`--follow`)
+
+`bin/CrossPad --follow [port]` shows live what the CrossPad on USB shows: a
+window in the panel's 4:3 (`--fullscreen`: the monitor), sharp at any size;
+F11 switches, Escape closes. Settings -> Window -> *Show the connected
+CrossPad* opens it, and so does the CrossPad itself (REPS: SHOW ON PC) when a
+simulator is running. `port` is a part of the MIDI port's name, or
+`tcp:<host>:<port>`. The view is a process of its own (`src/twin/Follow.cpp`):
+read-only, silent, no serial port, no BLE, its settings (the board's) in
+`<profile>/follow`, a control port only when `CROSSPAD_REMOTE_PORT` names one.
+
+- Nothing of the screen is sent. The board mirrors what its LVGL read
+  (crosspad-gui `twin/twin_mirror.h`, firmware v1.1.1 and later) and
+  `src/twin/Lockstep.cpp` replays it at the board's ticks; the browser twin
+  runs on the same file. `BoardLink.cpp` is the conversation (keepalive,
+  `TWIN_STATE` as the safety net), `Port.hpp` what carries it (MIDI, or a
+  socket). Protocol: platform-idf `docs/subsystems/twin-protocol.md`.
+- An app that is more than its inputs sends its state too (crosspad-gui
+  `twin/app_feed.h`): REPS from 0.2.0. An older REPS is not shown; it says so.
+- What inputs do not carry is not followed: the files on the board's card
+  (kits, songs, the tempo of a loaded scene), audio meters, the Settings pages
+  only the board or only the simulator has.
+- On Windows a MIDI port serves one program: a simulator that holds the
+  CrossPad's lets go of it within 3 s while a view is open, and takes it back
+  after (a named event, `twin_view::needsMidiPort()`). Another program that
+  holds it is named as the reason on the picture.
+- Without a board: `CROSSPAD_TWIN_LISTEN=19912 bin/CrossPad --lcd` plays the
+  CrossPad with the firmware's own mirror, `bin/CrossPad --follow
+  tcp:127.0.0.1:19912` is its view. `python3 scripts/twin_check.py` does both
+  headless and compares them picture by picture.
 
 ### Runtime apps
 
@@ -178,6 +210,7 @@ src/
   fw/                           — firmware kits, the card's library and slots A/B (§ Firmware kits)
   runtime/                      — apps installed while it runs (§ Runtime apps)
   uart/, updater/               — PcUart (serial ports, Windows COM API; stub elsewhere) and the self-updater
+  twin/                         — the view of a connected CrossPad (§ A view of a connected CrossPad)
   remote/RemoteControl.cpp      — TCP server (localhost:19840, `CROSSPAD_REMOTE_PORT`) for MCP integration
   remote/VerbsUi.cpp, VerbsEngine.cpp — its commands, a function and a table line each (Verbs.hpp)
   remote/ControlJson.cpp        — JSON of the verbs the board answers too (§ Remote Control Server)
@@ -221,6 +254,7 @@ docs/                           — design notes; instructions.md is the in-app 
 - **crosspad-appstore**: the App Store (PC only). It hides itself from its own list, so it cannot remove itself, and release builds (`BUILD_TESTING=OFF`) leave it out
 - **crosspad-mixer**, **crosspad-piano**, **crosspad-instructions**, **crosspad-serial-monitor** (needs serial ports: Windows and Linux), **crosspad-sampler**: Installable via `python3 scripts/app_manager.py install <name>` or via the App Store UI
 - **crosspad-sequencer**, **crosspad-arrange** (it registers the Song app too; crosspad-song is not installed beside it), **crosspad-pad-mixer**, **crosspad-recorder**, **crosspad-slicer**, **crosspad-pitchplay**, **crosspad-dawcontrol**: the board's apps, with the platform services they need wired here -- the pattern sequencer and metronome (`src/sequencer/PcSequencer.cpp`, scenes in `<sdcard_path>/crosspad/sequences.json`), core's song engine (`src/song/PcSongEnginePort.cpp`, projects in `<sdcard_path>/SONGS`, bounces from the mixer's third "Rec (pads)" bus), the sample tools (`src/sampletools/`), per-pad levels (`PcPadMix` in `PcSamplerPort.cpp`) and `stm32MessageHandler` for DAW Control (no hub on PC, so no launch buttons)
+- **crosspad-reps**: finger-drumming lessons, the app of the `reps` kit and, by `include` in `config/fw_kits/full.json`, of the full one
 - **crosspad-doom**, **crosspad-pong**: games, each the app of its firmware kit (§ Firmware kits); a kit-only app is left out of the other kits' launchers
 
 ### App Management
@@ -362,7 +396,7 @@ real pixels: `hal.c` zooms the plain window by the monitor's scaling and keeps
 it on the screen), sets the UTF-8 code page (every `char*` path, `getenv` and
 `argv` is UTF-8) and allows long paths. The program is a GUI-subsystem one; run
 from a console it writes there. A crash leaves `crash.log` and `crash.dmp` in
-the profile. The Visual C++ runtime is copied beside the exe unless linked in.
+the profile. The release preset links the Visual C++ runtime in; other builds copy it beside the exe.
 
 ## Compatibility with ESP32-S3
 
@@ -377,6 +411,8 @@ This simulator must stay compatible with the ESP32-S3 firmware ([platform-idf](h
 ### Remote Control Server
 
 The simulator includes a built-in TCP server (`src/remote/RemoteControl.cpp`) on `localhost:19840` (`CROSSPAD_REMOTE_PORT` overrides) for external automation. Started automatically once the boot has built the launcher (the splash is up before it; a client connecting earlier gets refused, so poll `ping`). Protocol: newline-delimited JSON, one object with a `cmd` per line (anything else gets `malformed request`, and HTTP closes the connection: a web page must not get to post a command). It prints `[Remote] Listening on 127.0.0.1:<port>`. If the port cannot be bound (another simulator owns it) the window title reads `NO CONTROL PORT (<port> busy)` and stdout/stderr say `[Remote] !!! NO CONTROL PORT`; `CROSSPAD_REMOTE_REQUIRED=1` makes that exit code 3. Up to 8 clients at once, each on its own thread; the LVGL thread never waits on a socket (a command not answered in 10 s returns `timeout` and is skipped; `ping` and the `audio_*` list/set verbs run on the client's thread, never the LVGL one). `screenshot` reads LVGL's own framebuffer, not the SDL back buffer (which came back black now and then after a present).
+
+`twin` reports a view's lock, counters and port (§ A view of a connected CrossPad), and `shot_at` (`tick`, `file`) draws one moment of the CrossPad's clock on either side, for `scripts/twin_check.py`.
 
 Clicks and drags draw a pointer in the window for 1.5 s, so a person sees what the client does (`src/remote/RemoteCursor.cpp`); `screenshot` leaves it out unless `"cursor": true`. The person's own pointer is the system's, in every window mode.
 

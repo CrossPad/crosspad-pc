@@ -10,6 +10,7 @@
 #include "crosspad/settings/CrosspadSettings.hpp"
 #include "pc_stubs/pc_platform.h"
 #include "crosspad_app.hpp"
+#include "twin/Follow.hpp"
 #include <cstdio>
 
 #ifdef USE_BLE
@@ -35,7 +36,6 @@ static void onUsbAutoconnectChanged(lv_event_t* e) {
 }
 
 static void cat_build_usb(lv_obj_t* parent, lv_group_t* group) {
-    (void)group;
     s_usbAutoconnect = pc_platform_get_usb_autoconnect();
 
     crosspad_gui::settings_section_header(parent, "USB / UART");
@@ -61,6 +61,7 @@ static void cat_build_usb(lv_obj_t* parent, lv_group_t* group) {
     lv_obj_set_size(sw, CP_S(40), CP_S(20));
     if (s_usbAutoconnect) lv_obj_add_state(sw, LV_STATE_CHECKED);
     lv_obj_add_event_cb(sw, onUsbAutoconnectChanged, LV_EVENT_VALUE_CHANGED, nullptr);
+    lv_group_add_obj(group, sw);
 
     // Info label
     lv_obj_t* info = lv_label_create(parent);
@@ -99,7 +100,6 @@ static lv_obj_t* window_row(lv_obj_t* parent, const char* text) {
 }
 
 static void cat_build_window(lv_obj_t* parent, lv_group_t* group) {
-    (void)group;
     crosspad_gui::settings_section_header(parent, "Window");
 
     if (crosspad_app_lcd_only()) {
@@ -109,6 +109,7 @@ static void cat_build_window(lv_obj_t* parent, lv_group_t* group) {
         if (crosspad_app_fullscreen()) lv_obj_add_state(fsw, LV_STATE_CHECKED);
         lv_obj_add_event_cb(fsw, [](lv_event_t*) { crosspad_app_toggle_fullscreen(); },
                             LV_EVENT_VALUE_CHANGED, nullptr);
+        lv_group_add_obj(group, fsw);
     }
 
     lv_obj_t* row = window_row(parent, "Fullscreen: force 4:3");
@@ -117,6 +118,7 @@ static void cat_build_window(lv_obj_t* parent, lv_group_t* group) {
     lv_obj_set_size(sw, CP_S(40), CP_S(20));
     if (crosspad_app_fullscreen_4x3()) lv_obj_add_state(sw, LV_STATE_CHECKED);
     lv_obj_add_event_cb(sw, onForce4x3Changed, LV_EVENT_VALUE_CHANGED, nullptr);
+    lv_group_add_obj(group, sw);
 
     lv_obj_t* info = lv_label_create(parent);
     lv_label_set_text(info, crosspad_app_fullscreen()
@@ -127,12 +129,22 @@ static void cat_build_window(lv_obj_t* parent, lv_group_t* group) {
     lv_obj_set_style_text_color(info, lv_color_hex(0x888888), 0);
     lv_obj_set_width(info, LV_PCT(100));
 
+#ifndef __EMSCRIPTEN__
+    lv_obj_t* view = lv_button_create(parent);
+    lv_obj_t* vl = lv_label_create(view);
+    lv_label_set_text(vl, LV_SYMBOL_USB "  Show the connected CrossPad");
+    lv_obj_set_style_text_font(vl, &lv_font_montserrat_12, 0);
+    lv_obj_add_event_cb(view, [](lv_event_t*) { twin_view::open(); }, LV_EVENT_CLICKED, nullptr);
+    lv_group_add_obj(group, view);
+#endif
+
     lv_obj_t* quit = lv_button_create(parent);
     lv_obj_t* ql = lv_label_create(quit);
     lv_label_set_text(ql, LV_SYMBOL_POWER "  Quit CrossPad");
     lv_obj_set_style_text_font(ql, &lv_font_montserrat_12, 0);
     lv_obj_add_event_cb(quit, [](lv_event_t*) { crosspad_gui::getGuiPlatform().sendPowerOff(); },
                         LV_EVENT_CLICKED, nullptr);
+    lv_group_add_obj(group, quit);
 }
 
 /* ── PC-specific settings: Bluetooth MIDI ───────────────────────────── */

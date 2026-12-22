@@ -36,6 +36,8 @@ public:
     int need(const char* key, int lo, int hi) const;
     int pad() const { return need("pad", 0, 15); }
 
+    JsonObjectConst json() const { return json_; }
+
 private:
     JsonObjectConst json_;
 };
@@ -69,6 +71,9 @@ struct Verb {
 struct Verbs { const Verb* list; size_t count; };
 Verbs uiVerbs();
 Verbs engineVerbs();
+
+/// Every pass of the LVGL loop: a picture asked for a later moment (shot_at).
+void pollShot();
 
 /// The display the pictures and the clicks are of.
 extern lv_display_t* s_disp;

@@ -167,8 +167,6 @@ if(EMSCRIPTEN)
     set(SDL2_LIBRARIES "")
     # Web MIDI / WebAudio stand in for RtMidi / RtAudio (src/wasm/web_io.cpp).
     include_directories(${SDL2_INCLUDE_DIRS} ${PROJECT_SOURCE_DIR}/src/wasm/shim)
-else()
-    find_package(SDL2 REQUIRED)
 endif()
 
 include(FetchContent)
@@ -181,6 +179,22 @@ if(MSVC)
     string(REGEX REPLACE "/W[0-4]" "/w" CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS}")
 endif()
 
+# SDL2: Linux takes the distribution's (its Wayland, PipeWire and libdecor
+# support, a dependency of the .deb and bundled into the AppImage); Windows and
+# macOS build the pinned release static, so nothing has to be installed for it.
+if(NOT EMSCRIPTEN)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        option(CROSSPAD_SYSTEM_SDL2 "Use the system's SDL2 instead of the pinned release" ON)
+    else()
+        option(CROSSPAD_SYSTEM_SDL2 "Use the system's SDL2 instead of the pinned release" OFF)
+    endif()
+    if(CROSSPAD_SYSTEM_SDL2)
+        find_package(SDL2 REQUIRED)
+    else()
+        include(packaging/sdl2.cmake)
+    endif()
+endif()
+
 # ArduinoJson (header-only, required by crosspad-core settings)
 FetchContent_Declare(
     ArduinoJson
@@ -188,6 +202,9 @@ FetchContent_Declare(
     GIT_TAG        v7.3.0
 )
 FetchContent_MakeAvailable(ArduinoJson)
+# Strings over 64 kB (a runtime app's canvas). It is part of the library's
+# namespace, so everything that shares a JsonDocument has to have it.
+target_compile_definitions(ArduinoJson INTERFACE ARDUINOJSON_STRING_LENGTH_SIZE=4)
 
 # MIDI support via RtMidi
 if(USE_MIDI AND NOT EMSCRIPTEN)
@@ -214,8 +231,11 @@ if(USE_AUDIO AND NOT EMSCRIPTEN)
     set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
     # Rename RtAudio's "uninstall" target to avoid collision with RtMidi's
     set(RTAUDIO_TARGETNAME_UNINSTALL "rtaudio-uninstall" CACHE STRING "" FORCE)
-    # Keep dynamic CRT (/MDd) — don't let RtAudio switch to static /MT
-    set(RTAUDIO_STATIC_MSVCRT OFF)
+    # RtAudio follows the runtime the rest is built with: static only in the
+    # Windows release preset.
+    if(NOT CMAKE_MSVC_RUNTIME_LIBRARY STREQUAL "MultiThreaded")
+        set(RTAUDIO_STATIC_MSVCRT OFF)
+    endif()
     # On Linux, enable PulseAudio backend so virtual-sink monitor sources are
     # discoverable by name. Requires libpulse-dev on the build host.
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
@@ -431,6 +451,7 @@ set(MAIN_SOURCES ${WIN_RESOURCES} src/hal/hal.c src/hal/encoder.cpp
     src/stm32_emu/KeyboardCapture.cpp
     src/crosspad_app.cpp
     src/DevicePrefs.cpp
+    src/twin/Lockstep.cpp
     ${CROSSPAD_CORE_SOURCES}
     ${CROSSPAD_GUI_SOURCES}
     ${PC_STUB_SOURCES}
@@ -442,7 +463,9 @@ if(EMSCRIPTEN)
     list(APPEND MAIN_SOURCES src/wasm/wasm_bridge.cpp src/wasm/web_io.cpp src/wasm/web_uart.cpp)
 else()
     # The simulator's own firmware slots and kit packages (a twin's are the board's, TWIN_FW).
-    list(APPEND MAIN_SOURCES src/uart/PcUart.cpp src/remote/RemoteControl.cpp src/remote/VerbsUi.cpp
+    list(APPEND MAIN_SOURCES src/twin/Follow.cpp src/twin/BoardLink.cpp src/twin/MidiPort.cpp src/twin/TcpPort.cpp
+         src/twin/SimBoard.cpp
+         src/uart/PcUart.cpp src/remote/RemoteControl.cpp src/remote/VerbsUi.cpp
          src/remote/VerbsEngine.cpp src/remote/ControlJson.cpp src/remote/RemoteCursor.cpp
          src/fw/PcFirmware.cpp src/fw/PcFwDesc.cpp src/fw/PcFwViewService.cpp)
     # Apps installed while CrossPad runs (docs/runtime-apps.md)
@@ -627,6 +650,7 @@ function(_crosspad_kit_list json key out)
 endfunction()
 _crosspad_kit_list("${_kit_json}" apps _kit_apps)
 _crosspad_kit_list("${_kit_json}" exclude _kit_excluded)
+_crosspad_kit_list("${_kit_json}" include _kit_included)
 if(CROSSPAD_FW_KIT STREQUAL "full")
     set(CROSSPAD_EXE_NAME "CrossPad")
 else()
@@ -732,7 +756,8 @@ endforeach()
 
 # An app whose crosspad-app.json names "kits" belongs to those kits only (a
 # game is a firmware of its own): any other kit neither compiles nor
-# registers it -- the board's rule too (platform-idf main/app/CMakeLists.txt).
+# registers it -- the board's rule too (platform-idf main/app/CMakeLists.txt) --
+# unless its own file asks for it ("include").
 foreach(_app_dir ${_app_submodule_dirs})
     get_filename_component(_app_name "${_app_dir}" NAME)
     if(NOT EXISTS "${_app_dir}/crosspad-app.json")
@@ -740,7 +765,7 @@ foreach(_app_dir ${_app_submodule_dirs})
     endif()
     file(READ "${_app_dir}/crosspad-app.json" _app_json)
     _crosspad_kit_list("${_app_json}" kits _app_kits)
-    if(_app_kits AND NOT CROSSPAD_FW_KIT IN_LIST _app_kits)
+    if(_app_kits AND NOT CROSSPAD_FW_KIT IN_LIST _app_kits AND NOT _app_name IN_LIST _kit_included)
         list(APPEND _kit_excluded "${_app_name}")
     endif()
 endforeach()
@@ -1038,13 +1063,6 @@ foreach(_app_dir ${_kit_app_dirs})
 endforeach()
 target_link_libraries(CrossPad ${MAIN_LIBS} ${CROSSPAD_PC_APP_LIBS})
 
-# macOS: what the permission prompts need (microphone, Bluetooth). Without the
-# keys the first use of either ends the process.
-if(APPLE)
-    target_link_options(CrossPad PRIVATE
-        "LINKER:-sectcreate,__TEXT,__info_plist,${CMAKE_SOURCE_DIR}/config/macos_info.plist")
-endif()
-
 # Every lv_async_call() -- crosspad-gui's and the apps' included -- through
 # pc_gui::post(), which queues a call made off the LVGL thread instead of
 # letting it into LVGL's timer list and allocator (src/pc_stubs/GuiThread.hpp).
@@ -1128,14 +1146,9 @@ if(EMSCRIPTEN)
         "-sEXPORTED_RUNTIME_METHODS=['HEAPU8','HEAPF32','FS','IDBFS','callMain','addRunDependency','removeRunDependency','stringToNewUTF8','UTF8ToString']"
         --preload-file "${_web_assets}@/assets"
     )
-    # What the board and its twin both describe their screens with (TWIN_STATE):
-    # the firmware's, so both sides agree.
-    set(_twin_state_h "${CROSSPAD_FIRMWARE_DIR}/main/include/twin_state.h")
-    if(NOT EXISTS "${_twin_state_h}")
-        message(FATAL_ERROR "The twin needs ${_twin_state_h}: this firmware has no board side of the twin.")
+    if(NOT EXISTS "${CP_GUI_DIR}/include/crosspad-gui/twin/twin_state.h")
+        message(FATAL_ERROR "The twin needs a firmware whose crosspad-gui has twin/ (2.25 or newer).")
     endif()
-    message(STATUS "twin_state.h: ${_twin_state_h}")
-    configure_file("${_twin_state_h}" "${CMAKE_BINARY_DIR}/generated/twin_state.h" COPYONLY)
 endif()
 
 # Winsock + COM (folder picker dialog) for Windows
@@ -1150,7 +1163,7 @@ if(WIN32)
               "C:/vcpkg/installed/x64-windows/bin"
         NO_DEFAULT_PATH
     )
-    if(SDL2_DLL_PATH)
+    if(SDL2_DLL_PATH AND CROSSPAD_SYSTEM_SDL2)
         add_custom_command(TARGET CrossPad POST_BUILD
             COMMAND ${CMAKE_COMMAND} -E copy_if_different
                 "${SDL2_DLL_PATH}"
@@ -1268,4 +1281,8 @@ if (ASAN)
 else()
     message(STATUS "AddressSanitizer disabled")
 endif()
+endif()
+
+if(NOT EMSCRIPTEN)
+    include(packaging/package.cmake)
 endif()

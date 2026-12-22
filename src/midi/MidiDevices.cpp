@@ -9,11 +9,15 @@
 #include "midi/PcMidi.hpp"
 #include "midi/PortChoice.hpp"
 #include "pc_stubs/GuiThread.hpp"
+#ifndef __EMSCRIPTEN__
+#include "twin/Follow.hpp"
+#endif
 #ifdef USE_BLE
 #include "apps/settings/settings_app.h"
 #include "midi/PcBleMidi.hpp"
 #endif
 
+#include "crosspad-gui/twin/app_feed.h"
 #include "crosspad/midi/MidiInputHandler.hpp"
 #include "crosspad/pad/PadManager.hpp"
 #include "crosspad/platform/PlatformServices.hpp"
@@ -62,8 +66,15 @@ static bool update()
     std::lock_guard<std::mutex> lk(s_lock);
     const DevicePreferences prefs = devicePrefs();
     const auto outs = PcMidi::ports(true), ins = PcMidi::ports(false);
-    const int out = s_unplugged[true] ? -1 : choosePort(outs, prefs.midiOut);
-    const int in  = s_unplugged[false] ? -1 : choosePort(ins, prefs.midiIn);
+    int out = s_unplugged[true] ? -1 : choosePort(outs, prefs.midiOut);
+    int in  = s_unplugged[false] ? -1 : choosePort(ins, prefs.midiIn);
+#ifndef __EMSCRIPTEN__
+    // On Windows a view of the CrossPad gets its port for as long as it is open.
+    if (twin_view::needsMidiPort()) {
+        if (out >= 0 && sharesName(outs[out], "CrossPad")) out = -1;
+        if (in >= 0 && sharesName(ins[in], "CrossPad")) in = -1;
+    }
+#endif
     if (s_usb.portName(true) == (out < 0 ? std::string{} : outs[out]) &&
         s_usb.portName(false) == (in < 0 ? std::string{} : ins[in])) return false;
     s_usb.begin(out, in);
@@ -86,6 +97,9 @@ void open(const Controls& controls)
     });
     s_usb.setHandleSystemExclusive([](uint8_t* data, unsigned size) {
         pc_gui::post([frame = std::vector<uint8_t>(data, data + size)]() mutable {
+#ifndef __EMSCRIPTEN__
+            if (twin_view::isRequest(frame.data(), frame.size())) twin_view::open();
+#endif
             s_controls.sysEx->handleMessage(frame.data(), (unsigned)frame.size());
         });
     });
@@ -142,7 +156,8 @@ void openBle(crosspad::MidiInputHandler& router)
         printf("[BLE IN] CC      ch=%u cc=%u  val=%u\n", ch + 1, cc, value);
         ble_settings_log_midi_in(0xB0 | ch, cc, value);
     });
-    bleMidi.begin(wireless.bleMidiMode == 0 ? crosspad::BleMidiMode::Host : crosspad::BleMidiMode::Server);
+    if (!crosspad_gui::app_feed::following())   // a view opens no radio
+        bleMidi.begin(wireless.bleMidiMode == 0 ? crosspad::BleMidiMode::Host : crosspad::BleMidiMode::Server);
     bleMidi.setOnConnectionChanged([](bool connected, const crosspad::BleMidiDevice& dev) {
         printf("[BLE MIDI] %s: %s (%s)\n", connected ? "Connected" : "Disconnected", dev.name.c_str(),
                dev.address.c_str());

@@ -25,6 +25,7 @@ void fw_view_service_install(void);   // the board's (platform-idf main/fw_view_
 #else
 #include "fw/PcFirmware.hpp"
 #include "fw/PcFwViewService.hpp"
+#include "twin/Follow.hpp"
 #endif
 #ifdef USE_AUDIO
 #include "audio/AudioDevices.hpp"
@@ -378,6 +379,16 @@ static void boot_finish()
     stm32Emu.getKeyboardCapture().setVolumeCallback(crosspad_gui::volume_overlay_toggle);
     stm32Emu.getKeyboardCapture().setFullscreenCallback(crosspad_app_toggle_fullscreen);
     if (s_fullscreen) fullscreenHint();
+#ifndef __EMSCRIPTEN__
+    if (twin_view::active()) {   // the keys are the board's; these are the window's
+        auto& kb = stm32Emu.getKeyboardCapture();
+        kb.setMode(KeyboardCapture::Mode::Off);
+        kb.setEscapeCallback(twin_view::escape);
+        kb.setPowerCallback(nullptr);
+        kb.setPowerReleaseCallback(nullptr);
+        kb.setVolumeCallback(nullptr);
+    }
+#endif
 
     /* The board's boot-time decisions, made here as its platform makes them,
      * whatever app the firmware is: pad 16 held through the boot goes back

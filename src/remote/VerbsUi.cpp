@@ -10,7 +10,10 @@
 #include "crosspad_app.hpp"
 #include "hal/hal.h"
 #include "runtime/RuntimeApps.hpp"
+#include "pc_stubs/GuiThread.hpp"
 #include "stm32_emu/Stm32EmuWindow.hpp"
+#include "twin/Follow.hpp"
+#include "twin/Lockstep.hpp"
 
 #include "crosspad-gui/components/app_orchestrator.h"
 #include "crosspad-gui/components/power_gesture.h"
@@ -19,6 +22,7 @@
 #include "crosspad-gui/components/transport_bar.h"
 #include "crosspad-gui/components/ui_probe.h"
 #include "crosspad-gui/platform/IGuiPlatform.h"
+#include "crosspad-gui/twin/twin_mirror.h"
 #include "crosspad/control/PadInput.hpp"
 #include "crosspad/pad/PadManager.hpp"
 
@@ -33,8 +37,10 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <cstdio>
 #include <string>
+#include <thread>
 #include <vector>
 
 using remote::Args;
@@ -275,6 +281,61 @@ static void screenshot(const Args& a, Reply& r) {
     r["scale"]         = zoom;
     if (!file.empty()) return;
     append_data(r, base64_encode(png.data(), png.size()));
+}
+
+/* A picture of one moment, for comparing a CrossPad with its view: drawn once
+ * the CrossPad's lv_tick is `tick`, in a view (src/twin/) exactly then. The
+ * reply comes at once; the file carries the picture, <file>.json the tick it
+ * was drawn at and the time of this computer. */
+static struct { bool on = false; uint32_t tick = 0; JsonDocument args; std::string file; } s_shot;
+static uint32_t shot_tick() { return twin::locked() ? twin::boardTick() : lv_tick_get(); }
+
+static void shot_at(const Args& a, Reply& r) {
+    s_shot.file = a.text("file");
+    if (s_shot.file.empty()) throw Refused("missing file");
+    s_shot.tick = (uint32_t)a.num("tick");
+    s_shot.args.set(a.json());
+    s_shot.on = true;
+    if (twin::locked()) twin::holdAt(s_shot.tick);
+    r["now"] = shot_tick();
+}
+
+void remote::pollShot() {
+    if (!s_shot.on) return;
+    const int32_t wait = (int32_t)(s_shot.tick - shot_tick());
+    if (twin::locked() ? !twin::held() : wait > 8) return pc_gui::wake();   // no pass may be missed
+    /* What is due by then comes first: on the CrossPad before the moment, so
+     * that a state it changes is on its way to the view in time. */
+    lv_timer_handler();
+    while (!twin::locked() && (int32_t)(s_shot.tick - lv_tick_get()) > 0) std::this_thread::yield();
+    s_shot.on = false;
+    const uint32_t tick = shot_tick();
+    lv_obj_invalidate(lv_screen_active());
+    lv_refr_now(s_disp);
+    const auto at = std::chrono::steady_clock::now().time_since_epoch();
+    JsonDocument reply;
+    Reply r{reply.to<JsonObject>(), {}};
+    try {
+        screenshot(Args(s_shot.args.as<JsonObjectConst>()), r);
+    } catch (const Refused& why) {
+        printf("[Remote] shot_at: %s\n", why.what());
+    }
+    twin::resume();
+    if (FILE* f = fopen((s_shot.file + ".json").c_str(), "wb")) {
+        fprintf(f, "{\"tick\":%u,\"us\":%lld}\n", (unsigned)tick,
+                (long long)std::chrono::duration_cast<std::chrono::microseconds>(at).count());
+        fclose(f);
+    }
+}
+
+/// The view of a CrossPad (src/twin/) and the lockstep it runs in.
+static void twin_status(const Args&, Reply& r) {
+    r["tick"]  = shot_tick();
+    r["stats"] = serialized(twin::stats());
+    r["state"] = twin::state();
+    serializeJson(r.json, r.raw);
+    r.raw.back() = ',';
+    r.raw += twin_view::status() + "}";
 }
 
 /* ── Mouse ────────────────────────────────────────────────────────────── */
@@ -531,11 +592,13 @@ static void app_start(const Args& a, Reply& r) {
 /* The power button: crosspad-gui resolves both gestures, so these are the code
  * the hardware button reaches (the board's PWR_GESTURE CLICK|HOLD). */
 static void power_click(const Args&, Reply& r) {
+    twin_mirror_power(false);
     r["gesture"] = "click";
     r["context"] = crosspad_gui::backResultName(crosspad_gui::powerBack());
 }
 
 static void power_hold(const Args&, Reply& r) {
+    twin_mirror_power(true);
     r["gesture"]     = "hold";
     r["toggled"]     = crosspad_gui::powerToggleQuickSettings();
     r["drawer_open"] = crosspad_gui::statusbar_drawer_is_open();
@@ -621,6 +684,8 @@ static void key(const Args& a, Reply& r) {
 remote::Verbs remote::uiVerbs() {
     static const Verb kVerbs[] = {
         {"screenshot", screenshot},
+        {"shot_at", shot_at},
+        {"twin", twin_status},
         {"click", click},
         {"drag", drag},
         {"top_bar", top_bar},
