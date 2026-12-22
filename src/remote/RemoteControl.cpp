@@ -849,9 +849,6 @@ static std::string handle_encoder_rotate(const std::string& json) {
     ev.type = SDL_MOUSEWHEEL;
     ev.wheel.windowID = windowId;
     ev.wheel.y = delta;
-#if SDL_VERSION_ATLEAST(2, 0, 18)
-    ev.wheel.preciseY = (float)delta;   // SDL2 on top of SDL3 reads this one
-#endif
     SDL_PushEvent(&ev);
 
     return "{" + json_bool("ok", true) + "," + json_int("delta", delta) + "}";
