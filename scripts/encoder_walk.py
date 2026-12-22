@@ -56,7 +56,7 @@ OTHER_WAY = [
     ("Sequencer", r"^obj 0,\d+ \d+x\d+$"),          # the bar strip: POS, held, opens the scene window
     ("Sampler", r"^(obj|button) .*\d{3}x\d+"),       # the wave: FILE beside it; the editor's: START and END
     ("Arrange|Song", r"^obj \d+,\d+ \d+x(14|26)$|press a pad"),   # the ruler: POS; the strip: the rows under it
-    ("Recorder|Slicer", r"^obj \d+,\d+ 3\d\dx"),     # the wave: START and END, SEL and MOVE
+    ("Recorder|Slicer", r"^obj \d+,\d+ \d{3}x"),     # the wave: START and END, SEL and MOVE
     (".*", r"^list_(button|text)"),                 # the explorer's other pane: into a folder and back
 ]# What opens when the encoder is held on an item instead of clicked.
 HOLD = [("home", r"^obj '\w "), ("Sequencer", r"'POS ")]
@@ -442,6 +442,7 @@ class Walk:
         if self.shots:
             name = re.sub(r"[^\w-]+", "_", "-".join([self.app, *self.path]))[:120]
             self.sim.cmd("screenshot", file=str(self.shots.resolve() / f"{name}.png"))
+        self.sim.cmd("seq", action="stop")   # PLAY was pressed too: a running clock is a different picture each time
         for _ in range(12):                # a message over the screen goes first
             top = [k for k, n in enumerate(s.nodes) if n["parent"] == -1][1:]
             if not any(n["parent"] in top and not n["hit"] for n in s.nodes):
@@ -534,6 +535,7 @@ class Walk:
             return s.words(m) + "|" + s.words(round_it)[:40]
         boxes = [(m["cls"], m["x"], m["y"], m["w"], m["h"], said(m)) for m in s.nodes
                  if id(m) in shown and m["w"] * m["h"] < 0.4 * s.lcd[2] * s.lcd[3] and s.visible(m) == 1]
+        p.scale = s.scale
         if n["w"] * n["h"] > 16 * s.scale ** 2:   # a hidden knob object has its cursor elsewhere
             self.looks.append((s.name(n), n, p, boxes))
         return p
@@ -549,8 +551,9 @@ class Walk:
             if often < 2:
                 continue                   # never seen at rest: nothing to say
             for k, c in shots:
-                name, f = self.looks[k][:2]
-                near = f["x"] - 6 < x + w and x - 6 < f["x"] + f["w"] and f["y"] - 6 < y + h and y - 6 < f["y"] + f["h"]
+                name, f, p = self.looks[k][:3]
+                m = 9 * p.scale            # the ring round a neighbour reaches in
+                near = f["x"] - m < x + w and x - m < f["x"] + f["w"] and f["y"] - m < y + h and y - m < f["y"] + f["h"]
                 lines = stands_out(c, usual, w * h // 3) if c != usual and not near else 0
                 if w + h <= lines < w * h // 3:   # more is a tab or a key lit because it is the chosen one
                     self.note("two marks", f"{cls} {x},{y} {w}x{h} '{words[:20]}' beside {name}")
@@ -591,20 +594,22 @@ class Walk:
         if o and after.visible(o) > 0.99:   # there still, or a step of the list away
             r[0] += o["x"] - n["x"]
             r[1] += o["y"] - n["y"]
-            if differ(lit, self.sim.picture(r)) < 12:
-                self.sim.wait(0.3)            # a busy computer draws late
-                if differ(lit, self.sim.picture(r)) < 12:
-                    self.note("invisible", s.name(n))
-                    return
-            if (o["x"], o["y"]) == (n["x"], n["y"]) and not readable(whole, Picture(self.sim, s.lcd), n, s.scale):
-                self.sim.rotate(-1)        # once more, with time to draw
-                self.sim.wait(0.25)
-                whole = Picture(self.sim, s.lcd)
-                again = Screen(self.sim).focus == i
-                self.sim.rotate(1)
-                self.sim.wait(0.25)
-                if again and not readable(whole, Picture(self.sim, s.lcd), n, s.scale):
-                    self.note("weak", s.name(n))
+            moved = (o["x"], o["y"]) != (n["x"], n["y"])
+            told = lambda: differ(lit, self.sim.picture(r)) >= 12 and (
+                moved or readable(whole, Picture(self.sim, s.lcd), n, s.scale))
+            if told():
+                return
+            self.sim.rotate(-1)            # once more, with time to draw: a busy computer, a window sliding in
+            self.sim.wait(0.3)
+            whole, seen = Picture(self.sim, s.lcd), Screen(self.sim)
+            f = seen.node.get(i)
+            if seen.focus != i or not f:
+                return self.sim.rotate(1)
+            lit = self.sim.picture([max(0, f["x"] - m), max(0, f["y"] - m), n["w"] + 2 * m, n["h"] + 2 * m])
+            self.sim.rotate(1)
+            self.sim.wait(0.3)
+            if not told():
+                self.note("invisible" if differ(lit, self.sim.picture(r)) < 12 else "weak", s.name(n))
         else:                              # the step scrolled it away: step back, and compare with its like
             self.sim.rotate(-1)
             back = Screen(self.sim)
