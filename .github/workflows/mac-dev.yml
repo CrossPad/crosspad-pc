@@ -1,0 +1,38 @@
+name: mac-dev
+
+on:
+  push:
+    branches: [wip/pc-mac]
+
+jobs:
+  mac:
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          token: ${{ secrets.SUBMODULE_PAT }}
+      - run: brew install ninja sdl2 ccache || brew install ninja sdl2-compat ccache
+      - uses: actions/cache@v4
+        with:
+          path: ~/Library/Caches/ccache
+          key: mac-ccache-${{ github.sha }}
+          restore-keys: mac-ccache-
+      - name: Configure (default options)
+        run: cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTING=ON -DCMAKE_PREFIX_PATH="$(brew --prefix)" -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+      - name: Build
+        run: cmake --build build -- -k 0
+      - name: Test
+        run: ctest --test-dir build --output-on-failure -LE gui -j4
+      - name: Run headless
+        if: success() || failure()
+        run: python3 .github/workflows/mac_probe.py dummy
+      - name: Run with Cocoa
+        if: success() || failure()
+        run: python3 .github/workflows/mac_probe.py cocoa
+      - uses: actions/upload-artifact@v4
+        if: success() || failure()
+        with:
+          name: mac-shots
+          path: out/
