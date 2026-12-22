@@ -89,6 +89,7 @@ def record(out):
             tap(160, 221)
             for _ in range(8):
                 command(PORT, "pad_press", pad=0, vel=100)
+                time.sleep(0.03)   # the simulated CrossPad looks at its pads once a millisecond
                 command(PORT, "pad_release", pad=0)
                 keep()
                 time.sleep(0.75)
