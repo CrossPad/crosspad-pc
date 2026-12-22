@@ -8,6 +8,10 @@
 
 #include "runtime/AppLink.hpp"
 #include "runtime/AppPackage.hpp"
+#ifdef _WIN32
+#include "pc_stubs/PcExePath.hpp"
+#include "runtime/Coprocess.hpp"
+#endif
 
 #include <fstream>
 #include <thread>
@@ -151,6 +155,24 @@ TEST_CASE("runtime apps: a .zip runs nothing and writes nowhere else", "[runtime
     CHECK_FALSE(fs::exists(appsDir().parent_path() / "evil"));
     CHECK_FALSE(fs::exists(workDir() / "evil"));
 }
+
+#ifdef _WIN32
+TEST_CASE("runtime apps: a program is not taken from the current folder", "[runtime]")
+{
+    const fs::path here = workDir() / "planted";
+    fs::create_directories(here);
+    const fs::path cmd = pc_find_program(L"cmd");
+    REQUIRE(cmd.is_absolute());
+    for (const char* name : {"py.exe", "crosspad-planted.exe"}) fs::copy_file(cmd, here / name);
+    std::ofstream(here / "py.bat") << "@echo planted\n";
+    const fs::path was = fs::current_path();
+    fs::current_path(here);
+    CHECK(pc_find_program(L"crosspad-planted").empty());
+    CHECK(fs::path(pc_find_program(L"py")).parent_path() != here);
+    CHECK_FALSE(Coprocess::start({"crosspad-planted", "/c", "exit"}, here.string(), {}));
+    fs::current_path(was);
+}
+#endif
 
 TEST_CASE("runtime apps: a line is a message or goes to the log", "[runtime]")
 {

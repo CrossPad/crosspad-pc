@@ -69,6 +69,7 @@ set(CORE_TEST_SOURCES
     ${PROJECT_SOURCE_DIR}/src/runtime/AppProtocol.cpp
     ${PROJECT_SOURCE_DIR}/src/runtime/AppLink.cpp
     ${PROJECT_SOURCE_DIR}/src/runtime/Coprocess.cpp
+    ${PROJECT_SOURCE_DIR}/src/pc_stubs/PcExePath.cpp
 
     # The sampler's waveform cache and loader (test_waveform_loader)
     ${PROJECT_SOURCE_DIR}/src/apps/crosspad-sampler/src/SamplerPlatformCallbacks.cpp

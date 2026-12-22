@@ -232,6 +232,7 @@ std::vector<ReleaseInfo> PcUpdater::listReleases()
 
 #include <Windows.h>
 #include <winhttp.h>
+#include "runtime/Coprocess.hpp"
 
 #include <fstream>
 #include <filesystem>
@@ -471,9 +472,15 @@ static bool downloadExtractAndCache(const ReleaseInfo& release,
         for (size_t at = 0; (at = s.find('\'', at)) != std::string::npos; at += 2) s.insert(at, 1, '\'');
         return "'" + s + "'";
     };
-    std::string cmd = "powershell -NoProfile -Command \"Expand-Archive -LiteralPath "
-        + quoted(zipPath) + " -DestinationPath " + quoted(extractDir) + " -Force\"";
-    if (system(cmd.c_str()) != 0) {
+    auto unpack = pc_apps::Coprocess::start({"powershell", "-NoProfile", "-Command",
+        "$ErrorActionPreference = 'Stop'; Expand-Archive -LiteralPath " + quoted(zipPath) +
+        " -DestinationPath " + quoted(extractDir) + " -Force"}, tempDir, {});
+    if (unpack) {
+        unpack->closeInput();
+        char out[512];
+        while (unpack->read(out, sizeof out)) {}
+    }
+    if (!unpack || unpack->wait() != 0) {
         if (progressCb) progressCb(UpdateState::Error, 0, "Extraction failed");
         return false;
     }
@@ -699,8 +706,12 @@ static void launchBatAndExit(const std::string& batPath)
     PROCESS_INFORMATION pi = {};
     std::wstring cmdLine = L"cmd.exe /c \"" + wBatPath + L"\"";
 
-    BOOL ok = CreateProcessW(nullptr, cmdLine.data(), nullptr, nullptr,
-        FALSE, CREATE_NEW_CONSOLE, nullptr, nullptr, &si, &pi);
+    // cmd by its full path, and in its own folder: the script's tasklist, find
+    // and timeout are looked for in the current one first.
+    const std::wstring cmdExe = pc_find_program(L"cmd");
+    const std::wstring cwd = cmdExe.substr(0, cmdExe.find_last_of(L'\\'));
+    BOOL ok = CreateProcessW(cmdExe.c_str(), cmdLine.data(), nullptr, nullptr,
+        FALSE, CREATE_NEW_CONSOLE, nullptr, cwd.c_str(), &si, &pi);
     if (ok) {
         CloseHandle(pi.hThread);
         CloseHandle(pi.hProcess);
