@@ -343,7 +343,7 @@ This simulator must stay compatible with the ESP32-S3 firmware ([platform-idf](h
 - **PadManager is the single source of truth** for pad state, note mapping, and LED coordination. Always route pad events through PadManager, not directly to apps.
 - **Settings persistence** uses `IKeyValueStore` abstraction — ESP32 uses NVS, PC uses filesystem. `CrosspadSettings` singleton must be loaded/saved through this interface.
 - **crosspad-gui components** are shared — launcher, status bar, styles. The PC simulator sets `IGuiPlatform` for display dimensions and hooks.
-- **LCD resolution** is 320x240 (`CP_LCD_HOR_RES`/`CP_LCD_VER_RES`), matching hardware. The SDL window is larger (800x942, `Stm32EmuWindow::WIN_W/WIN_H`): the device's front with the cables in its sockets round it; the LCD is at (260,155), 1:1.
+- **LCD resolution** is 320x240 (`CP_LCD_HOR_RES`/`CP_LCD_VER_RES`), matching hardware. The SDL window is larger (800x942, `Stm32EmuWindow::WIN_W/WIN_H`): the device's front with the cables in its sockets round it; the LCD is at (260,155), 1:1. A screen without the room for it gets the whole window scaled down (`sdl_hal_fit_window()`), which the mouse and the control port follow; the screenshot then has the window's size.
 
 ### Remote Control Server
 

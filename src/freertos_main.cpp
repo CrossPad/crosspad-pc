@@ -196,6 +196,9 @@ int main(int argc, char** argv)
         freopen("CONOUT$", "w", stdout);
         freopen("CONOUT$", "w", stderr);
     }
+#else
+    // Line by line into a log file too: a hang or a kill keeps what was said.
+    setvbuf(stdout, nullptr, _IOLBF, 0);
 #endif
     // Report what this build was made of and exit — the simulator's equivalent
     // of the firmware's APP_VERSIONS over CDC, so the app manager can ask both
