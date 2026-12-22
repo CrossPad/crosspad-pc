@@ -1116,6 +1116,19 @@ if(WIN32)
             COMMENT "Copying SDL2.dll to output directory"
         )
     endif()
+
+    # A clean Windows has no Visual C++ runtime (MSVCP140.dll): it ships beside
+    # the exe, as SDL2.dll does.
+    set(CMAKE_INSTALL_SYSTEM_RUNTIME_LIBS_SKIP ON)
+    include(InstallRequiredSystemLibraries)
+    if(CMAKE_INSTALL_SYSTEM_RUNTIME_LIBS)
+        add_custom_command(TARGET CrossPad POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                ${CMAKE_INSTALL_SYSTEM_RUNTIME_LIBS} "$<TARGET_FILE_DIR:CrossPad>"
+            COMMENT "Copying the Visual C++ runtime to output directory"
+            COMMAND_EXPAND_LISTS
+        )
+    endif()
 endif()
 
 target_compile_definitions(CrossPad PRIVATE USE_FREERTOS=1)

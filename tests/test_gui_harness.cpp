@@ -251,18 +251,15 @@ static bool launchSimulator() {
     // The cases start at the launcher, not under the boot splash; inherited.
     SetEnvironmentVariableA("CROSSPAD_NO_SPLASH", "1");
 
-    // CMake's absolute path first: CTest runs from build/tests. The others are
-    // for a run by hand from the repository or from bin/.
-    const char* paths[] = {
-#ifdef CROSSPAD_SIM_BIN
-        CROSSPAD_SIM_BIN,
-#endif
-        "bin\\CrossPad.exe", "CrossPad.exe",
-    };
+    // Try multiple paths — test may run from project root or from bin/
+    const char* paths[] = { "bin\\CrossPad.exe", "CrossPad.exe", "..\\bin\\CrossPad.exe" };
     bool launched = false;
     for (auto path : paths) {
+        char cmd[MAX_PATH];
+        strncpy(cmd, path, MAX_PATH - 1);
+        cmd[MAX_PATH - 1] = '\0';
         memset(&pi, 0, sizeof(pi));
-        if (CreateProcessA(path, NULL, NULL, NULL, FALSE,
+        if (CreateProcessA(NULL, cmd, NULL, NULL, FALSE,
                            CREATE_NEW_PROCESS_GROUP, NULL, NULL, &si, &pi)) {
             launched = true;
             break;
