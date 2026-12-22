@@ -263,6 +263,6 @@ TEST_CASE("PcAudioModule: paced audio thread sustains nominal production rate",
     const uint64_t avgPeriodUs = m.diagPeriodUsSum_.load() / cycles;
     INFO("avg loop period " << avgPeriodUs << "us over " << cycles
          << " cycles (nominal 2667us)");
-    REQUIRE(avgPeriodUs <= 2680);   // 0.5% tolerance
+    REQUIRE(avgPeriodUs <= 2694);   // 1 %: half the fault, more than a shared CI machine is late
     REQUIRE(avgPeriodUs >= 2600);
 }

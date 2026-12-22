@@ -166,7 +166,7 @@ for it (standard on desktop distros with `pipewire.conf`'s default RT rules).
 | Linux, PipeWire daemon reachable | **Native `pw_stream`** (this doc) | Primary path — direct `Audio/Sink`/`Audio/Source` nodes, no PulseAudio round-trip. |
 | Linux, daemon unreachable at startup | `pactl` null-sinks + `libpulse-simple` monitor capture | Legacy path (`LinuxPipewireSinks.cpp`), selected automatically by `VirtualSinkFactory` when `PwVirtualSinkManager::isAvailable()` is false. |
 | Windows | None yet | Planned: WASAPI loopback capture, VB-CABLE interop. No virtual audio *endpoint* is possible without a signed kernel driver — CrossPad will not ship one; users install VB-CABLE and CrossPad will auto-detect it. |
-| macOS | None yet | Planned: BlackHole auto-detection (same reasoning as Windows — no in-process virtual device without a signed driver/extension). |
+| macOS | None | An installed BlackHole or Loopback device is an ordinary CoreAudio device: pick it in the jack panel ([building-macos.md](building-macos.md#audio-and-midi)). |
 
 ## Build Requirements
 
@@ -222,6 +222,5 @@ CROSSPAD_PW_TEST_MUTATE=1 build/bin/crosspad_tests "[.mutate]"
 ## Roadmap
 
 - Windows WASAPI loopback capture + VB-CABLE auto-detection
-- macOS BlackHole auto-detection
 - Settings-screen UI toggle for `pw_takeover_default` (currently prefs-file only)
 - System tray with per-channel mute/volume (background operation)
