@@ -11,9 +11,9 @@
 #include <utility>
 #include <vector>
 
-#ifdef CROSSPAD_WRAP_LV_ASYNC
-extern "C" lv_result_t __real_lv_async_call(lv_async_cb_t cb, void* user);
-#define LV_ASYNC_CALL_DIRECT __real_lv_async_call
+#ifdef CROSSPAD_OWN_LV_ASYNC
+extern "C" lv_result_t lv_async_call_direct(lv_async_cb_t cb, void* user);
+#define LV_ASYNC_CALL_DIRECT lv_async_call_direct
 #else
 #define LV_ASYNC_CALL_DIRECT lv_async_call
 #endif
@@ -74,8 +74,8 @@ void post(lv_async_cb_t cb, void* user)
 
 } // namespace pc_gui
 
-#ifdef CROSSPAD_WRAP_LV_ASYNC
-extern "C" lv_result_t __wrap_lv_async_call(lv_async_cb_t cb, void* user)
+#ifdef CROSSPAD_OWN_LV_ASYNC
+extern "C" lv_result_t lv_async_call(lv_async_cb_t cb, void* user)
 {
     pc_gui::post(cb, user);
     return LV_RESULT_OK;

@@ -37,8 +37,8 @@ bin/CrossPad
 
 | | Linux | Windows | macOS |
 |---|---|---|---|
-| Apps, audio, MIDI | yes | yes | builds; little tested |
-| Serial ports (USB-C socket, Serial app) | yes | yes | no |
+| Apps, audio, MIDI | yes | yes | new: starts and draws in CI, see the [macOS notes](docs/building-macos.md) |
+| Serial ports (USB-C socket, Serial app) | yes | yes | yes, not tried on a Mac yet |
 | CrossPad as an audio device for other programs | yes (PipeWire, PulseAudio) | no | no |
 
 ## Documentation
