@@ -30,9 +30,9 @@ SDL_Window * cp_sdl_create_window(const char * title, int x, int y, int w, int h
  * handler finds its indev by comparing read_cb against its own, so the
  * moment crosspad-gui's touch_gesture wraps read_cb -- as it does the panel's
  * on the board -- the mouse stops reaching LVGL at all. This one is fed from
- * an SDL event watch, which sees real mouse events when they are pumped and
- * the control port's SDL_PushEvent ones as they are pushed, and reads in
- * LVGL's event mode, one read per event, like the driver it replaces. */
+ * an SDL event watch, which sees mouse events when they are pumped, and reads
+ * in LVGL's event mode, one read per event, like the driver it replaces. The
+ * control port's finger comes in beside it (sdl_hal_remote_touch()). */
 static struct {
   int32_t x, y;
   bool down;
@@ -46,14 +46,13 @@ static void touch_read(lv_indev_t * indev, lv_indev_data_t * data)
   data->state = s_touch.down ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
 }
 
-static struct {
-  int32_t x, y;
-} s_remote;
-
-void sdl_hal_remote_point(int32_t x, int32_t y)
+void sdl_hal_remote_touch(int32_t x, int32_t y, bool down)
 {
-  s_remote.x = x;
-  s_remote.y = y;
+  if (!s_mouse) return;
+  s_touch.x = x;
+  s_touch.y = y;
+  s_touch.down = down;
+  lv_indev_read(s_mouse);
 }
 
 static int touch_watch(void * user, SDL_Event * e)
@@ -63,8 +62,7 @@ static int touch_watch(void * user, SDL_Event * e)
   /* An event watch runs on whichever thread pushes the event -- SDL's own
    * signal and hotplug paths included -- so nothing of LVGL is touched for an
    * event this driver does not take. The ones it takes come from the LVGL
-   * thread: SDL_PollEvent() in the SDL driver's timer, and the control
-   * port's SDL_PushEvent() inside remote::process_pending(). */
+   * thread: SDL_PollEvent() in the SDL driver's timer. */
   if (e->type != SDL_MOUSEBUTTONDOWN && e->type != SDL_MOUSEBUTTONUP &&
       e->type != SDL_MOUSEMOTION && e->type != SDL_WINDOWEVENT) return 0;
 #ifdef __EMSCRIPTEN__
@@ -98,11 +96,6 @@ static int touch_watch(void * user, SDL_Event * e)
     default:
       return 0;
   }
-  if ((e->type == SDL_MOUSEBUTTONDOWN && e->button.which == CROSSPAD_REMOTE_MOUSE_ID) ||
-      (e->type == SDL_MOUSEMOTION && e->motion.which == CROSSPAD_REMOTE_MOUSE_ID)) {
-    s_touch.x = s_remote.x;
-    s_touch.y = s_remote.y;
-  }
   lv_indev_read(s_mouse);
   return 0;
 }
@@ -135,9 +128,8 @@ static Uint32 s_moved_at;
 static int cursor_watch(void * user, SDL_Event * e)
 {
   (void)user;
-  if ((e->type == SDL_MOUSEMOTION && e->motion.which != CROSSPAD_REMOTE_MOUSE_ID &&
-       (e->motion.xrel || e->motion.yrel)) ||
-      (e->type == SDL_MOUSEBUTTONDOWN && e->button.which != CROSSPAD_REMOTE_MOUSE_ID)) {
+  if ((e->type == SDL_MOUSEMOTION && (e->motion.xrel || e->motion.yrel)) ||
+      e->type == SDL_MOUSEBUTTONDOWN) {
     s_moved_at = SDL_GetTicks();
     if (SDL_ShowCursor(SDL_QUERY) == SDL_DISABLE) SDL_ShowCursor(SDL_ENABLE);
   }

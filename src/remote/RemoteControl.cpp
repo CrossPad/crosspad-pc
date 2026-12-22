@@ -429,14 +429,14 @@ static std::string handle_screenshot(const std::string& json = "") {
            json_string("data", b64) + "}";
 }
 
-/// Deferred half of a click: the button-up pushed once hold_ms have passed.
+/// Deferred half of a click: the finger lifts once hold_ms have passed.
 /// The mouse indev is polled every ~30 ms and only samples the button state,
-/// so a down and an up pushed back to back are never seen as a press at all.
+/// so a press and a release back to back are never seen as a press at all.
 static void click_release_cb(lv_timer_t* t) {
-    auto* ev = static_cast<SDL_Event*>(lv_timer_get_user_data(t));
-    SDL_PushEvent(ev);
+    auto* p = static_cast<lv_point_t*>(lv_timer_get_user_data(t));
+    sdl_hal_remote_touch(p->x, p->y, false);
     remote::cursor_release();
-    delete ev;
+    delete p;
 }
 
 static std::string handle_click(const std::string& json) {
@@ -461,8 +461,8 @@ static std::string handle_click(const std::string& json) {
     if (holdMs < 0) holdMs = 0;
     if (holdMs > 5000) holdMs = 5000;
 
-    // LVGL coordinates are the layout's; SDL event coordinates are those times
-    // the window zoom, which is what the mouse driver in hal.c divides by.
+    // LVGL coordinates are the layout's; window ones are those times the
+    // window zoom, or through the renderer's logical size.
     int lx, ly;
     if (space == "lcd") {
         lx = x + panel_x();
@@ -493,46 +493,15 @@ static std::string handle_click(const std::string& json) {
                   json_int("h", lv_area_get_height(&a)) + "}";
     }
 
-    SDL_Window* window = sdl_hal_window(s_disp);
-    Uint32 windowId = SDL_GetWindowID(window);
-
-    sdl_hal_remote_point(lx, ly);
-    SDL_Event ev = {};
-    ev.type = SDL_MOUSEMOTION;
-    ev.motion.windowID = windowId;
-    ev.motion.which = CROSSPAD_REMOTE_MOUSE_ID;
-    ev.motion.x = wx;
-    ev.motion.y = wy;
-    SDL_PushEvent(&ev);
-
-    ev = {};
-    ev.type = SDL_MOUSEBUTTONDOWN;
-    ev.button.windowID = windowId;
-    ev.button.which = CROSSPAD_REMOTE_MOUSE_ID;
-    ev.button.button = SDL_BUTTON_LEFT;
-    ev.button.state = SDL_PRESSED;
-    ev.button.x = wx;
-    ev.button.y = wy;
-    ev.button.clicks = 1;
-    SDL_PushEvent(&ev);
+    sdl_hal_remote_touch(lx, ly, true);
     remote::cursor_press(lx, ly);
 
-    auto* up = new SDL_Event{};
-    up->type = SDL_MOUSEBUTTONUP;
-    up->button.windowID = windowId;
-    up->button.which = CROSSPAD_REMOTE_MOUSE_ID;
-    up->button.button = SDL_BUTTON_LEFT;
-    up->button.state = SDL_RELEASED;
-    up->button.x = wx;
-    up->button.y = wy;
-    up->button.clicks = 1;
     if (holdMs == 0) {
-        SDL_PushEvent(up);
+        sdl_hal_remote_touch(lx, ly, false);
         remote::cursor_release();
-        delete up;
     } else {
         // We are on the LVGL thread (process_pending), so a timer is safe here.
-        lv_timer_t* t = lv_timer_create(click_release_cb, (uint32_t)holdMs, up);
+        lv_timer_t* t = lv_timer_create(click_release_cb, (uint32_t)holdMs, new lv_point_t{ (lv_coord_t)lx, (lv_coord_t)ly });
         lv_timer_set_repeat_count(t, 1);
     }
 
@@ -548,47 +517,25 @@ static std::string handle_click(const std::string& json) {
 
 /* A drag with the mouse, the board's finger: press at (x1,y1), move to
  * (x2,y2) in `steps` even steps over `ms`, rest there `rest_ms`, release.
- * The same SDL events a real mouse makes, so LVGL's scrolling, its momentum
- * and the swipe recogniser on the indev all see an ordinary drag. A rest
+ * Through the same indev as the mouse, so LVGL's scrolling, its momentum
+ * and the swipe recogniser on it all see an ordinary drag. A rest
  * longer than LVGL's momentum window lets go without a flick. The reply comes
  * at once; the drag takes ms + rest_ms after it. */
 struct DragJob {
-    Uint32 windowId;
-    int x1, y1, x2, y2;   // window pixels
+    int x1, y1, x2, y2;   // display points
     int steps, step = 0;
     uint32_t restMs;
 };
 
-static void drag_push(Uint32 type, Uint32 windowId, int x, int y) {
-    SDL_Event ev = {};
-    ev.type = type;
-    if (type == SDL_MOUSEMOTION) {
-        ev.motion.windowID = windowId;
-        ev.motion.which = CROSSPAD_REMOTE_MOUSE_ID;
-        ev.motion.state = SDL_BUTTON_LMASK;
-        ev.motion.x = x;
-        ev.motion.y = y;
-    } else {
-        ev.button.windowID = windowId;
-        ev.button.which = CROSSPAD_REMOTE_MOUSE_ID;
-        ev.button.button = SDL_BUTTON_LEFT;
-        ev.button.state = type == SDL_MOUSEBUTTONDOWN ? SDL_PRESSED : SDL_RELEASED;
-        ev.button.x = x;
-        ev.button.y = y;
-        ev.button.clicks = 1;
-    }
-    int lx, ly;
-    window_to_display(x, y, lx, ly);
-    sdl_hal_remote_point(lx, ly);
-    SDL_PushEvent(&ev);
-    if (type == SDL_MOUSEBUTTONDOWN) remote::cursor_press(lx, ly);
-    else if (type == SDL_MOUSEBUTTONUP) remote::cursor_release();
-    else remote::cursor_move(lx, ly);
+static void drag_to(int x, int y, bool down) {
+    sdl_hal_remote_touch(x, y, down);
+    if (down) remote::cursor_move(x, y);
+    else remote::cursor_release();
 }
 
 static void drag_release_cb(lv_timer_t* t) {
     auto* job = static_cast<DragJob*>(lv_timer_get_user_data(t));
-    drag_push(SDL_MOUSEBUTTONUP, job->windowId, job->x2, job->y2);
+    drag_to(job->x2, job->y2, false);
     delete job;
 }
 
@@ -597,11 +544,11 @@ static void drag_step_cb(lv_timer_t* t) {
     job->step++;
     const int x = job->x1 + (job->x2 - job->x1) * job->step / job->steps;
     const int y = job->y1 + (job->y2 - job->y1) * job->step / job->steps;
-    drag_push(SDL_MOUSEMOTION, job->windowId, x, y);
+    drag_to(x, y, true);
     if (job->step < job->steps) return;
     lv_timer_delete(t);
     if (job->restMs == 0) {
-        drag_push(SDL_MOUSEBUTTONUP, job->windowId, job->x2, job->y2);
+        drag_to(job->x2, job->y2, false);
         delete job;
         return;
     }
@@ -632,23 +579,22 @@ static std::string handle_drag(const std::string& json) {
     if (restMs < 0) restMs = 0;
     if (restMs > 5000) restMs = 5000;
 
-    auto toWindow = [&](int x, int y, int& wx, int& wy) {
+    auto toDisplay = [&](int x, int y, int& lx, int& ly) {
         if (space == "lcd") {
-            display_to_window(x + panel_x(), y + panel_y(), wx, wy);
+            lx = x + panel_x();
+            ly = y + panel_y();
         } else {
-            wx = x;
-            wy = y;
+            window_to_display(x, y, lx, ly);
         }
     };
     auto* job = new DragJob{};
-    job->windowId = SDL_GetWindowID(sdl_hal_window(s_disp));
-    toWindow(x1, y1, job->x1, job->y1);
-    toWindow(x2, y2, job->x2, job->y2);
+    toDisplay(x1, y1, job->x1, job->y1);
+    toDisplay(x2, y2, job->x2, job->y2);
     job->steps = steps;
     job->restMs = (uint32_t)restMs;
 
-    drag_push(SDL_MOUSEMOTION, job->windowId, job->x1, job->y1);
-    drag_push(SDL_MOUSEBUTTONDOWN, job->windowId, job->x1, job->y1);
+    sdl_hal_remote_touch(job->x1, job->y1, true);
+    remote::cursor_press(job->x1, job->y1);
     lv_timer_create(drag_step_cb, (uint32_t)(ms / steps > 0 ? ms / steps : 1), job);
 
     return "{" + json_bool("ok", true) + "," +

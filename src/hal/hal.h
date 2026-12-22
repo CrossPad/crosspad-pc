@@ -19,13 +19,10 @@ extern "C" {
  *      DEFINES
  *********************/
 
-/* The `which` of the mouse events the control port pushes, so that they are
- * told from the person's own (remote/RemoteCursor.hpp). */
-#define CROSSPAD_REMOTE_MOUSE_ID 0x43505243u
-/** The display point its next press or motion is at. Said here as well as in
- * the event: SDL2 brings a pushed event's window coordinates into the
- * renderer's logical ones, sdl2-compat (SDL3 underneath) does not. */
-void sdl_hal_remote_point(int32_t x, int32_t y);
+/** The control port's finger on the touch panel, at a display point: what the
+ * mouse does, without an SDL event -- whose window coordinates SDL2 and
+ * sdl2-compat treat differently when pushed. LVGL thread only. */
+void sdl_hal_remote_touch(int32_t x, int32_t y, bool down);
 
 /**********************
  *      TYPEDEFS
