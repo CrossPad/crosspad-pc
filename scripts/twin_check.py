@@ -13,7 +13,7 @@ CrossPad has vouched for time beyond the moment. Exits 1 when a step fails; pict
   python3 scripts/twin_check.py                       # bin/CrossPad on both sides
   python3 scripts/twin_check.py --device bin/CrossPad-reps   # the kit's firmware as the CrossPad
 """
-import argparse, json, os, shutil, socket, statistics, subprocess, sys, tempfile, time
+import argparse, base64, json, os, shutil, socket, statistics, subprocess, sys, tempfile, time
 
 from PIL import Image, ImageChops, ImageFilter
 
@@ -55,6 +55,9 @@ class Sim:
         self.proc.wait(timeout=10)
 
 
+# How far apart, in ms of the CrossPad's clock, the two pictures of something moving may be: the notes
+# go at 112 px/s at most here, so that this is half a pixel and shows as one at the most.
+SAME_MOMENT = 5
 METERS = (276, 0, 320, 28)   # the top bar's CPU and voices: the CrossPad's own, not sent
 
 
@@ -93,12 +96,18 @@ def studio(device, tap, compare):
     back()
 
 
+def save(reply, file):
+    with open(file, "wb") as f:
+        f.write(base64.b64decode(reply["data"]))
+    return reply
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     binary = os.path.join(ROOT, "bin", "CrossPad" + (".exe" if os.name == "nt" else ""))
     ap.add_argument("--device", default=binary, help="the simulator that plays the CrossPad")
     ap.add_argument("--view", default=binary)
-    ap.add_argument("--port", type=int, default=19860, help="four ports from here on are used")
+    ap.add_argument("--port", type=int, default=19890, help="four ports from here on are used")
     ap.add_argument("--out", default=None)
     a = ap.parse_args()
     out = os.path.abspath(a.out or tempfile.mkdtemp(prefix="twin_check_"))
@@ -109,23 +118,29 @@ def main():
     view = Sim("view", os.path.abspath(a.view), a.port + 1, ["--follow", f"tcp:127.0.0.1:{link}", "--lcd"], out)
     failed, delays = [], []
 
-    def compare(name, moving=False, meters=True):
+    def shoot(files):
         tick = device("twin")["tick"] + 250
-        files = [os.path.join(out, f"{name}_{side}.png") for side in ("device", "view")]
-        for sim, file in zip((device, view), files):
-            if os.path.exists(file + ".json"):
-                os.remove(file + ".json")
-            sim("shot_at", tick=tick, file=file)
+        for sim in (device, view):
+            sim("shot_at", tick=tick)
         meta = []
-        for file in files:
-            Sim.wait(lambda: os.path.exists(file + ".json") and os.path.getsize(file + ".json"), 5, file)
-            meta.append(json.load(open(file + ".json")))
+        for sim, file in zip((device, view), files):
+            Sim.wait(lambda: sim("shot")["ready"], 5, file)
+            meta.append(save(sim("shot"), file))
+        return meta
+
+    def compare(name, moving=False, meters=True):
+        files = [os.path.join(out, f"{name}_{side}.png") for side in ("device", "view")]
+        for _ in range(10 if moving else 1):
+            meta = shoot(files)
+            # A busy computer draws the device's picture late, of another moment: take the next one.
+            apart_ms = abs(meta[0]["tick"] - meta[1]["tick"])
+            if apart_ms <= SAME_MOMENT:
+                break
         differ, far = apart(*files, meters)
         delay = (meta[1]["us"] - meta[0]["us"]) / 1000
         delays.append(delay)
-        # Moving: the device's clock may tick on once more before it draws, and a note crossing the
-        # playhead (fewer than 150 pixels) dims on one side first.
-        ok = abs(meta[0]["tick"] - meta[1]["tick"]) <= 2 and far < 150 if moving else differ == 0
+        # A note crossing the playhead (fewer than 150 pixels) dims on one side first.
+        ok = apart_ms <= SAME_MOMENT and far < 150 if moving else differ == 0
         if not ok:
             failed.append(name)
         print(f"{'ok  ' if ok else 'FAIL'} {name:14} ticks {meta[0]['tick']}/{meta[1]['tick']}  {differ} px differ, "
@@ -178,7 +193,7 @@ def main():
         # the CrossPad unplugged, restarted and back
         device.stop()
         Sim.wait(lambda: "gone" in view("twin")["said"], 5, "the view to say that the CrossPad is gone")
-        view("screenshot", file=os.path.join(out, "gone.png"))
+        save(view("screenshot"), os.path.join(out, "gone.png"))
         device = Sim("device", os.path.abspath(a.device), a.port, ["--lcd"], out, CROSSPAD_TWIN_LISTEN=str(link))
         Sim.wait(lambda: view("twin")["stats"]["lock"], 15, "the view to lock on again")
         time.sleep(2.5)

@@ -7,10 +7,12 @@
 #include "Verbs.hpp"
 
 #include "RemoteCursor.hpp"
+#include "ScreenshotFile.hpp"
 #include "crosspad_app.hpp"
 #include "hal/hal.h"
 #include "runtime/RuntimeApps.hpp"
 #include "pc_stubs/GuiThread.hpp"
+#include "pc_stubs/PcExePath.hpp"
 #include "stm32_emu/Stm32EmuWindow.hpp"
 #include "twin/Follow.hpp"
 #include "twin/Lockstep.hpp"
@@ -142,6 +144,16 @@ static bool read_framebuffer(float zoom, const SDL_Rect* rect, int w, int h, uin
     return true;
 }
 
+/// Where the panel is in the coordinates of a reply that has @p scale of them
+/// to a display pixel: a place there is lcd_origin + scale * the panel's.
+static void set_panel(Reply& r, float scale, bool panelIsAll = false) {
+    r["lcd_origin"][0] = panelIsAll ? 0 : (int)(panel_x() * scale);
+    r["lcd_origin"][1] = panelIsAll ? 0 : (int)(panel_y() * scale);
+    r["lcd_size"][0]   = (int)(panel_w() * scale);
+    r["lcd_size"][1]   = (int)(panel_h() * scale);
+    r["scale"]         = scale;
+}
+
 /// A point of the request: "space" lcd is what pictures of the panel, enc_group
 /// and the UI code use, window the raw SDL window.
 struct Point {
@@ -265,6 +277,9 @@ static void screenshot(const Args& a, Reply& r) {
     r["format"] = "png";
     const std::string file = a.text("file");
     if (!file.empty()) {
+        // Only for crosspad-mcp up to 12, which asks for exactly this place; goes once 13 is released.
+        if (!remote::screenshotFileAllowed(file, pc_exe_path()))
+            throw Refused("no file is written there: take the picture from the reply's data (ask without \"file\")");
         FILE* f = fopen(file.c_str(), "wb");
         if (!f) throw Refused("cannot write file: " + file);
         fwrite(png.data(), 1, png.size(), f);
@@ -274,30 +289,27 @@ static void screenshot(const Args& a, Reply& r) {
     } else {
         r["encoding"] = "base64";
     }
-    r["lcd_origin"][0] = lcd ? 0 : panel.x;
-    r["lcd_origin"][1] = lcd ? 0 : panel.y;
-    r["lcd_size"][0]   = panel.w;
-    r["lcd_size"][1]   = panel.h;
-    r["scale"]         = zoom;
+    set_panel(r, zoom, lcd);
     if (!file.empty()) return;
     append_data(r, base64_encode(png.data(), png.size()));
 }
 
 /* A picture of one moment, for comparing a CrossPad with its view: drawn once
  * the CrossPad's lv_tick is `tick`, in a view (src/twin/) exactly then. The
- * reply comes at once; the file carries the picture, <file>.json the tick it
- * was drawn at and the time of this computer. */
-static struct { bool on = false; uint32_t tick = 0; JsonDocument args; std::string file; } s_shot;
+ * reply comes at once; `shot` has the picture when it is taken, with the tick
+ * it was drawn at and the time of this computer. */
+static struct { bool on = false; uint32_t tick = 0; std::string taken; } s_shot;
 static uint32_t shot_tick() { return twin::locked() ? twin::boardTick() : lv_tick_get(); }
 
 static void shot_at(const Args& a, Reply& r) {
-    s_shot.file = a.text("file");
-    if (s_shot.file.empty()) throw Refused("missing file");
-    s_shot.tick = (uint32_t)a.num("tick");
-    s_shot.args.set(a.json());
-    s_shot.on = true;
+    s_shot = {true, (uint32_t)a.num("tick"), {}};
     if (twin::locked()) twin::holdAt(s_shot.tick);
     r["now"] = shot_tick();
+}
+
+static void shot(const Args&, Reply& r) {
+    r["ready"] = !s_shot.taken.empty();
+    r.raw = s_shot.taken;
 }
 
 void remote::pollShot() {
@@ -313,19 +325,19 @@ void remote::pollShot() {
     lv_obj_invalidate(lv_screen_active());
     lv_refr_now(s_disp);
     const auto at = std::chrono::steady_clock::now().time_since_epoch();
-    JsonDocument reply;
-    Reply r{reply.to<JsonObject>(), {}};
+    JsonDocument none, doc;
+    Reply r{doc.to<JsonObject>(), {}};
+    r["ok"]    = true;
+    r["ready"] = true;
+    r["tick"]  = tick;
+    r["us"]    = (long long)std::chrono::duration_cast<std::chrono::microseconds>(at).count();
     try {
-        screenshot(Args(s_shot.args.as<JsonObjectConst>()), r);
+        screenshot(Args(none.to<JsonObject>()), r);
+        s_shot.taken = std::move(r.raw);
     } catch (const Refused& why) {
         printf("[Remote] shot_at: %s\n", why.what());
     }
     twin::resume();
-    if (FILE* f = fopen((s_shot.file + ".json").c_str(), "wb")) {
-        fprintf(f, "{\"tick\":%u,\"us\":%lld}\n", (unsigned)tick,
-                (long long)std::chrono::duration_cast<std::chrono::microseconds>(at).count());
-        fclose(f);
-    }
 }
 
 /// The view of a CrossPad (src/twin/) and the lockstep it runs in.
@@ -477,6 +489,7 @@ static const char* first_label_in(lv_obj_t* scope, int depth) {
 static void enc_group(const Args&, Reply& r) {
     lv_group_t* g = encoder_group();
     const uint32_t n = g ? lv_group_get_obj_count(g) : 0;
+    set_panel(r, 1.0f);
     r["count"]   = n;
     r["focus"]   = -1;
     r["editing"] = g && lv_group_get_editing(g);
@@ -542,8 +555,12 @@ static void ui_tree(const Args&, Reply& r) {
     lv_obj_update_layout(lv_layer_top());
     const uint16_t n = crosspad_gui::ui_tree_probe(nodes.data(), (uint16_t)nodes.size());
     auto* app = crosspad_gui::AppOrchestrator::getInstance().getForegroundApp();
-    crosspad_gui::ui_tree_json(nodes.data(), n, app ? app->getName() : "-", r.raw);
-    r.raw.replace(0, 1, "{\"ok\":true,");
+    std::string tree;
+    crosspad_gui::ui_tree_json(nodes.data(), n, app ? app->getName() : "-", tree);
+    set_panel(r, 1.0f);
+    serializeJson(r.json, r.raw);
+    r.raw.back() = ',';
+    r.raw += tree.substr(1);
 }
 
 /* The top row: which of the two bars is the page the encoder works on, where
@@ -685,6 +702,7 @@ remote::Verbs remote::uiVerbs() {
     static const Verb kVerbs[] = {
         {"screenshot", screenshot},
         {"shot_at", shot_at},
+        {"shot", shot},
         {"twin", twin_status},
         {"click", click},
         {"drag", drag},

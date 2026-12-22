@@ -109,6 +109,7 @@ private:
             for (int i = 0; i < (int)n; ++i) {
                 if (buf[i] == 0xF0) msg.clear();
                 msg.push_back(buf[i]);
+                if (msg.size() > kMaxMessage) { msg.clear(); continue; }
                 if (buf[i] == 0xF7) { receive_(msg.data(), msg.size()); msg.clear(); }
             }
         }

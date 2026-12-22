@@ -11,9 +11,14 @@
 
 namespace twin {
 
+/// No message of the protocol is longer (the board's are up to 360 bytes);
+/// one that is, is not read. What a port brings is another program's: every
+/// reader here checks it before use.
+constexpr size_t kMaxMessage = 1024;
+
 class Port {
 public:
-    /// A whole message, on the port's own thread.
+    /// A whole message, up to kMaxMessage bytes, on the port's own thread.
     using Receive = std::function<void(const uint8_t* d, size_t n)>;
     virtual ~Port() = default;
     virtual void send(const uint8_t* d, size_t n) = 0;

@@ -38,6 +38,7 @@ constexpr const char* kViewEvent = "Local\\CrossPad.view";
 #endif
 constexpr double kPortEveryMs = 1000;     // looking for the port, and whether it is still there
 constexpr double kSilentMs = 3000;        // a port that says nothing by then has no mirror
+constexpr double kRequestMs = 5000;       // from one request of the CrossPad to the next that counts
 constexpr double kHelloMs = 3000;         // the name on the picture, after each connection
 
 bool s_active = false;
@@ -181,11 +182,13 @@ void escape() {
     std::_Exit(0);
 }
 
-bool open() {
-    if (s_active) return false;
-    const bool ok = pc_fw::launchSelf({kArg, "--no-remote"});
-    if (!ok) ui_toast_show("Could not open the view", 3000, UI_TOAST_ERROR);
-    return ok;
+void open() {
+    if (s_active) return;
+    switch (pc_fw::launchSelf({kArg, "--no-remote"})) {
+    case pc_fw::Launch::Started: break;
+    case pc_fw::Launch::Running: ui_toast_show("The view is open already", 3000); break;
+    case pc_fw::Launch::Failed:  ui_toast_show("Could not open the view", 3000, UI_TOAST_ERROR); break;
+    }
 }
 
 bool needsMidiPort() {
@@ -195,9 +198,13 @@ bool needsMidiPort() {
     return false;
 }
 
-bool isRequest(const uint8_t* d, size_t n) {
+void request(const uint8_t* d, size_t n) {
     static const uint8_t kAsk[] = {0xF0, 0x7D, 0x1F, 0x0B, 0x01, 0xF7};
-    return n == sizeof kAsk && !memcmp(d, kAsk, n);
+    static double last = -1e9;
+    if (s_active || n != sizeof kAsk || memcmp(d, kAsk, n) != 0 || now_ms() - last < kRequestMs) return;
+    last = now_ms();
+    if (pc_fw::launchSelf({kArg, "--no-remote"}) == pc_fw::Launch::Started)
+        printf("[follow] the CrossPad asked for its view\n");
 }
 
 std::string status() {

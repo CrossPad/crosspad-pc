@@ -12,7 +12,7 @@
  * Response: {"ok":true,"data":"base64..."}\n
  *
  * Commands (each a function in VerbsUi.cpp or VerbsEngine.cpp):
- *   screenshot {file?,region?} — PNG of the window (or region "lcd"); the
+ *   screenshot {region?} — PNG of the window (or region "lcd"); the
  *                             reply carries lcd_origin/lcd_size/scale so a
  *                             pixel in the image maps to an LCD coordinate
  *   click {x,y,space?,hold_ms?} — mouse click; space "lcd" (panel coords, as
@@ -40,7 +40,9 @@
  *   wave_status             — waveform loader counters (requested/loaded/…)
  *                             (parity with the board's WAVE_STATUS verb)
  *   enc_group               — every widget the encoder reaches on this screen:
- *                             index, box, first caption (parity with ENC_GROUP)
+ *                             index, box, first caption (parity with ENC_GROUP);
+ *                             here and in ui_tree a box is in display pixels,
+ *                             lcd_origin and scale say where the panel is
  *   ui_find {text}          — labels holding text (any case) on the screen and
  *                             the layers above, with the box of the clickable
  *                             widget around each: tap a button by its name

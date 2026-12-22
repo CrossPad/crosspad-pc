@@ -36,8 +36,6 @@ public:
     int need(const char* key, int lo, int hi) const;
     int pad() const { return need("pad", 0, 15); }
 
-    JsonObjectConst json() const { return json_; }
-
 private:
     JsonObjectConst json_;
 };

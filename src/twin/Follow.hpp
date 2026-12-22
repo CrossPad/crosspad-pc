@@ -36,14 +36,16 @@ void poll();
 /// Escape: out of the fullscreen, then out of the program.
 void escape();
 
-/// Opens a view in a process of its own; Settings, the USB jack, and a
-/// CrossPad that asks for it.
-bool open();
+/// Opens a view in a process of its own (Settings), or says that one is open.
+void open();
 /// Windows, where a MIDI port serves one program: a view is open, in any
 /// process, and wants the CrossPad's. False elsewhere.
 bool needsMidiPort();
-/// A CrossPad's "show me on the computer" (twin_mirror.h). Any thread.
-bool isRequest(const uint8_t* d, size_t n);
+/// A message from the CrossPad the simulator holds. When it is "show me on the
+/// computer" (twin_mirror.h) a view opens, unless one is open or the last one
+/// was asked for a moment ago: a device that keeps asking does not open one
+/// window after another. LVGL thread.
+void request(const uint8_t* d, size_t n);
 
 /// How the view is doing, as JSON (the control port's `twin`).
 std::string status();

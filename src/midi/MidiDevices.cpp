@@ -40,6 +40,7 @@ static Controls          s_controls;
 static std::mutex        s_lock;             ///< which ports to open, and opening them
 static bool              s_unplugged[2];     ///< [isOut] "nothing" was picked in this run
 static std::atomic<bool> s_looking{false};
+static std::atomic<bool> s_hearsCrossPad{false};   ///< the open input is a CrossPad's
 
 /* RtMidi and SimpleBLE call from threads of their own; the pads, their LEDs
  * and the event bus (a FreeRTOS queue) belong to the LVGL thread. */
@@ -78,6 +79,7 @@ static bool update()
     if (s_usb.portName(true) == (out < 0 ? std::string{} : outs[out]) &&
         s_usb.portName(false) == (in < 0 ? std::string{} : ins[in])) return false;
     s_usb.begin(out, in);
+    s_hearsCrossPad = sharesName(s_usb.portName(false), "CrossPad");
     return true;
 }
 
@@ -98,7 +100,8 @@ void open(const Controls& controls)
     s_usb.setHandleSystemExclusive([](uint8_t* data, unsigned size) {
         pc_gui::post([frame = std::vector<uint8_t>(data, data + size)]() mutable {
 #ifndef __EMSCRIPTEN__
-            if (twin_view::isRequest(frame.data(), frame.size())) twin_view::open();
+            // Not from any other instrument that happens to be on the input.
+            if (s_hearsCrossPad) twin_view::request(frame.data(), frame.size());
 #endif
             s_controls.sysEx->handleMessage(frame.data(), (unsigned)frame.size());
         });

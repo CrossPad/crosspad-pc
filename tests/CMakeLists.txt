@@ -105,6 +105,7 @@ set(TEST_SOURCES
     test_e2e_scenarios.cpp
     test_control_json.cpp
     test_device_choice.cpp
+    test_screenshot_file.cpp
     test_waveform_loader.cpp
     test_runtime_apps.cpp
 )
@@ -256,6 +257,13 @@ if(Python3_FOUND AND NOT WIN32)
     add_test(NAME gui_encoder_walk COMMAND ${Python3_EXECUTABLE}
         ${PROJECT_SOURCE_DIR}/scripts/encoder_walk.py --core --jobs 5 --binary $<TARGET_FILE:CrossPad>)
     set_tests_properties(gui_encoder_walk PROPERTIES LABELS "gui" TIMEOUT 180)
+endif()
+
+# A view of a CrossPad that sends rubbish (its docstring; best in a build with ASAN=ON).
+if(Python3_FOUND)
+    add_test(NAME twin_fuzz COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_twin_fuzz.py
+        $<TARGET_FILE:CrossPad> 1500)
+    set_tests_properties(twin_fuzz PROPERTIES LABELS "gui" TIMEOUT 180)
 endif()
 
 add_test(NAME gui_audio_citest COMMAND gui_tests "[citest]")

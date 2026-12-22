@@ -334,7 +334,7 @@ class Walk:
             print(f"[{self.app}] {' > '.join(self.path) or 'first'}: {len(s.items())} items", flush=True)
         if self.shots:
             name = re.sub(r"[^\w-]+", "_", "-".join([self.app, *self.path]))[:120]
-            self.sim.cmd("screenshot", file=str(self.shots.resolve() / f"{name}.png"))
+            (self.shots / f"{name}.png").write_bytes(base64.b64decode(self.sim.cmd("screenshot")["data"]))
         s = self.ring(s)
         app, shape = s.app, s.shape()
         if len(self.path) >= 6:

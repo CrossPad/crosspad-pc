@@ -13,6 +13,7 @@
 #include <mutex>
 
 #include "crosspad_app.hpp"
+#include "twin/Port.hpp"
 #ifdef USE_AUDIO
 #include "sequencer/PcSequencer.hpp"
 #endif
@@ -127,6 +128,7 @@ void read_timers(bool run) {
 
 /* ── lockstep frames ──────────────────────────────────────────────────── */
 enum : uint8_t { F_TOUCH = 0, F_ENC = 1, F_PAD = 2, F_POWER = 3, F_HOST = 4, F_CLOCK = 5, F_LOST = 6, F_STATUS = 8, F_APP = 9 };
+constexpr size_t kMaxWaiting = 4096;
 struct Frame { uint8_t kind; uint32_t tick; uint8_t p[5]; std::string bytes; double at; };
 std::deque<Frame> s_frames;            // to apply, in the board's order
 
@@ -226,7 +228,8 @@ void apply_frame(const Frame& f) {
         ++s_st.host; ++s_st.inputs;
         const auto* m = reinterpret_cast<const uint8_t*>(f.bytes.data());
         const size_t n = f.bytes.size();
-        if (n < 2) break;
+        // The packing carries 8 bits, MIDI data has 7: notes index tables of 128.
+        if (n < 2 || m[0] < 0x80 || m[1] > 0x7F || (n > 2 && m[2] > 0x7F)) break;
         const uint8_t ch = m[0] & 0x0F;
         auto& in = crosspad::getMidiInputHandler();
         switch (m[0] & 0xF0) {
@@ -379,6 +382,8 @@ void take_telemetry(const char* reply) {
     }
 }
 
+constexpr long kMaxScroll = 1000000;   // px of a list; far from what a UI scale could overflow
+
 void fix_scroll(const std::string& board, const std::string& twin) {
     lv_obj_t* root = lcd_root();
     lv_obj_t* ovl = crosspad_gui::getOverlayParent();
@@ -393,7 +398,8 @@ void fix_scroll(const std::string& board, const std::string& twin) {
             long x = 0, y = 0;
             const size_t c1 = it.find(':'), c2 = it.find(':', c1 + 1);
             if (c1 != std::string::npos && c2 != std::string::npos) {
-                x = strtol(it.c_str() + c1 + 1, nullptr, 10); y = strtol(it.c_str() + c2 + 1, nullptr, 10);
+                x = std::clamp(strtol(it.c_str() + c1 + 1, nullptr, 10), -kMaxScroll, kMaxScroll);
+                y = std::clamp(strtol(it.c_str() + c2 + 1, nullptr, 10), -kMaxScroll, kMaxScroll);
                 fn(it.substr(0, c1), x, y);
             }
             at = e + 1;
@@ -453,7 +459,7 @@ void check(const Desc& b, uint32_t boardTick) {
 
     if (dCfg) {
         unsigned L = 0, T = 0, Q = 0, P = 0;
-        if (sscanf(b.cfg.c_str(), "L%uT%uQ%uP%u", &L, &T, &Q, &P) == 4) {
+        if (sscanf(b.cfg.c_str(), "L%uT%uQ%uP%u", &L, &T, &Q, &P) == 4 && L <= (unsigned)crosspad::LauncherStyle::Pads) {
             auto* cfg = crosspad::CrosspadSettings::getInstance();
             printf("[twin] correct: settings %s -> %s\n", t.cfg.c_str(), b.cfg.c_str());
             ++s_st.fixCfg;
@@ -515,7 +521,7 @@ void attach(lv_indev_t* pointer, lv_indev_t* encoder, bool viewOnly) {
 void setSameSources(bool same) { s_sameSources = same; }
 
 void frame(const uint8_t* d, size_t len) {
-    if (len < 10 || d[0] != 0xF0 || d[1] != 0x7D || d[2] != 0x1F || d[3] != 0x09) return;
+    if (len < 10 || len > kMaxMessage || d[0] != 0xF0 || d[1] != 0x7D || d[2] != 0x1F || d[3] != 0x09) return;
     Frame f{};
     f.kind = d[4];
     f.tick = ((uint32_t)d[5] << 21) | ((uint32_t)d[6] << 14) | ((uint32_t)d[7] << 7) | d[8];
@@ -529,11 +535,11 @@ void frame(const uint8_t* d, size_t len) {
     }
     if (f.kind == F_STATUS) f.bytes.assign(reinterpret_cast<const char*>(d + 9), len - 10);
     std::lock_guard<std::mutex> g(s_inMutex);
-    s_inFrames.push_back(std::move(f));
+    if (s_inFrames.size() < kMaxWaiting) s_inFrames.push_back(std::move(f));   // more: this side stands still
 }
 void check(const std::string& reply) {
     std::lock_guard<std::mutex> g(s_inMutex);
-    s_inChecks.push_back(reply);
+    if (s_inChecks.size() < 16) s_inChecks.push_back(reply);
 }
 bool wantSettings() {
     std::lock_guard<std::mutex> g(s_inMutex);
