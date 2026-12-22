@@ -12,6 +12,7 @@
 #include <RtAudio.h>
 #include <crosspad/audio/AsyncResampler.hpp>
 
+#include "RtDevice.hpp"
 #include "RtGate.hpp"
 
 #include <atomic>
@@ -28,20 +29,9 @@ public:
 
     // -- Lifecycle --
     /// Open the input device RtAudio calls @p deviceName ("" = its default
-    /// input), resolved by the instance that opens it (RtAudio numbers
-    /// devices per instance).
+    /// input).
     /// The device runs at the rate it prefers; read() returns @p engineRate.
-    bool begin(const std::string& deviceName, uint32_t engineRate,
-               uint32_t bufferFrames = 256,
-               RtAudio::Api api = RtAudio::UNSPECIFIED);
-
-    /// Open the first input device whose name contains @p nameSubstring.
-    /// On Linux forces the PulseAudio backend so that null-sink monitor
-    /// sources (used by the virtual mixer sinks) are discoverable.
-    /// Returns false if no match is found or the stream fails to start.
-    bool beginByName(const std::string& nameSubstring, uint32_t engineRate,
-                     uint32_t bufferFrames = 256);
-
+    bool begin(const std::string& deviceName, uint32_t engineRate, uint32_t bufferFrames = 256);
     void end();
 
     // -- IAudioInput --
@@ -55,28 +45,20 @@ public:
     bool failed();
 
     // -- Device management --
-    unsigned int getInputDeviceCount() const;
-    std::string getInputDeviceName(unsigned int index) const;
-    unsigned int getDefaultInputDevice() const;
     bool isOpen() const;
 
     /// Name of the currently open input device (empty if closed).
     std::string getCurrentDeviceName() const;
-    unsigned int getCurrentDeviceId() const;
 
 private:
-    std::unique_ptr<RtAudio> rtAudio_;
+    RtDevice device_;
     crosspad::AsyncResampler bridge_;
     RtGate gate_;             ///< read() against end()/begin()
     StreamWatch watch_;
     std::atomic<uint32_t> callbacks_{0};
 
     uint32_t sampleRate_    = 48000;   ///< what read() returns
-    uint32_t deviceRate_    = 48000;
-    uint32_t bufferFrames_  = 256;
     std::atomic<bool> streamOpen_{false};
-    unsigned int currentDeviceId_ = 0;
-    std::string  currentDeviceName_;
 
     std::atomic<int16_t> inPeakL_{0};
     std::atomic<int16_t> inPeakR_{0};

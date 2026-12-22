@@ -29,11 +29,6 @@ namespace crosspad { class IAudioInput; }
 namespace crosspad_pc {
 namespace audio_platform {
 
-/// True when this build can take over the system default sink (PipeWire).
-/// The loopback guard is a no-op elsewhere, so the selector never has to ask
-/// whether PipeWire exists.
-bool supportsPwTakeover();
-
 /// Relabel raw RtAudio input-device names with human-readable PipeWire source
 /// descriptions where one matches. Returns a vector the same length and order
 /// as @p rawNames. On platforms without PipeWire the names are returned
@@ -70,12 +65,6 @@ crosspad::IAudioInput* startVirtualCapture(int slot, const std::string& captureN
 
 /// Stop the slot's capturer if running (no-op otherwise).
 void stopVirtualCapture(int slot);
-
-/// The slot's capturer if currently open, else nullptr.
-crosspad::IAudioInput* virtualCaptureInput(int slot);
-
-/// True while the slot's capturer is open.
-bool virtualCaptureOpen(int slot);
 
 /// Signal-safe teardown for process exit (detaches capture threads).
 void detachVirtualCaptureForShutdown();
