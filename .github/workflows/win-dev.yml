@@ -1,0 +1,39 @@
+name: win-dev
+
+on:
+  push:
+    branches: [wip/pc-win]
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    env:
+      CMAKE_C_COMPILER_LAUNCHER: ccache
+      CMAKE_CXX_COMPILER_LAUNCHER: ccache
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - run: choco install ccache -y --no-progress
+      - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: .ccache
+          key: ccache-package-Windows-${{ github.sha }}
+          restore-keys: ccache-package-Windows-
+      - run: cmake --preset windows-release -DCMAKE_POLICY_DEFAULT_CMP0141=NEW -DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded
+      - run: cmake --build --preset windows-release
+      - run: cpack --config build-release/CPackConfig.cmake -B dist
+      - shell: bash
+        run: for p in dist/*.zip dist/*.exe; do python packaging/smoke.py "$p" "smoke/$(basename "$p" | tr . -)"; done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: CrossPad-Windows
+          path: |
+            dist/*.zip
+            dist/*.exe
