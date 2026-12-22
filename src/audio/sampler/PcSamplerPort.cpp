@@ -404,15 +404,21 @@ bool platform_padPlayable(uint8_t padIdx) {
 
 // ── Kit discovery ────────────────────────────────────────────────────────
 
+/* The list goes away with the pads of its kits, which a note from MIDI reads
+ * on its own thread: the pads wait for the new one. */
 void rescanKits() {
-    if (s_sdRoot.empty()) {
-        s_kitLoader.kits().clear();
-        s_kitLoader.setCurrentKitId(-1);
-        return;
-    }
-    s_kitLoader.listKits(crosspad_sampler::DEFAULT_KIT_PATH);
-    std::printf("[KitLoader] Discovered %d kits under %s\n",
-                s_kitLoader.getKitCount(), s_sdRoot.c_str());
+    auto& pads = crosspad::getPadManager();
+    pads.loadPadConfig(nullptr, 0);
+    pads.withPadsHeld([] {
+        if (s_sdRoot.empty()) {
+            s_kitLoader.kits().clear();
+            s_kitLoader.setCurrentKitId(-1);
+            return;
+        }
+        s_kitLoader.listKits(crosspad_sampler::DEFAULT_KIT_PATH);
+        std::printf("[KitLoader] Discovered %d kits under %s\n",
+                    s_kitLoader.getKitCount(), s_sdRoot.c_str());
+    });
 }
 
 } // namespace
