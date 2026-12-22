@@ -699,6 +699,28 @@ static void key(const Args& a, Reply& r) {
     r["keycode"] = code;
 }
 
+/* The board's LVGL_INV: every area marked to be drawn again since the last
+ * call (the first 256 of them; the first call starts it). A screen at rest has none. */
+static void lvgl_inv(const Args&, Reply& r) {
+    static std::vector<lv_area_t> areas;
+    static size_t count = 0;
+    static bool   on = false;
+    if (!on) {
+        on = true;
+        lv_display_add_event_cb(s_disp, [](lv_event_t* e) {
+            if (count++ < 256) areas.push_back(*static_cast<const lv_area_t*>(lv_event_get_param(e)));
+        }, LV_EVENT_INVALIDATE_AREA, nullptr);
+    }
+    r["count"] = count;
+    JsonArray list = r["areas"].to<JsonArray>();
+    for (const lv_area_t& a : areas) {
+        JsonArray one = list.add<JsonArray>();
+        for (int32_t v : {a.x1, a.y1, a.x2, a.y2}) one.add(v);
+    }
+    areas.clear();
+    count = 0;
+}
+
 remote::Verbs remote::uiVerbs() {
     static const Verb kVerbs[] = {
         {"screenshot", screenshot},
@@ -711,6 +733,7 @@ remote::Verbs remote::uiVerbs() {
         {"enc_group", enc_group},
         {"ui_tree", ui_tree},
         {"ui_find", ui_find},
+        {"lvgl_inv", lvgl_inv},
         {"app_list", app_list},
         {"app_start", app_start},
         {"runtime_apps", [](const Args&, Reply& r) { r.raw = pc_apps::statusJson(); }},
