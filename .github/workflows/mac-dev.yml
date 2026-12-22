@@ -44,6 +44,13 @@ jobs:
       - name: Restart itself (F11 in --lcd)
         if: success() || failure()
         run: python3 .github/workflows/mac_probe.py lcd
+      - name: Retina (a HiDPI mode on the runner's display)
+        if: success() || failure()
+        run: |
+          brew install cliclick
+          swift .github/workflows/mac_hidpi.swift
+          sleep 5
+          python3 .github/workflows/mac_probe.py hires
       - uses: actions/upload-artifact@v4
         if: success() || failure()
         with:

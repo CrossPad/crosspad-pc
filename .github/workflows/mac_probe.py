@@ -18,6 +18,8 @@ if mode == "cocoa":   # the whole thing, on the runner's (virtual) sound and MID
 log = open(f"out/{mode}.log", "w")
 if mode == "lcd":
     extra = ["--lcd"]
+if mode == "hires":
+    extra = ["--lcd", "--hires"]
 p = subprocess.Popen(["bin/CrossPad", *extra], env=env, stdout=log, stderr=subprocess.STDOUT)
 
 
@@ -70,6 +72,29 @@ def ended(seconds, what):
         print(what, "ended it, exit", p.returncode)
     except subprocess.TimeoutExpired:
         print(what, "did NOT end it")
+
+
+def window(pid):
+    r = subprocess.run(["osascript", "-e", 'tell application "System Events" to tell (first process whose unix id is %d) to get {position, size} of window 1' % pid],
+                       capture_output=True, text=True, timeout=60)
+    print("window x, y, w, h:", r.stdout.strip(), r.stderr.strip())
+    return [int(v) for v in r.stdout.split(",")]
+
+
+def real_click(label):
+    """A real pointer click on a label of the pad map: the display's pixels to the screen's points."""
+    front(p.pid)
+    item = cmd({"cmd": "ui_find", "text": label})["items"][0]
+    shot = cmd({"cmd": "screenshot"})
+    wx, wy, ww, wh = window(p.pid)
+    ratio = shot["width"] / ww
+    bar = wh - shot["height"] / ratio
+    x = wx + (item["x"] + item["w"] / 2) / ratio
+    y = wy + bar + (item["y"] + item["h"] / 2) / ratio
+    print("display", shot["width"], shot["height"], "ratio", ratio, "click", label, "at", int(x), int(y))
+    subprocess.run(["cliclick", "c:%d,%d" % (x, y)])
+    time.sleep(2)
+    print("running after the real click:", cmd({"cmd": "app_list"})["running"])
 
 
 def sound():
@@ -130,6 +155,27 @@ try:
             front(p.pid)
             key_cmd("q")
             ended(15, "Cmd+Q")
+        if mode == "hires":
+            subprocess.run(["screencapture", "-x", "out/hires.png"])
+            real_click("Help")
+            subprocess.run(["screencapture", "-x", "out/hires-help.png"])
+            cmd({"cmd": "key", "keycode": 27})
+            time.sleep(1)
+            try:
+                cmd({"cmd": "key", "keycode": 0x40000044})   # F11: the whole screen
+            except (OSError, ValueError):
+                pass
+            time.sleep(6)
+            s = cmd({"cmd": "screenshot"})
+            print("fullscreen display", s["width"], s["height"])
+            subprocess.run(["screencapture", "-x", "out/hires-full.png"])
+            front(p.pid)
+            item = cmd({"cmd": "ui_find", "text": "Help"})["items"][0]
+            x, y = item["x"] + item["w"] // 2, item["y"] + item["h"] // 2
+            ratio = 2 if s["width"] > 1200 else 1
+            subprocess.run(["cliclick", "c:%d,%d" % (x // ratio, y // ratio)])
+            time.sleep(2)
+            print("fullscreen: running after the real click:", cmd({"cmd": "app_list"})["running"])
         if mode == "lcd":
             # F11 restarts the simulator with the other flag, both ways
             for turn in ("to fullscreen", "back"):
