@@ -1,5 +1,5 @@
 """Temporary: start the simulator on a runner, drive it, keep the evidence."""
-import base64, json, os, socket, subprocess, sys, time
+import base64, json, os, socket, subprocess, sys, time, traceback
 
 mode = sys.argv[1]
 extra = sys.argv[2:]
@@ -134,7 +134,10 @@ try:
             # F11 restarts the simulator with the other flag, both ways
             for turn in ("to fullscreen", "back"):
                 before = pids()
-                cmd({"cmd": "key", "keycode": 0x40000044})
+                try:
+                    cmd({"cmd": "key", "keycode": 0x40000044})
+                except (OSError, ValueError):
+                    pass   # it may be gone before it answers
                 end = time.time() + 30
                 while time.time() < end and any(x in pids() for x in before):
                     time.sleep(0.3)
@@ -153,6 +156,9 @@ try:
                 key_cmd("w")
                 time.sleep(5)
                 print("after Cmd+W alive:", pids())
+except Exception:
+    traceback.print_exc()
+    ok = False
 finally:
     if p.poll() is None:
         p.terminate()
