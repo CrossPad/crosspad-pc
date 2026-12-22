@@ -12,6 +12,7 @@
 #include <crosspad/kit/KitPathUtils.hpp>
 #include <crosspad/platform/PlatformServices.hpp>
 
+#include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -23,7 +24,7 @@ namespace crosspad_pc {
 namespace {
 
 crosspad::PitchedInstrument s_instrument;
-crosspad::SampleBank*       s_bank = nullptr;
+std::atomic<crosspad::SampleBank*> s_bank{nullptr};
 crosspad::PitchedLoadReport s_report;
 uint32_t                    s_engineRate = 44100;
 

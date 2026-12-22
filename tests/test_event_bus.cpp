@@ -136,10 +136,10 @@ struct Reentrant {
 } // namespace
 
 TEST_CASE("PcEventBus: unsubscribe from another task waits for the running handler", "[eventbus]") {
-    PcEventBus bus;
+    BlockingHandlerCtx ctx;
+    PcEventBus bus;   // gone first, and its handlers with it
     REQUIRE(bus.init());
 
-    BlockingHandlerCtx ctx;
     ctx.bus = &bus;
     ctx.blocked = bus.subscribe(EventType::NoteOn, blockingHandler, &ctx);
 
@@ -190,10 +190,10 @@ TEST_CASE("PcEventBus: a handler unsubscribes another and subscribes a new one",
 }
 
 TEST_CASE("PcEventBus: unsubscribe from inside a handler does not wait for another task", "[eventbus]") {
-    PcEventBus bus;
+    BlockingHandlerCtx ctx;
+    PcEventBus bus;   // gone first, and its handlers with it
     REQUIRE(bus.init());
 
-    BlockingHandlerCtx ctx;
     ctx.bus = &bus;
     ctx.blocked = bus.subscribe(EventType::NoteOn, blockingHandler, &ctx);
     auto remover = bus.subscribe(EventType::NoteOff,

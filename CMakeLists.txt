@@ -97,11 +97,10 @@ include_directories(${PROJECT_SOURCE_DIR}/main/inc)
 # caps), and the part of FreeRTOS's API in use, on threads (src/compat/freertos).
 include_directories(${PROJECT_SOURCE_DIR}/src/compat ${PROJECT_SOURCE_DIR}/src/compat/freertos)
 
-# The simulator registers more built-in apps than a board (CITest, AppStore,
-# MLPiano, Serial Monitor, Update); at the core's default of 16 the last ones --
-# Settings and Update -- were silently dropped. Global: AppRegistry's size is in
-# its header, so every translation unit has to agree on it.
-add_compile_definitions(CROSSPAD_MAX_APPS=32)
+# Room for the built-in apps and as many installed ones. Global: AppRegistry's
+# size is in its header, so every translation unit has to agree on it.
+set(CROSSPAD_MAX_APPS 64)
+add_compile_definitions(CROSSPAD_MAX_APPS=${CROSSPAD_MAX_APPS})
 
 # Define options for LVGL with default values (OFF)
 option(LV_USE_DRAW_SDL "Use SDL draw unit" OFF)
@@ -838,8 +837,7 @@ crosspad_git_rev(CROSSPAD_CORE_REV "${CP_CORE_DIR}")
 crosspad_git_rev(CROSSPAD_GUI_REV  "${CP_GUI_DIR}")
 
 
-# Room for the built-in apps and as many installed ones; the SDK for native ones
-set(CROSSPAD_MAX_APPS 64)
+# The SDK for native apps
 include(cmake/plugin_sdk.cmake)
 
 # Auto-generate app registry initialization
@@ -974,7 +972,6 @@ target_compile_definitions(CrossPad PRIVATE
     CP_LCD_VER_RES=240
     PLATFORM_PC=1
     CROSSPAD_REGISTER_APP_NAMED_FUNCTIONS=1
-    CROSSPAD_MAX_APPS=${CROSSPAD_MAX_APPS}
     CROSSPAD_CORE_REV="${CROSSPAD_CORE_REV}"
     CROSSPAD_GUI_REV="${CROSSPAD_GUI_REV}"
     CROSSPAD_PC_VERSION="${CP_VERSION}"

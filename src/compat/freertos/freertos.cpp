@@ -191,7 +191,11 @@ void vTaskEndScheduler()
 /* ── Queues ────────────────────────────────────────────────────────────── */
 
 QueueHandle_t xQueueCreate(UBaseType_t length, UBaseType_t itemSize) { return new CpQueue(length, itemSize); }
-void vQueueDelete(QueueHandle_t queue) { delete queue; }
+void vQueueDelete(QueueHandle_t queue)
+{
+    { Lock left(s_lock); }   // by who last used it
+    delete queue;
+}
 BaseType_t xQueueSend(QueueHandle_t q, const void* item, TickType_t ticks) { return send(q, item, ticks, false); }
 BaseType_t xQueueSendToFront(QueueHandle_t q, const void* item, TickType_t ticks) { return send(q, item, ticks, true); }
 

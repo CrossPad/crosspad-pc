@@ -33,7 +33,7 @@ using portMUX_TYPE = std::mutex;
 #define portMAX_DELAY UINT32_MAX
 #define pdMS_TO_TICKS(ms) ((TickType_t)(ms))
 #define configSTACK_DEPTH_TYPE uint32_t
-#define configMAX_PRIORITIES 25
+#define configMAX_PRIORITIES 5
 #define tskNO_AFFINITY 0x7FFFFFFF
 #define portMUX_INITIALIZER_UNLOCKED {}
 #define portENTER_CRITICAL(mux) (mux)->lock()

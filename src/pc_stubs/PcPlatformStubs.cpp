@@ -141,7 +141,7 @@ private:
 };
 
 // =============================================================================
-// PcLedStrip — ILedStrip no-op stub (16 virtual LEDs)
+// PcLedStrip — 16 virtual LEDs, lit from any task and read by the window
 // =============================================================================
 
 class PcLedStrip : public ILedStrip {
@@ -153,14 +153,18 @@ public:
     }
 
     void refresh() override {}
+    void lock() override { mutex_.lock(); }
+    void unlock() override { mutex_.unlock(); }
 
     uint16_t getPixelCount() const override { return PIXEL_COUNT; }
 
-    RgbColor getPixelColor(uint16_t idx) const {
+    RgbColor getPixelColor(uint16_t idx) {
+        std::lock_guard<std::recursive_mutex> guard(mutex_);
         return (idx < PIXEL_COUNT) ? pixels_[idx] : RgbColor(0, 0, 0);
     }
 
 private:
+    std::recursive_mutex mutex_;
     static constexpr uint16_t PIXEL_COUNT = 16;
     RgbColor pixels_[PIXEL_COUNT]{};
 };
