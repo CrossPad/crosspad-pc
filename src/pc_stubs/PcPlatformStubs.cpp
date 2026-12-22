@@ -501,7 +501,7 @@ static PadLedController s_padLedController;
 static PadAnimator      s_padAnimator;
 static PadManager       s_padManager;
 
-// PC-specific: dual audio outputs/inputs (managed by crosspad_app.cpp mixer)
+// What IN 1/2 and IN 3/4 hear (audio/AudioDevices.cpp)
 static IAudioInput*  s_audioInputs[2] = { nullptr, nullptr };
 
 static bool s_initialized = false;
