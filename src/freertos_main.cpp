@@ -25,6 +25,8 @@
 #endif
 #ifndef __EMSCRIPTEN__
 #include "fw/PcFirmware.hpp"
+#include "twin/Follow.hpp"
+#include "twin/SimBoard.hpp"
 #endif
 #include "remote/RemoteControl.hpp"
 #include "crosspad-gui/components/touch_gesture.h"
@@ -106,8 +108,9 @@ static void lvgl_task(void* pvParameters)
 #ifdef CROSSPAD_HIRES
     if (crosspad_app_hires()) {
         // The window's (or the monitor's) own pixels; 1280x720 to start with.
-        disp = sdl_hal_init(1280, 720);
-        sdl_hal_hires(disp, crosspad_app_fullscreen(), crosspad_app_fullscreen_4x3());
+        // A view of a CrossPad starts in its shape.
+        disp = sdl_hal_init(twin_view::active() ? 960 : 1280, 720);
+        sdl_hal_hires(disp, crosspad_app_fullscreen(), twin_view::active() || crosspad_app_fullscreen_4x3());
         pc_hires_attach(disp);
     } else
 #endif
@@ -133,6 +136,9 @@ static void lvgl_task(void* pvParameters)
         crosspad_app_tick();   // the page's input and the board's are wasm_bridge.cpp's
 #else
         if (crosspad_app_tick()) {
+            sim_board::start();
+            if (twin_view::active()) twin_view::attach(disp);
+
             /* The board's screen-wide swipes (display.h on the firmware), on
              * the mouse. Only inside the drawn panel: a drag across the drawn
              * pads below it is not a back gesture. With --lcd the panel is
@@ -150,7 +156,7 @@ static void lvgl_task(void* pvParameters)
             // Remote control server (TCP localhost:19840, or
             // CROSSPAD_REMOTE_PORT) for MCP integration, once there is a
             // launcher to drive
-            if (!remote::start(disp)) {
+            if (twin_view::controlPort() && !remote::start(disp)) {
                 /* The window title and stderr already say so. A scripted run
                  * that cannot be driven is worth less than none:
                  * CROSSPAD_REMOTE_REQUIRED=1 turns the missing port into exit
@@ -162,6 +168,9 @@ static void lvgl_task(void* pvParameters)
                 }
             }
         }
+#endif
+#ifndef __EMSCRIPTEN__
+        twin_view::poll();
 #endif
         remote::process_pending();
         vTaskDelay(pdMS_TO_TICKS(5));
@@ -200,6 +209,9 @@ int main(int argc, char** argv)
     }
 
 #ifndef __EMSCRIPTEN__
+    // --follow [port]: a view of a connected CrossPad.
+    twin_view::parseArgs(argc, argv);
+
     // --fw-slot / --recovery: which firmware slot a switch started us in.
     // --boot: the power button -- start the slot that boots, and end here.
     pc_fw::parseArgs(argc, argv);

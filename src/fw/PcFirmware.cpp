@@ -11,6 +11,7 @@
 #include <ArduinoJson.h>
 
 #include "crosspad/fw/FwCatalog.hpp"
+#include "twin/Follow.hpp"
 #include "crosspad_app.hpp"
 #include "crosspad-gui/components/boot_splash.h"
 #include "crosspad-gui/components/ui_toast.h"
@@ -255,6 +256,7 @@ bool startSlot(int slot) {
 /* The board's switch: the target becomes the boot slot, on trial unless it
  * confirmed itself before. */
 bool switchTo(int slot, bool clearRollback, bool force) {
+    if (twin_view::active()) return false;   // the CrossPad switches, not its view
     if (!force && s_slots[s_running].state == FwSlotState::Trial) {
         std::printf("[Firmware] switch refused: this firmware has not confirmed itself yet\n");
         return false;
@@ -592,6 +594,12 @@ bool installAndSwitch(const std::string& pkg, bool allowUnknownBuild) {
 }
 
 bool switchToOther(bool clearRollback) { return switchTo(other(s_running), clearRollback, false); }
+
+bool launchSelf(std::vector<std::string> args) {
+    args.insert(args.begin(), PcUpdater::getCurrentExePath());
+    shareAssets();
+    return launch(args);
+}
 
 bool restartSelf(const char* from, const char* to) {
     std::vector<std::string> argv{PcUpdater::getCurrentExePath()};

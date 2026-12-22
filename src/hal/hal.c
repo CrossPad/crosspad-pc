@@ -35,10 +35,13 @@ static void touch_read(lv_indev_t * indev, lv_indev_data_t * data)
   data->state = s_touch.down ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
 }
 
+static bool s_ignore_pointer;
+void sdl_hal_ignore_pointer(void) { s_ignore_pointer = true; }
+
 static int touch_watch(void * user, SDL_Event * e)
 {
   (void)user;
-  if (!s_mouse || !s_disp) return 0;
+  if (!s_mouse || !s_disp || s_ignore_pointer) return 0;
   /* An event watch runs on whichever thread pushes the event -- SDL's own
    * signal and hotplug paths included -- so nothing of LVGL is touched for an
    * event this driver does not take. The ones it takes come from the LVGL

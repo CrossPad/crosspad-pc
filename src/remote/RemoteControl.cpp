@@ -40,6 +40,8 @@
 
 // Where the LCD sits inside the window — one copy, shared with the layout
 #include "stm32_emu/Stm32EmuWindow.hpp"
+#include "twin/Follow.hpp"
+#include "twin/Lockstep.hpp"
 #include "crosspad_app.hpp"
 
 // crosspad-core
@@ -427,6 +429,40 @@ static std::string handle_screenshot(const std::string& json = "") {
            json_string("encoding", "base64") + "," +
            geometry + "," +
            json_string("data", b64) + "}";
+}
+
+/* A picture of one moment, for comparing a CrossPad with its view: drawn once
+ * the CrossPad's lv_tick is `tick`, in a view (src/twin/) exactly then. The
+ * reply comes at once; the file carries the picture, <file>.json the tick it
+ * was drawn at and the time of this computer. */
+static struct { bool on = false; uint32_t tick = 0; std::string json, file; } s_shot;
+static uint32_t shot_tick() { return twin::locked() ? twin::boardTick() : lv_tick_get(); }
+
+static std::string handle_shot_at(const std::string& json) {
+    const std::string file = json_get_string(json, "file");
+    if (file.empty()) return "{" + json_bool("ok", false) + "," + json_string("error", "missing file") + "}";
+    s_shot = {true, (uint32_t)json_get_int(json, "tick", 0), json, file};
+    if (twin::locked()) twin::holdAt(s_shot.tick);
+    return "{" + json_bool("ok", true) + "," + json_int("now", shot_tick()) + "}";
+}
+static void shot_poll() {
+    if (!s_shot.on) return;
+    const int32_t wait = (int32_t)(s_shot.tick - shot_tick());
+    if (twin::locked() ? !twin::held() : wait > 8) return;
+    while (!twin::locked() && (int32_t)(s_shot.tick - lv_tick_get()) > 0) std::this_thread::yield();
+    s_shot.on = false;
+    const uint32_t tick = shot_tick();
+    lv_timer_handler();   // what is due by then
+    lv_obj_invalidate(lv_screen_active());
+    lv_refr_now(s_disp);
+    const auto at = std::chrono::steady_clock::now().time_since_epoch();
+    handle_screenshot(s_shot.json);
+    twin::resume();
+    if (FILE* f = fopen((s_shot.file + ".json").c_str(), "wb")) {
+        fprintf(f, "{\"tick\":%u,\"us\":%lld}\n", (unsigned)tick,
+                (long long)std::chrono::duration_cast<std::chrono::microseconds>(at).count());
+        fclose(f);
+    }
 }
 
 /// Deferred half of a click: the button-up pushed once hold_ms have passed.
@@ -1501,6 +1537,11 @@ static std::string handle_seq(const std::string& json) {
 static std::string dispatch_command(const std::string& json) {
     std::string cmd = json_get_string(json, "cmd");
 
+    if (cmd == "twin") {
+        return "{" + json_bool("ok", true) + "," + json_int("tick", twin::locked() ? twin::boardTick() : lv_tick_get()) +
+               ",\"stats\":" + twin::stats() + ",\"state\":" + json_quote(twin::state()) + "," + twin_view::status() + "}";
+    }
+    if (cmd == "shot_at") return handle_shot_at(json);
     if (cmd == "ping") {
         return "{" + json_bool("ok", true) + "," + json_string("cmd", "ping") + "}";
     }
@@ -1905,6 +1946,7 @@ void set_audio_device_ctl(const AudioDeviceCtl& ctl) {
 }
 
 void process_pending() {
+    shot_poll();
     // One request at a time, the queue unlocked while it runs, and a bounded
     // batch per call: a client flooding commands must not hold the LVGL task
     // out of lv_timer_handler.

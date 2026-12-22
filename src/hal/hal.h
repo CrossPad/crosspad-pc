@@ -46,6 +46,10 @@ lv_indev_t * sdl_hal_get_encoder(void);
 /* The mouse, as the board's touch panel (see hal.c). */
 lv_indev_t * sdl_hal_get_mouse(void);
 
+/* The mouse is no touch panel any more: a view of another CrossPad takes no
+ * input (twin/Follow.hpp). */
+void sdl_hal_ignore_pointer(void);
+
 /* The SDL window a display draws into. A board's LVGL 9.3 has no
  * lv_sdl_window_get_window(); there it is the window of the display's renderer. */
 struct SDL_Window;

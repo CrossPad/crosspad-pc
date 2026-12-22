@@ -9,6 +9,7 @@
 #include "crosspad/settings/CrosspadSettings.hpp"
 #include "pc_stubs/pc_platform.h"
 #include "crosspad_app.hpp"
+#include "twin/Follow.hpp"
 #include <cstdio>
 
 #ifdef USE_BLE
@@ -125,6 +126,14 @@ static void cat_build_window(lv_obj_t* parent, lv_group_t* group) {
     lv_obj_set_style_text_font(info, &lv_font_montserrat_10, 0);
     lv_obj_set_style_text_color(info, lv_color_hex(0x888888), 0);
     lv_obj_set_width(info, LV_PCT(100));
+
+#ifndef __EMSCRIPTEN__
+    lv_obj_t* view = lv_button_create(parent);
+    lv_obj_t* vl = lv_label_create(view);
+    lv_label_set_text(vl, LV_SYMBOL_USB "  Show the connected CrossPad");
+    lv_obj_set_style_text_font(vl, &lv_font_montserrat_12, 0);
+    lv_obj_add_event_cb(view, [](lv_event_t*) { twin_view::open(); }, LV_EVENT_CLICKED, nullptr);
+#endif
 
     lv_obj_t* quit = lv_button_create(parent);
     lv_obj_t* ql = lv_label_create(quit);

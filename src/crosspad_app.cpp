@@ -54,12 +54,14 @@
 #include "crosspad-gui/components/volume_overlay.h"
 #include "crosspad-gui/components/ui_toast.h"
 #include "hal/hal.h"
+#include "crosspad-gui/twin/app_feed.h"
 #include "crosspad-gui/components/power_gesture.h"
 #include "crosspad-gui/fw/IFwViewService.h"
 #ifdef __EMSCRIPTEN__
 void fw_view_service_install(void);   // the board's (platform-idf main/fw_view_service.cpp)
 #else
 #include "fw/PcFirmware.hpp"
+#include "twin/Follow.hpp"
 #include "fw/PcFwViewService.hpp"
 #endif
 #include "crosspad-gui/components/boot_splash.h"
@@ -1272,6 +1274,9 @@ static void boot_devices()
         auto* frame = new std::vector<uint8_t>(data, data + size);
         pc_gui::post([](void* ud) {
             auto* f = static_cast<std::vector<uint8_t>*>(ud);
+#ifndef __EMSCRIPTEN__
+            if (twin_view::isRequest(f->data(), f->size())) twin_view::open();
+#endif
             stm32Handler.handleMessage(f->data(), static_cast<unsigned>(f->size()));
             delete f;
         }, frame);
@@ -1305,7 +1310,7 @@ static void boot_devices()
             ? crosspad::BleMidiMode::Host : crosspad::BleMidiMode::Server;
 
         bleMidi.setNoteOffset(settings->wireless.bleMidiNoteOffset);
-        {
+        if (!crosspad_gui::app_feed::following()) {
             BootUnlocked unlocked;
             bleMidi.begin(mode);
         }
@@ -1878,6 +1883,16 @@ static void boot_finish()
     stm32Emu.getKeyboardCapture().setVolumeCallback(crosspad_gui::volume_overlay_toggle);
     stm32Emu.getKeyboardCapture().setFullscreenCallback(crosspad_app_toggle_fullscreen);
     if (s_fullscreen) fullscreenHint();
+#ifndef __EMSCRIPTEN__
+    if (twin_view::active()) {   // the keys are the board's; these are the window's
+        auto& kb = stm32Emu.getKeyboardCapture();
+        kb.setMode(KeyboardCapture::Mode::Off);
+        kb.setEscapeCallback(twin_view::escape);
+        kb.setPowerCallback(nullptr);
+        kb.setPowerReleaseCallback(nullptr);
+        kb.setVolumeCallback(nullptr);
+    }
+#endif
 
     /* The board's boot-time decisions, made here as its platform makes them,
      * whatever app the firmware is: pad 16 held through the boot goes back

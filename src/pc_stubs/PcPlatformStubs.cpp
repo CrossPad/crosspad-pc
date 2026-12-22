@@ -78,6 +78,8 @@
 #include "hal/hal.h"
 
 #include "pc_stubs/FreeRtosEventBus.hpp"
+#include "twin/Lockstep.hpp"
+#include "crosspad-gui/twin/app_feed.h"
 
 using namespace crosspad;
 
@@ -85,12 +87,6 @@ using namespace crosspad;
 // The simulator's settings and status, handed to crosspad_platform_init()
 // =============================================================================
 
-#ifdef __EMSCRIPTEN__
-/* The board a browser twin follows, as it reports itself (src/wasm/wasm_bridge.cpp). */
-extern "C" bool wasm_twin_heap(uint8_t* ramPct, uint8_t* psramPct);
-extern "C" bool wasm_twin_audio_route(crosspad_gui::AudioRouteState* out);
-extern "C" bool wasm_twin_stm_config(void);
-#endif
 CrosspadSettings* settings = nullptr;
 CrosspadStatus status;
 
@@ -259,14 +255,12 @@ public:
     bool usbAudioSupported() override { return true; }
     bool usbTransferSupported() override { return true; }
     bool audioRouteSupported() override { return true; }
-    bool getAudioRoute(crosspad_gui::AudioRouteState& out) override { return wasm_twin_audio_route(&out); }
-    bool hasStmConfigWrite() override { return wasm_twin_stm_config(); }
+    bool getAudioRoute(crosspad_gui::AudioRouteState& out) override { return twin::audioRoute(&out); }
+    bool hasStmConfigWrite() override { return twin::stmConfig(); }
 #endif
     crosspad_gui::HeapStats getHeapStats() override {
-#ifdef __EMSCRIPTEN__
-        uint8_t r = 0, p = 0;
-        if (wasm_twin_heap(&r, &p)) return {100u - r, 100u, 100u - p, 100u};
-#endif
+        uint8_t r = 0, p = 0;   // the board's, while following one
+        if (twin::heap(&r, &p)) return {100u - r, 100u, 100u - p, 100u};
         lv_mem_monitor_t ui;
         lv_mem_monitor(&ui);
 #ifndef __EMSCRIPTEN__
@@ -279,6 +273,7 @@ public:
 
 #ifndef __EMSCRIPTEN__
     crosspad_gui::PowerSource getPowerSource() override {
+        if (crosspad_gui::app_feed::following()) return {};   // the CrossPad's battery
         const PcPowerReading r = pc_power_source();
         return {r.noBattery, r.onMains};
     }
@@ -375,6 +370,7 @@ public:
     }
 
     void sendPowerOff() override {
+        if (crosspad_gui::app_feed::following()) return;   // the CrossPad went off, not its view
         printf("[PC] Power off requested (exiting)\n");
         fflush(stdout);
         // What the OS does not clean up -- the desktop's default sink, the
@@ -687,7 +683,8 @@ const char* pc_platform_get_profile_dir() {
 
 // Auto-update check setting (PC-only, persisted in preferences.json)
 bool pc_platform_get_auto_check_updates() {
-    return s_kvStore.readBool("cfg_system", "auto_check_upd", true);
+    // A view of a CrossPad (twin/Follow.hpp) is no simulator to look after ...
+    return !crosspad_gui::app_feed::following() && s_kvStore.readBool("cfg_system", "auto_check_upd", true);
 }
 
 void pc_platform_set_auto_check_updates(bool enabled) {
@@ -704,7 +701,8 @@ void pc_platform_set_show_prereleases(bool enabled) {
 
 // USB/UART auto-connect setting (PC-only, persisted in preferences.json)
 bool pc_platform_get_usb_autoconnect() {
-    return s_kvStore.readBool("cfg_system", "usb_autoconn", true);
+    // ... and leaves the CrossPad's serial port to others.
+    return !crosspad_gui::app_feed::following() && s_kvStore.readBool("cfg_system", "usb_autoconn", true);
 }
 
 void pc_platform_set_usb_autoconnect(bool enabled) {
