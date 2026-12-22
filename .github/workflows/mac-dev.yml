@@ -4,6 +4,9 @@ on:
   push:
     branches: [wip/pc-mac]
 
+permissions:
+  contents: read
+
 jobs:
   mac:
     runs-on: macos-latest
@@ -12,7 +15,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           submodules: recursive
-          token: ${{ secrets.SUBMODULE_PAT }}
+          persist-credentials: false
       - run: brew install ninja sdl2 ccache || brew install ninja sdl2-compat ccache
       - uses: actions/cache@v4
         with:
