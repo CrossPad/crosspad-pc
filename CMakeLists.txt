@@ -1033,13 +1033,6 @@ foreach(_app_dir ${_kit_app_dirs})
 endforeach()
 target_link_libraries(CrossPad ${MAIN_LIBS} ${CROSSPAD_PC_APP_LIBS})
 
-# macOS: what the permission prompts need (microphone, Bluetooth). Without the
-# keys the first use of either ends the process.
-if(APPLE)
-    target_link_options(CrossPad PRIVATE
-        "LINKER:-sectcreate,__TEXT,__info_plist,${CMAKE_SOURCE_DIR}/config/macos_info.plist")
-endif()
-
 # Every lv_async_call() -- crosspad-gui's and the apps' included -- through
 # pc_gui::post(), which queues a call made off the LVGL thread instead of
 # letting it into LVGL's timer list and allocator (src/pc_stubs/GuiThread.hpp).

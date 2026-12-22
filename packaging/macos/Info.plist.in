@@ -17,7 +17,7 @@
     <key>CFBundleVersion</key>
     <string>@CP_BUNDLE_VERSION@</string>
     <key>LSMinimumSystemVersion</key>
-    <string>@CMAKE_OSX_DEPLOYMENT_TARGET@</string>
+    <string>@CP_MACOS_MINIMUM@</string>
     <key>LSApplicationCategoryType</key>
     <string>public.app-category.music</string>
     <key>NSHighResolutionCapable</key>

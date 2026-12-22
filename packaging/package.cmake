@@ -53,7 +53,15 @@ set(CPACK_INSTALL_CMAKE_PROJECTS "${CMAKE_BINARY_DIR};${PROJECT_NAME};app;/")
 
 if(APPLE)
     string(REGEX MATCH "^[0-9]+\\.[0-9]+\\.[0-9]+" CP_BUNDLE_VERSION "${CP_VERSION}")
+    set(CP_MACOS_MINIMUM "${CMAKE_OSX_DEPLOYMENT_TARGET}")
+    if(NOT CP_MACOS_MINIMUM)
+        set(CP_MACOS_MINIMUM 11.0)
+    endif()
     configure_file(packaging/macos/Info.plist.in "${CMAKE_BINARY_DIR}/macos/Info.plist" @ONLY)
+    # Also inside the binary, for bin/CrossPad run without the bundle: a
+    # microphone or Bluetooth use without the texts ends the process.
+    target_link_options(CrossPad PRIVATE
+        "LINKER:-sectcreate,__TEXT,__info_plist,${CMAKE_BINARY_DIR}/macos/Info.plist")
     install(FILES "${CMAKE_BINARY_DIR}/macos/Info.plist" DESTINATION ${_app} COMPONENT app)
 
     set(_icns "${CMAKE_BINARY_DIR}/macos/CrossPad.icns")
