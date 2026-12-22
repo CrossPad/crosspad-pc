@@ -19,7 +19,7 @@ and routes the result to the physical outputs.
 ```
 
 - **`crosspad_vin1` / `crosspad_vin2`** — `Audio/Sink` pw_streams ("CrossPad
-  IN#1"/"IN#2"). Any app that can pick an audio output sees these as regular
+  IN 1/2"/"IN 3/4"). Any app that can pick an audio output sees these as regular
   speakers; audio sent to them becomes Mixer IN1/IN2.
 - **`crosspad_out`** — an `Audio/Source` pw_stream ("CrossPad Out").
   Fed by an aux tap on the mixer's OUT1 bus (post-master int16 mirror), it

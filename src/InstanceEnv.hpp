@@ -95,7 +95,7 @@ inline std::string suffix() { return id().empty() ? std::string() : "_" + id(); 
 /// Node name of this instance: crosspad_vin1 -> crosspad_vin1_<id>.
 inline std::string nodeName(const std::string& base) { return base + suffix(); }
 
-/// Description shown in audio panels: "CrossPad IN#1" -> "CrossPad IN#1 (<id>)".
+/// Description shown in audio panels: "CrossPad IN 1/2" -> "CrossPad IN 1/2 (<id>)".
 inline std::string description(const std::string& base) {
     return id().empty() ? base : base + " (" + id() + ")";
 }

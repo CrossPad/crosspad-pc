@@ -43,10 +43,10 @@ The keyboard maps to the 4x4 pad grid:
 Click the jack connectors on the device
 edges to select audio/MIDI devices.
 
-- Left edge: Audio OUT 1, OUT 2; I2C (nothing
+- Left edge: Audio OUT 1/2, OUT 3/4; I2C (nothing
   to connect on a computer); USB-C 2, plugged
   in while the computer is on mains
-- Top edge: Audio IN 1, IN 2, USB-C (the serial
+- Top edge: Audio IN 1/2, IN 3/4, USB-C (the serial
   port), MIDI IN, MIDI OUT
 - Bottom edge: the SD card's folder; RST
   restarts the simulator

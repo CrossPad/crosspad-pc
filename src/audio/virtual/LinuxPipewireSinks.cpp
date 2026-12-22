@@ -3,7 +3,7 @@
  * @brief PulseAudio/PipeWire virtual sink manager.
  *
  * Uses `pactl load-module module-null-sink` to create two null-sinks named
- * "CrossPad virtual IN#1" / "#2". Works on PulseAudio natively and on
+ * "CrossPad virtual IN 1/2" / "3/4". Works on PulseAudio natively and on
  * PipeWire through pipewire-pulse. The sinks' auto-generated .monitor
  * sources are then captured by CrossPad as IN1/IN2.
  *
@@ -106,7 +106,7 @@ public:
 
         for (uint32_t i = 0; i < sinkCount; ++i) {
             const std::string sinkName = instance::nodeName("crosspad_vin" + std::to_string(i + 1));
-            const std::string displayName = instance::description("CrossPad virtual IN#" + std::to_string(i + 1));
+            const std::string displayName = instance::description(std::string("CrossPad virtual IN ") + (i == 0 ? "1/2" : "3/4"));
 
             // pactl's sink_properties= parser splits the value on the first
             // ASCII space and silently discards the rest — neither double nor

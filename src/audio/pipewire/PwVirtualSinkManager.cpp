@@ -11,7 +11,7 @@ namespace crosspad_pc {
 
 namespace {
 const char* kDescriptions[PwVirtualSinkManager::kMaxSinks] = {
-    "CrossPad IN#1", "CrossPad IN#2",
+    "CrossPad IN 1/2", "CrossPad IN 3/4",
 };
 } // namespace
 

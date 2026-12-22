@@ -117,14 +117,14 @@ void EmuJackPanel::create(lv_obj_t* parent)
 
 #define CABLE(name) CP_FRONT_DECODE(cable_##name, LV_COLOR_FORMAT_ARGB8888)
     static const struct { JackId id; int32_t at; const char* name; const lv_draw_buf_t *cable, *ghost; } jacks[] = {
-        // left wall (OUT 1 is the lower socket)
-        { AUDIO_OUT1, g::OUT1_Y,     "OUT 1",    CABLE(out1),     ghostSide },
-        { AUDIO_OUT2, g::OUT2_Y,     "OUT 2",    CABLE(out2),     ghostSide },
+        // left wall, from the top
+        { AUDIO_OUT1, g::OUT1_Y,     "OUT 1/2",   CABLE(out1),     ghostSide },
+        { AUDIO_OUT2, g::OUT2_Y,     "OUT 3/4",   CABLE(out2),     ghostSide },
         { I2C,        g::I2C_Y,      "I2C",      nullptr,         ghostI2c },
         { USB2,       g::USB2_Y,     "USB-C 2",  CABLE(usb2),     ghostUsb2 },
         // top wall, left to right as seen from the front
-        { AUDIO_IN1,  g::IN1_X,      "IN 1",     CABLE(in1),      ghostJack },
-        { AUDIO_IN2,  g::IN2_X,      "IN 2",     CABLE(in2),      ghostJack },
+        { AUDIO_IN1,  g::IN1_X,      "IN 1/2",   CABLE(in1),      ghostJack },
+        { AUDIO_IN2,  g::IN2_X,      "IN 3/4",   CABLE(in2),      ghostJack },
         { USB,        g::USB_X,      "USB-C",    CABLE(usb),      ghostUsb },
         { MIDI_IN,    g::MIDI_IN_X,  "MIDI IN",  CABLE(midi_in),  ghostJack },
         { MIDI_OUT,   g::MIDI_OUT_X, "MIDI OUT", CABLE(midi_out), ghostJack },

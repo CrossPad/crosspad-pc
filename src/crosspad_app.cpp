@@ -247,7 +247,7 @@ struct DevicePreferences {
     uint32_t    uartBaud = 115200;
     std::string bleDevice;    // Last connected BLE MIDI device address
     uint8_t     bleMode = 0;  // 0=Host, 1=Server
-    // Native PipeWire: make CrossPad IN#1 the system default sink while active.
+    // Native PipeWire: make CrossPad IN 1/2 the system default sink while active.
     // Opt-in: every other program's sound then goes into the mixer's Input 1,
     // which a fresh mixer does not route to any output, so a new user would
     // hear their desktop go quiet the moment the simulator starts.
@@ -530,6 +530,9 @@ static OutRoute s_outOpen[2];
 static std::string s_outRefusedSink[2];
 /// The device name of an input that died, to open again when it is back.
 static std::string s_inLost[2];
+/// The virtual sink an input slot hears since the boot, by the name its list
+/// shows; empty when it hears something else. s_audioSelMutex.
+static std::string s_inSink[2];
 
 /// The real sink @p sink is listed by the sound server right now.
 static bool sinkListed(const std::string& sink) {
@@ -874,6 +877,7 @@ static bool appAudioInSelect(int slot, const std::string& label, std::string& ou
     std::lock_guard<std::mutex> lk(s_audioSelMutex);
     auto& input = (slot == 0) ? pcAudioIn1 : pcAudioIn2;
     s_inLost[slot].clear();   // a pick replaces the device that went away
+    s_inSink[slot].clear();
     // Tear down whichever capturer was bound to this slot — saves juggling
     // state when switching between physical mics and virtual sinks. Both the
     // RtAudio input and the (platform-owned) virtual capturer get stopped.
@@ -1424,7 +1428,7 @@ static void boot_devices()
     pc_platform_set_audio_input(1, &pcAudioIn2);
 
 #ifdef USE_VIRTUAL_AUDIO
-    // Create OS-visible virtual sinks ("CrossPad virtual IN#1/#2") that other
+    // Create OS-visible virtual sinks ("CrossPad IN 1/2" and "IN 3/4") that other
     // apps and DAWs can route audio to. RtAudio's monitor-source discovery
     // runs afterwards — the sinks must exist before enumerateAudioInputDevices.
     if (crosspad_pc::instance::audioEnabled()) {
@@ -1483,6 +1487,12 @@ static void boot_devices()
                 }
             }
         }
+        if (s_virtualSinkManager) {
+            const auto sinks = s_virtualSinkManager->list();
+            std::lock_guard<std::mutex> lk(s_audioSelMutex);
+            if (in1Virtual && sinks.size() >= 1) s_inSink[0] = sinks[0].displayName;
+            if (in2Virtual && sinks.size() >= 2) s_inSink[1] = sinks[1].displayName;
+        }
         // Block RtAudio fallback for slots that are already serviced by the
         // Pulse capturer — no need to race two capture paths for the same
         // logical input.
@@ -1522,7 +1532,7 @@ static void boot_devices()
     }
 
 #ifdef USE_PIPEWIRE
-    // Make CrossPad IN#1 the system default sink so audio from other apps
+    // Make CrossPad IN 1/2 the system default sink so audio from other apps
     // flows into the mixer without manual routing. Only when the native PW
     // backend is active (input(0) != nullptr) and the pref allows it.
     {
@@ -1544,7 +1554,7 @@ static void boot_devices()
             if (s_pwGuard.takeover(crosspad_pc::instance::nodeName("crosspad_vin1").c_str())) {
                 setDevicePrefs([](DevicePreferences& p) { p.pwPrevDefaultSink = s_pwGuard.previousSink(); });
                 saveDevicePrefs();
-                printf("[Audio] system default sink -> CrossPad IN#1 (was: %s)\n",
+                printf("[Audio] system default sink -> CrossPad IN 1/2 (was: %s)\n",
                        s_devicePrefs.pwPrevDefaultSink.c_str());
             }
         } else if (pwMayTouchDefault && !s_devicePrefs.pwPrevDefaultSink.empty()) {
@@ -1662,8 +1672,8 @@ static void boot_devices()
 #ifndef CROSSPAD_BOARD_FIRMWARE   /* the board's desk names and routes its own */
     // The pads alone on the capture bus a bounce records, whatever an older
     // saved state (two outputs) said about routes it did not know.
-    s_mixerEngine.setOutputName(0, "OUT 1");   // as the sockets are called
-    s_mixerEngine.setOutputName(1, "OUT 2");
+    s_mixerEngine.setOutputName(0, "OUT 1/2");   // as the sockets are called
+    s_mixerEngine.setOutputName(1, "OUT 3/4");
     s_mixerEngine.setOutputName(crosspad_pc::PcAudioModule::CAPTURE_BUS, "Rec (pads)");
     if (s_samplerNode) {
         s_mixerEngine.setRouteEnabled(static_cast<MixerInput>(3),
@@ -1914,28 +1924,24 @@ static void boot_finish()
         jp.setDeviceName(EmuJackPanel::AUDIO_OUT2, outLabel[1]);
         jp.setConnected(EmuJackPanel::AUDIO_OUT2, pcAudio2.isOpen());
 
-        // Audio IN1/IN2 — current device. When a virtual sink serves the slot
-        // the input is the platform monitor capturer, not PcAudioInput, so we
-        // report the virtual sink's display name instead of the empty RtAudio
-        // device name. virtualCaptureOpen() is false off-Linux.
-        std::string in1Name = pcAudioIn1.getCurrentDeviceName();
-        std::string in2Name = pcAudioIn2.getCurrentDeviceName();
-        bool in1Connected = pcAudioIn1.isOpen();
-        bool in2Connected = pcAudioIn2.isOpen();
-#if defined(USE_VIRTUAL_AUDIO)
-        if (crosspad_pc::audio_platform::virtualCaptureOpen(0) && s_virtualSinkManager) {
-            auto sinks = s_virtualSinkManager->list();
-            if (sinks.size() >= 1) { in1Name = sinks[0].displayName; in1Connected = true; }
+        // Audio IN1/IN2 — the virtual sink the slot hears, or the device open
+        // on it, named as the list names it.
+        std::string inLabel[2];
+        {
+            std::lock_guard<std::mutex> lk(s_audioSelMutex);
+            const PcAudioInput* ins[2] = {&pcAudioIn1, &pcAudioIn2};
+            for (int slot = 0; slot < 2; ++slot) {
+                inLabel[slot] = s_inSink[slot];
+                if (!inLabel[slot].empty() || !ins[slot]->isOpen()) continue;
+                inLabel[slot] = ins[slot]->getCurrentDeviceName();
+                for (const auto& e : s_inUiCache)
+                    if (e.deviceName == inLabel[slot]) inLabel[slot] = e.label;
+            }
         }
-        if (crosspad_pc::audio_platform::virtualCaptureOpen(1) && s_virtualSinkManager) {
-            auto sinks = s_virtualSinkManager->list();
-            if (sinks.size() >= 2) { in2Name = sinks[1].displayName; in2Connected = true; }
+        for (int slot = 0; slot < 2; ++slot) {
+            jp.setDeviceName(audioJack(false, slot), inLabel[slot]);
+            jp.setConnected(audioJack(false, slot), !inLabel[slot].empty());
         }
-#endif
-        jp.setDeviceName(EmuJackPanel::AUDIO_IN1, in1Name);
-        jp.setConnected(EmuJackPanel::AUDIO_IN1, in1Connected);
-        jp.setDeviceName(EmuJackPanel::AUDIO_IN2, in2Name);
-        jp.setConnected(EmuJackPanel::AUDIO_IN2, in2Connected);
 
         // Populate device lists for all audio jacks. refreshOut/InUiCache
         // fill the caches the selection callback resolves against, so the
@@ -1948,13 +1954,9 @@ static void boot_finish()
                              findDropdownIndex(outNames, outLabel[1]));
 
             const auto& inNames = s_bootInNames;
-            // IN prefs store the shown label (a PipeWire description), so the
-            // selected index is matched against the saved label, not the raw
-            // RtAudio device name getCurrentDeviceName() would return.
-            jp.setDeviceList(EmuJackPanel::AUDIO_IN1, inNames,
-                             findDropdownIndex(inNames, s_devicePrefs.audioIn1));
-            jp.setDeviceList(EmuJackPanel::AUDIO_IN2, inNames,
-                             findDropdownIndex(inNames, s_devicePrefs.audioIn2));
+            for (int slot = 0; slot < 2; ++slot)
+                jp.setDeviceList(audioJack(false, slot), inNames,
+                                 findDropdownIndex(inNames, inLabel[slot]));
         }
 #ifdef USE_VIRTUAL_AUDIO
         if (crosspad_pc::instance::audioEnabled()) routeWatchStart();

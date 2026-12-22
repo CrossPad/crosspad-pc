@@ -289,7 +289,7 @@ for name, parts, colour, half, lean, curve in (
         ('midi_out', MIDI35, BLACK, 7.5, 14, 2)):
     pic = with_shadow(cable(TOP, parts, colour, half, lean, curve, 1), 3, 6)
     shrink(pic, (CW, TOP)).save(OUT / f'cable_{name}.png', optimize=True)
-for name, lean, curve in (('out1', 3, -3), ('out2', 9, 2)):
+for name, lean, curve in (('out1', 9, 2), ('out2', 3, -3)):
     # drawn upright with the light from the other side, then laid to the left
     pic = cable(SIDE, JACK35, BLACK, 7.5, lean, curve, -1).transpose(Image.ROTATE_90)
     shrink(with_shadow(pic, 3, 6), (SIDE, CW)).save(OUT / f'cable_{name}.png', optimize=True)

@@ -29,7 +29,7 @@ PAD_SCREWS = ((-15, -8.5, 19), (15, -8.5, -9), (-15, -38.5, -31), (15, -38.5, 12
 
 # Connectors, on the side walls: (x, y) in the model frame
 JACK_TOP_X_MM = {'in1': -22.5, 'in2': -11.0, 'usb': 0.0, 'midi_in': 11.0, 'midi_out': 22.5}
-JACK_LEFT_Y_MM = {'out2': 38.5, 'out1': 26.0}
+JACK_LEFT_Y_MM = {'out1': 38.5, 'out2': 26.0}     # OUT 1/2 on top
 # The second USB-C and the I2C socket (JST SH) are one above the other on the
 # same spot of the wall, y = 2.5. Drawn a little apart, or a plug would hide the
 # other socket.
