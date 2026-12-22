@@ -121,7 +121,7 @@ Result run(const std::vector<std::string>& argv, const Options& opt)
 {
     Result r;
     int pipefd[2] = {-1, -1};
-    if (opt.captureStdout && !cloexecPipe(pipefd)) return r;
+    if (opt.captureStdout && pipe2(pipefd, O_CLOEXEC) != 0) return r;
 
     posix_spawn_file_actions_t fa;
     posix_spawn_file_actions_init(&fa);
