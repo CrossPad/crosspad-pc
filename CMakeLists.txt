@@ -423,6 +423,7 @@ set(MAIN_SOURCES ${WIN_RESOURCES} src/hal/hal.c
     src/stm32_emu/EmuSdCardSlot.cpp
     src/stm32_emu/KeyboardCapture.cpp
     src/crosspad_app.cpp
+    src/DevicePrefs.cpp
     ${CROSSPAD_CORE_SOURCES}
     ${CROSSPAD_GUI_SOURCES}
     ${PC_STUB_SOURCES}

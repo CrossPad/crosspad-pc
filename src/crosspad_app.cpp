@@ -7,6 +7,7 @@
  */
 
 #include "crosspad_app.hpp"
+#include "DevicePrefs.hpp"
 
 #include <cstdio>
 #include <cctype>
@@ -227,152 +228,9 @@ static crosspad_pc::PwVirtualSource s_pwSource;
 
 static PcUart pcUart;
 
-/* ── Device Preferences ──────────────────────────────────────────────── */
-
-struct DevicePreferences {
-    std::string audioOut1;
-    std::string audioOut2;
-    // Technical PA sink name when OUT was routed via `pactl move-sink-input`
-    // to a PulseAudio-only sink (e.g. motherboard analog not exposed by ALSA).
-    // Empty if OUT is bound directly via RtAudio. Persisted across restarts so
-    // the "Family 17h Pro" / "Rembrandt HDMI" pick is restored on next launch.
-    std::string audioOut1Pa;
-    std::string audioOut2Pa;
-    std::string audioIn1;
-    std::string audioIn2;
-    std::string midiOut;
-    std::string midiIn;
-    std::string sdcardPath;
-    std::string uartPort;
-    uint32_t    uartBaud = 115200;
-    std::string bleDevice;    // Last connected BLE MIDI device address
-    uint8_t     bleMode = 0;  // 0=Host, 1=Server
-    // Native PipeWire: make CrossPad IN 1/2 the system default sink while active.
-    // Opt-in: every other program's sound then goes into the mixer's Input 1,
-    // which a fresh mixer does not route to any output, so a new user would
-    // hear their desktop go quiet the moment the simulator starts.
-    bool        pwTakeoverDefault = false;
-    // --fullscreen at the board's 320x240 instead of 16:9.
-    bool        fullscreen4x3 = false;
-    // The keys that leave the full screen have been shown (once is enough).
-    bool        fullscreenHintShown = false;
-    // Sink name to restore on shutdown. Non-empty at startup means the previous
-    // run died before restoring — used for crash recovery, not the live default.
-    std::string pwPrevDefaultSink;
-};
-
-static DevicePreferences s_devicePrefs;
-/* The preferences are written from the LVGL thread (jack panel, SD slot,
- * BLE), the audio-device workers and the control port's thread (device
- * picks), the boot worker and the shutdown. Every write and every save
- * holds this; a save that read a string another thread was assigning, or
- * two saves writing the file at once, was a crash or a torn JSON that
- * dropped every preference at the next start. */
-static std::recursive_mutex s_prefsMutex;
-
-/// Change the preferences in memory, from any thread; saveDevicePrefs()
-/// writes them out.
-template <typename F>
-static void setDevicePrefs(F&& change) {
-    std::lock_guard<std::recursive_mutex> lock(s_prefsMutex);
-    change(s_devicePrefs);
-}
-
-static std::string getDevicePrefsPath() {
-    /* Resolved, not the store's: the fullscreen's 4:3 is read before the
-     * store is set up (crosspad_app_fullscreen_4x3()). The same directory. */
-    return pc_platform_resolve_profile_dir() + "/device_preferences.json";
-}
-
 static std::string getMixerStatePath() {
     const char* dir = pc_platform_get_profile_dir();
     return std::string(dir) + "/mixer_state.json";
-}
-
-static void loadDevicePrefs() {
-    std::string path = getDevicePrefsPath();
-    std::ifstream f(path);
-    if (!f.is_open()) {
-        printf("[DevPrefs] No saved preferences at %s\n", path.c_str());
-        return;
-    }
-
-    JsonDocument doc;
-    DeserializationError err = deserializeJson(doc, f);
-    if (err) {
-        printf("[DevPrefs] Parse error: %s\n", err.c_str());
-        return;
-    }
-
-    if (doc["audio_out1"].is<const char*>()) s_devicePrefs.audioOut1 = doc["audio_out1"].as<const char*>();
-    if (doc["audio_out2"].is<const char*>()) s_devicePrefs.audioOut2 = doc["audio_out2"].as<const char*>();
-    if (doc["audio_out1_pa"].is<const char*>()) s_devicePrefs.audioOut1Pa = doc["audio_out1_pa"].as<const char*>();
-    if (doc["audio_out2_pa"].is<const char*>()) s_devicePrefs.audioOut2Pa = doc["audio_out2_pa"].as<const char*>();
-    if (doc["audio_in1"].is<const char*>())  s_devicePrefs.audioIn1  = doc["audio_in1"].as<const char*>();
-    if (doc["audio_in2"].is<const char*>())  s_devicePrefs.audioIn2  = doc["audio_in2"].as<const char*>();
-    if (doc["midi_out"].is<const char*>())   s_devicePrefs.midiOut   = doc["midi_out"].as<const char*>();
-    if (doc["midi_in"].is<const char*>())    s_devicePrefs.midiIn    = doc["midi_in"].as<const char*>();
-    if (doc["sdcard_path"].is<const char*>()) s_devicePrefs.sdcardPath = doc["sdcard_path"].as<const char*>();
-    if (doc["uart_port"].is<const char*>())  s_devicePrefs.uartPort   = doc["uart_port"].as<const char*>();
-    if (doc["uart_baud"].is<uint32_t>())     s_devicePrefs.uartBaud   = doc["uart_baud"].as<uint32_t>();
-    if (doc["ble_device"].is<const char*>()) s_devicePrefs.bleDevice  = doc["ble_device"].as<const char*>();
-    if (doc["ble_mode"].is<uint8_t>())       s_devicePrefs.bleMode    = doc["ble_mode"].as<uint8_t>();
-    if (doc["pw_takeover_default"].is<bool>()) s_devicePrefs.pwTakeoverDefault = doc["pw_takeover_default"].as<bool>();
-    if (doc["fullscreen_4x3"].is<bool>()) s_devicePrefs.fullscreen4x3 = doc["fullscreen_4x3"].as<bool>();
-    if (doc["fullscreen_hint_shown"].is<bool>()) s_devicePrefs.fullscreenHintShown = doc["fullscreen_hint_shown"].as<bool>();
-    if (doc["pw_prev_default_sink"].is<const char*>()) s_devicePrefs.pwPrevDefaultSink = doc["pw_prev_default_sink"].as<const char*>();
-
-    printf("[DevPrefs] Loaded: out1='%s' out2='%s' in1='%s' in2='%s' midiOut='%s' midiIn='%s' sd='%s' uart='%s@%u'\n",
-           s_devicePrefs.audioOut1.c_str(), s_devicePrefs.audioOut2.c_str(),
-           s_devicePrefs.audioIn1.c_str(), s_devicePrefs.audioIn2.c_str(),
-           s_devicePrefs.midiOut.c_str(), s_devicePrefs.midiIn.c_str(),
-           s_devicePrefs.sdcardPath.c_str(),
-           s_devicePrefs.uartPort.c_str(), s_devicePrefs.uartBaud);
-}
-
-static void saveDevicePrefs() {
-    std::lock_guard<std::recursive_mutex> lock(s_prefsMutex);
-    std::string path = getDevicePrefsPath();
-    JsonDocument doc;
-    doc["audio_out1"] = s_devicePrefs.audioOut1;
-    doc["audio_out2"] = s_devicePrefs.audioOut2;
-    doc["audio_out1_pa"] = s_devicePrefs.audioOut1Pa;
-    doc["audio_out2_pa"] = s_devicePrefs.audioOut2Pa;
-    doc["audio_in1"]  = s_devicePrefs.audioIn1;
-    doc["audio_in2"]  = s_devicePrefs.audioIn2;
-    doc["midi_out"]    = s_devicePrefs.midiOut;
-    doc["midi_in"]     = s_devicePrefs.midiIn;
-    doc["sdcard_path"] = s_devicePrefs.sdcardPath;
-    doc["uart_port"]   = s_devicePrefs.uartPort;
-    doc["uart_baud"]   = s_devicePrefs.uartBaud;
-    doc["ble_device"]  = s_devicePrefs.bleDevice;
-    doc["ble_mode"]    = s_devicePrefs.bleMode;
-    doc["pw_takeover_default"]  = s_devicePrefs.pwTakeoverDefault;
-    doc["fullscreen_4x3"]       = s_devicePrefs.fullscreen4x3;
-    doc["fullscreen_hint_shown"] = s_devicePrefs.fullscreenHintShown;
-    doc["pw_prev_default_sink"] = s_devicePrefs.pwPrevDefaultSink;
-
-    // Beside it, then over it: a process killed mid-write leaves the old file.
-    const std::string tmp = path + ".tmp";
-    {
-        std::ofstream f(tmp);
-        if (!f.is_open()) {
-            printf("[DevPrefs] Failed to write %s\n", tmp.c_str());
-            return;
-        }
-        serializeJsonPretty(doc, f);
-        if (!f.flush()) {
-            printf("[DevPrefs] Failed to write %s\n", tmp.c_str());
-            return;
-        }
-    }
-    std::error_code ec;
-    std::filesystem::rename(tmp, path, ec);
-    if (ec) {
-        printf("[DevPrefs] Failed to replace %s: %s\n", path.c_str(), ec.message().c_str());
-        return;
-    }
-    printf("[DevPrefs] Saved to %s\n", path.c_str());
 }
 
 /// A window with no frame says how to leave it, the first time there is one.
@@ -1846,7 +1704,6 @@ static void boot_finish()
         jp.setConnected(EmuJackPanel::MIDI_IN, midi.isInputOpen());
     }, 3000, nullptr);
 #endif
-
 
     /* Register all apps (auto-generated by cmake/generate_registry.cmake) */
     {
