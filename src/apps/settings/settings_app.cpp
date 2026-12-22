@@ -293,6 +293,8 @@ lv_obj_t * lv_CreateSettings(lv_obj_t * parent, App * a) {
                  {"USB host", LV_SYMBOL_USB, cat_build_on_board},
                  {"Updates", LV_SYMBOL_DOWNLOAD, cat_build_on_board}})
             crosspad_gui::settings_ui_add_category(c);
+        if (twin::stmConfig())   // PCB 2.1 on; the board tells no closer than 2.0
+            crosspad_gui::settings_ui_add_category({"USB power", LV_SYMBOL_CHARGE, cat_build_on_board});
         return crosspad_gui::settings_app_create(parent, a);
     }
     crosspad_gui::settings_ui_add_category({"Window", LV_SYMBOL_IMAGE, cat_build_window});

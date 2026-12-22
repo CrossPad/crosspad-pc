@@ -118,6 +118,12 @@ void BoardLink::poll(double nowMs) {
 
     if (nowMs - keepaliveAt_ >= kKeepaliveMs) {
         keepaliveAt_ = nowMs;
+        if (!isLocked) {
+            /* Firmware up to v1.2.1 takes no SysEx after one that lost its F7,
+             * until some other status byte: a tune request, which means nothing. */
+            const uint8_t tune = 0xF6;
+            send_(&tune, 1);
+        }
         text(kNotify, "TWIN 1");
     }
     if (isLocked && !wasLocked_) {                            // a (new) lock: the board may have changed under us

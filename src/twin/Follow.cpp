@@ -164,7 +164,7 @@ void poll() {
     } else if (s_port && now - s_openedAt < kSilentMs) {
         say("Connecting to " + s_name);
     } else if (s_port) {
-        say(s_name + "\ndoes not answer.\nIt needs firmware v1.1.1 or newer.");
+        say(s_name + "\ndoes not answer.\nIt needs firmware v1.1.1 or newer;\nif it has that, start it again.");
         title("CrossPad live: no answer");
     } else if (s_busy) {
         say("Another program holds the CrossPad's\nMIDI port. Close it there.");
