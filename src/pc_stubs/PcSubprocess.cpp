@@ -82,6 +82,11 @@ pid_t spawn_with(std::vector<std::string> argv, std::vector<std::string> env,
 #else
     (void)newSession;
 #endif
+#ifdef __APPLE__
+    // macOS has no closefrom: every descriptor but those named here closes
+    for (int fd = 0; fd <= 2; fd++) posix_spawn_file_actions_addinherit_np(fa, fd);
+    flags |= POSIX_SPAWN_CLOEXEC_DEFAULT;
+#endif
     posix_spawnattr_setflags(&attr, flags);
 
     auto cargv = c_strings(argv);
@@ -121,7 +126,11 @@ Result run(const std::vector<std::string>& argv, const Options& opt)
 {
     Result r;
     int pipefd[2] = {-1, -1};
-    if (opt.captureStdout && pipe2(pipefd, O_CLOEXEC) != 0) return r;
+    if (opt.captureStdout) {
+        if (pipe(pipefd) != 0) return r;   // not pipe2(): macOS has none
+        fcntl(pipefd[0], F_SETFD, FD_CLOEXEC);
+        fcntl(pipefd[1], F_SETFD, FD_CLOEXEC);
+    }
 
     posix_spawn_file_actions_t fa;
     posix_spawn_file_actions_init(&fa);
