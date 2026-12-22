@@ -73,9 +73,10 @@ Virtual audio devices, self-update (pull and build), GLOBAL keyboard capture.
 
 A hosted macOS runner (arm64) has built this and run the tests, started the
 simulator with a real window, played its synth into BlackHole and recorded it
-back, sent MIDI both ways over a virtual port, restarted it with `F11` and quit
-it with `Cmd+Q` and `Cmd+W`. It has no Retina screen, no USB and no Bluetooth,
-and these are checked by hand on a Mac:
+back, sent MIDI both ways over a virtual port, restarted it with `F11`, quit
+it with `Cmd+Q` and `Cmd+W`, and run `--lcd --hires` on a virtual 2x display
+(real pixels, clicks land). It has no USB and no Bluetooth, and these are
+checked by hand on a Mac:
 
 - [ ] Window draws, mouse and keys work, `Cmd+Q` and `Cmd+W` quit
 - [ ] RST (bottom edge) restarts the simulator
@@ -85,7 +86,8 @@ and these are checked by hand on a Mac:
       sends what the pads send)
 - [ ] USB serial: the serial monitor shows a CrossPad's log
 - [ ] BLE MIDI: scan and connect
-- [ ] Retina: the window is sharp; `bin/CrossPad --hires` uses real pixels
+- [ ] Retina: the device window is sharp; `bin/CrossPad --lcd --hires` too, also
+      after dragging its edge and `F11`
 - [ ] Full screen: `bin/CrossPad --fullscreen`, `F11` back
 - [ ] SD card: click the slot, pick a folder
 - [ ] Sleep and wake while running: sound comes back
