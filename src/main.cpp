@@ -117,6 +117,10 @@ static void run()
     } else if (!crosspad_app_hires()) {
         sdl_hal_fit_window(disp);
     }
+    sdl_hal_on_quit([] {
+        printf("[PC] Window closed — exiting\n");
+        crosspad_app_quit();
+    });
     lv_display_add_event_cb(disp, [](lv_event_t*) { s_drawnAt = lv_tick_get(); }, LV_EVENT_RENDER_READY, nullptr);
     crosspad_app_init();
 #ifdef __EMSCRIPTEN__

@@ -33,11 +33,6 @@ static int sdlEventWatcher(void* userdata, SDL_Event* event)
             return 0;  // consumed — don't pass to LVGL
     }
 
-    if (event->type == SDL_QUIT) {
-        printf("[PC] Window closed — exiting\n");
-        crosspad_app_quit();
-    }
-
     // Encoder: mouse wheel + middle click. Right button: the power button.
     switch (event->type) {
         case SDL_MOUSEWHEEL:

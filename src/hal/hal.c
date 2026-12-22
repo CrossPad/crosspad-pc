@@ -213,18 +213,30 @@ static void center(SDL_Window * win)
   SDL_SetWindowPosition(win, room.x + (room.w - w) / 2, y > room.y + top ? y : room.y + top);
 }
 
-/* LVGL's SDL driver takes the window's RESIZED event as a new display
- * resolution (window size / zoom). Fullscreen keeps the LCD's resolution and
- * lets the renderer's logical size scale it, and a resizable hi-res window
- * follows its size itself (hires/PcHires.cpp): in both the event never
- * reaches the driver. */
-static int resized_filter(void * user, SDL_Event * e)
+/* What LVGL's SDL driver is not to see. The window's close: it would take the
+ * display and LVGL down under the screens. The window's RESIZED event, once
+ * the size is ours: it takes that as a new display resolution (window size /
+ * zoom), but fullscreen keeps the LCD's and lets the renderer's logical size
+ * scale it, a scaled window would lose a pixel where the division does not
+ * come out whole, and a hi-res window follows its size itself
+ * (hires/PcHires.cpp). */
+static void (*s_on_quit)(void) = NULL;
+static bool s_size_is_ours = false;
+
+static int driver_filter(void * user, SDL_Event * e)
 {
   (void)user;
-  if (e->type == SDL_WINDOWEVENT && e->window.event == SDL_WINDOWEVENT_RESIZED &&
-      s_disp && e->window.windowID == SDL_GetWindowID(sdl_hal_window(s_disp)))
+  if (e->type == SDL_QUIT || (e->type == SDL_WINDOWEVENT && e->window.event == SDL_WINDOWEVENT_CLOSE)) {
+    if (s_on_quit) s_on_quit();
     return 0;
-  return 1;
+  }
+  return !(s_size_is_ours && e->type == SDL_WINDOWEVENT && e->window.event == SDL_WINDOWEVENT_RESIZED);
+}
+
+void sdl_hal_on_quit(void (*quit)(void))
+{
+  s_on_quit = quit;
+  SDL_SetEventFilter(driver_filter, NULL);
 }
 
 void sdl_hal_fit_window(lv_display_t * disp)
@@ -236,9 +248,7 @@ void sdl_hal_fit_window(lv_display_t * disp)
   if (zoom == 1.0f) return;
   /* Smooth between whole multiples; nearest keeps a whole one exact. */
   if (zoom != (float)(int)zoom) SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "linear");
-  /* The driver would take the new size back as a resolution, a pixel short
-   * where the division does not come out whole. */
-  SDL_SetEventFilter(resized_filter, NULL);
+  s_size_is_ours = true;
   lv_sdl_window_set_zoom(disp, zoom);
   center(win);
 }
@@ -248,7 +258,7 @@ void sdl_hal_fullscreen(lv_display_t * disp)
   SDL_Window * win = sdl_hal_window(disp);
   SDL_Renderer * ren = (SDL_Renderer *)lv_sdl_window_get_renderer(disp);
   if (!win || !ren) return;
-  SDL_SetEventFilter(resized_filter, NULL);
+  s_size_is_ours = true;
   /* The renderer letterboxes the texture and maps mouse events back into
    * the display's coordinates (its own event watch runs before touch_watch). */
   SDL_RenderSetLogicalSize(ren, lv_display_get_horizontal_resolution(disp),
@@ -266,9 +276,7 @@ void sdl_hal_hires(lv_display_t * disp, bool fullscreen, bool force_4x3)
   if (!win || !ren) return;
   lv_sdl_window_set_resizeable(disp, true);
   SDL_SetWindowMinimumSize(win, 320, 240);   /* the UI is never drawn below scale 1 */
-  /* The window's RESIZED would set the display's size from under PcHires.cpp:
-   * the filter keeps it off the driver. */
-  SDL_SetEventFilter(resized_filter, NULL);
+  s_size_is_ours = true;
   cursor_auto_hide(disp);
   if (!fullscreen) {
     const float zoom = window_zoom(win, lv_display_get_horizontal_resolution(disp),

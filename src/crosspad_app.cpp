@@ -405,14 +405,13 @@ static void boot_finish()
 
 void crosspad_app_init()
 {
-#if defined(USE_AUDIO) && defined(USE_VIRTUAL_AUDIO)
-    /* Make sure virtual sinks get unloaded whatever the exit path.
-       main() ends with crosspad_app_shutdown(); atexit is for a library
-       that calls exit() (Xlib, its server gone).
-       kill -9 is unrecoverable — sinks will be cleaned up at next launch
-       by LinuxPipewireSinks::cleanupStaleSinks(). */
-    std::atexit(crosspad_app_shutdown);
-#endif
+    /* For a library that calls exit() (Xlib, its server gone): the virtual
+     * sinks go, and no destructor runs under the threads. After kill -9 the
+     * next start clears what is left (LinuxPipewireSinks::cleanupStaleSinks()). */
+    std::atexit([] {
+        crosspad_app_shutdown();
+        std::_Exit(1);
+    });
 
 #ifndef __EMSCRIPTEN__
     /* Which slot this binary runs, and that firmware's own settings in place

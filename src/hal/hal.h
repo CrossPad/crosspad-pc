@@ -37,6 +37,9 @@ extern "C" {
  */
 lv_display_t * sdl_hal_init(int32_t w, int32_t h);
 
+/** Calls quit() when the window is closed. After sdl_hal_init(). */
+void sdl_hal_on_quit(void (*quit)(void));
+
 /**
  * The rotary encoder input device: wheel to rotate, middle click to push
  * (encoder.cpp). NULL before sdl_hal_init().
