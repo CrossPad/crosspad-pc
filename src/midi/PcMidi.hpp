@@ -98,6 +98,8 @@ public:
 
     /// A port of a CrossPad is open.
     bool holdsCrossPad() const { return holdsCrossPad_; }
+    /// The open input is a CrossPad's.
+    bool hearsCrossPad() const { return hearsCrossPad_; }
 
     /// Returns true if the last beginAutoConnect() found a port matching the keyword.
     bool isKeywordConnected() const;
@@ -113,7 +115,7 @@ private:
     std::atomic<bool> outputOpen_{false};
     std::atomic<bool> inputOpen_{false};
 
-    std::atomic<bool> holdsCrossPad_{false};
+    std::atomic<bool> holdsCrossPad_{false}, hearsCrossPad_{false};
 
     std::string autoConnectKeyword_;
     std::atomic<bool> autoConnectFound_{false};   // true when keyword match was found

@@ -41,7 +41,7 @@ public:
         name_ = in_.getPortName((unsigned)in);
         busy = true;
         in_.setCallback([](double, std::vector<unsigned char>* m, void* self) {
-            if (m && !m->empty()) static_cast<MidiPort*>(self)->receive_(m->data(), m->size());
+            if (m && !m->empty() && m->size() <= kMaxMessage) static_cast<MidiPort*>(self)->receive_(m->data(), m->size());
         }, this);
         in_.ignoreTypes(false, true, true);
         in_.openPort((unsigned)in, "CrossPad view in");

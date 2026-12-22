@@ -46,7 +46,7 @@ bool PcMidi::begin(unsigned int outPort, unsigned int inPort)
     }
     std::lock_guard<std::recursive_mutex> life(lifeMutex_);
     bool anyOpen = false;
-    holdsCrossPad_ = false;
+    holdsCrossPad_ = hearsCrossPad_ = false;
 
     // --- Output ---
     std::unique_lock<std::mutex> out(outMutex_);
@@ -114,7 +114,8 @@ bool PcMidi::begin(unsigned int outPort, unsigned int inPort)
                 // Ignore SysEx by default (can be changed by user via setHandleSystemExclusive)
                 midiIn_->ignoreTypes(true, true, true);
                 inputOpen_ = true;
-                if (containsIgnoreCase(midiIn_->getPortName(inPort), "crosspad")) holdsCrossPad_ = true;
+                hearsCrossPad_ = containsIgnoreCase(midiIn_->getPortName(inPort), "crosspad");
+                if (hearsCrossPad_) holdsCrossPad_ = true;
                 anyOpen = true;
                 printf("[MIDI] Input opened: [%u] %s\n", inPort, midiIn_->getPortName(inPort).c_str());
             } catch (RtMidiError& e) {
@@ -255,7 +256,7 @@ bool PcMidi::reconnect()
 void PcMidi::end()
 {
     std::lock_guard<std::recursive_mutex> life(lifeMutex_);
-    holdsCrossPad_ = false;
+    holdsCrossPad_ = hearsCrossPad_ = false;
     if (midiIn_) {
         if (inputOpen_) {
             midiIn_->cancelCallback();

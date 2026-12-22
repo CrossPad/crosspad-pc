@@ -208,8 +208,15 @@ std::wstring wide(const std::string& s) {
 }
 #endif
 
+/* A started program, to ask after; 0 when it did not start. */
+#ifdef _WIN32
+using Child = HANDLE;
+#else
+using Child = pid_t;
+#endif
+
 /* Starts @p argv and returns at once; it inherits our environment. */
-bool launch(const std::vector<std::string>& argv) {
+Child launch(const std::vector<std::string>& argv) {
 #ifdef _WIN32
     std::wstring cmd;
     for (const std::string& a : argv) cmd += L"\"" + wide(a) + L"\" ";
@@ -221,12 +228,24 @@ bool launch(const std::vector<std::string>& argv) {
     const std::wstring cwd = wide(fs::path(pc_exe_path()).parent_path().string());
     if (!CreateProcessW(wide(argv[0]).c_str(), cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, cwd.c_str(), &si,
                         &pi))
-        return false;
+        return 0;
     CloseHandle(pi.hThread);
-    CloseHandle(pi.hProcess);
-    return true;
+    return pi.hProcess;
 #else
-    return pc_proc::spawn(argv, /*quiet=*/false, /*newSession=*/false) >= 0;
+    const pid_t pid = pc_proc::spawn(argv, /*quiet=*/false, /*newSession=*/false);
+    return pid > 0 ? pid : 0;
+#endif
+}
+
+/* False once it has ended; its remains are gone then too. */
+bool running(Child child) {
+#ifdef _WIN32
+    if (WaitForSingleObject(child, 0) == WAIT_TIMEOUT) return true;
+    CloseHandle(child);
+    return false;
+#else
+    int code = 0;
+    return !pc_proc::reap(child, /*block=*/false, code);
 #endif
 }
 
@@ -595,10 +614,13 @@ bool installAndSwitch(const std::string& pkg, bool allowUnknownBuild) {
 
 bool switchToOther(bool clearRollback) { return switchTo(other(s_running), clearRollback, false); }
 
-bool launchSelf(std::vector<std::string> args) {
+Launch launchSelf(std::vector<std::string> args) {
+    static Child child = 0;
+    if (child && running(child)) return Launch::Running;
     args.insert(args.begin(), pc_exe_path());
     shareAssets();
-    return launch(args);
+    child = launch(args);
+    return child ? Launch::Started : Launch::Failed;
 }
 
 bool restartSelf(const char* from, const char* to) {

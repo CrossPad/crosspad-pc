@@ -17,7 +17,7 @@
 #include "pc_stubs/GuiThread.hpp"
 #include "twin/Lockstep.hpp"
 #include "twin/Port.hpp"
-#include "crosspad/event/IEventBus.hpp"
+#include "crosspad/pad/PadManager.hpp"
 #include "crosspad/settings/CrosspadSettings.hpp"
 #include "crosspad-gui/twin/twin_mirror.h"
 #include "crosspad-gui/twin/twin_state.h"
@@ -70,6 +70,21 @@ void receive(const uint8_t* d, size_t n) {
         }, new std::string(verb));
 }
 
+/* The pads have many ways in here (mouse, keys, control port, MIDI) and no one
+ * place that hears both ends of a press whatever app has them: compared, turn
+ * by turn, with what they were. How hard is not to be had this way. */
+void mirrorPads() {
+    constexpr uint8_t kVelocity = 100;
+    static bool down[16];
+    auto& pads = crosspad::getPadManager();
+    for (uint8_t i = 0; i < 16; ++i) {
+        const bool now = pads.isPadPressed(i);
+        if (now == down[i]) continue;
+        down[i] = now;
+        twin_mirror_pad(i, now ? kVelocity : 0);
+    }
+}
+
 } // namespace
 
 void start() {
@@ -77,20 +92,13 @@ void start() {
     if (!port || !*port) return;
     twin_mirror_attach(sdl_hal_get_mouse());
     twin_mirror_attach(sdl_hal_get_encoder());
-    auto& bus = crosspad::getEventBus();
-    bus.subscribe(crosspad::EventType::PadPressed, [](const void* e, crosspad::EventType, void*) {
-        const auto* p = static_cast<const crosspad::PadPressedData*>(e);
-        twin_mirror_pad(p->padIdx, p->velocity);
-    });
-    bus.subscribe(crosspad::EventType::PadReleased, [](const void* e, crosspad::EventType, void*) {
-        twin_mirror_pad(static_cast<const crosspad::PadReleasedData*>(e)->padIdx, 0);
-    });
     s_port = twin::listenTcpPort((uint16_t)std::atoi(port), receive);
     if (!s_port) { printf("[twin] cannot listen on %s\n", port); return; }
     printf("[twin] playing the CrossPad on 127.0.0.1:%s\n", port);
     // The firmware's MIDI task: a millisecond a turn.
     std::thread([] {
         for (;;) {
+            mirrorPads();
             twin_mirror_pump(s_port->alive() ? send : nullptr);
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
         }

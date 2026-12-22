@@ -16,6 +16,8 @@ namespace twin {
 namespace {
 constexpr uint8_t kRequest = 0x01, kReplyMore = 0x02, kReplyLast = 0x03, kNotify = 0x04, kLockstep = 0x09;
 constexpr uint8_t kStatusFrame = 8;       // its telemetry moved: the rest too
+constexpr size_t kMaxReply = 2048;        // the board's hold 480
+constexpr size_t kMaxSettings = 16384;    // ... and its settings about 3000, in several
 constexpr double kKeepaliveMs = 2000, kCheckMs = 1000, kReplyMs = 1500, kLockedMs = 1000;
 double now_ms() {
     return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count();
@@ -45,8 +47,13 @@ void BoardLink::onMessage(const uint8_t* d, size_t n) {
         askNow_ |= d[4] == kStatusFrame;
     } else if (d[3] == kReplyMore || d[3] == kReplyLast) {
         std::lock_guard<std::mutex> g(mutex_);
-        incoming_.append(reinterpret_cast<const char*>(d + 4), n - 5);
-        if (d[3] == kReplyLast) { replies_.push_back(std::move(incoming_)); incoming_.clear(); }
+        for (size_t i = 4; i + 1 < n; ++i)              // text: it is logged and shown
+            incoming_ += d[i] == '\r' || d[i] == '\n' || (d[i] >= 0x20 && d[i] < 0x7F) ? (char)d[i] : '?';
+        if (incoming_.size() > kMaxReply) incoming_.clear();
+        if (d[3] == kReplyLast) {
+            if (replies_.size() < 8) replies_.push_back(std::move(incoming_));
+            incoming_.clear();
+        }
     }
 }
 
@@ -68,11 +75,13 @@ void BoardLink::fetchSettings() {
     request("TWIN_SETTINGS " + std::to_string(settings_.size()), [this](const std::string& r) {
         unsigned total = 0, at = 0;
         int skip = 0;
-        if (sscanf(r.c_str(), "TWIN_SETTINGS %u %u %n", &total, &at, &skip) != 2 || !skip || at != settings_.size()) {
+        if (sscanf(r.c_str(), "TWIN_SETTINGS %u %u %n", &total, &at, &skip) != 2 || !skip || at != settings_.size() ||
+            total > kMaxSettings) {
             settings("");
             return;
         }
-        const std::string part = r.substr((size_t)skip, r.find_last_not_of("\r\n") + 1 - (size_t)skip);
+        const size_t end = r.find_last_not_of("\r\n") + 1;
+        const std::string part = end > (size_t)skip ? r.substr((size_t)skip, end - (size_t)skip) : "";
         settings_ += part;
         if (settings_.size() >= total) settings(settings_);
         else if (part.empty()) settings("");
@@ -113,7 +122,7 @@ void BoardLink::poll(double nowMs) {
     }
     if (isLocked && !wasLocked_) {                            // a (new) lock: the board may have changed under us
         request("TWIN_HELLO", [this](const std::string& r) {
-            version_ = value(r, " ver=");
+            version_ = value(r, " ver=").substr(0, 40);
             // Never the board's own build here (LVGL 9.5): the tree's hash is no measure.
             setSameSources(false);
             printf("[twin] the board: %s\n", r.empty() ? "no answer to TWIN_HELLO" : r.substr(0, r.find_first_of("\r\n")).c_str());

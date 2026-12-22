@@ -136,6 +136,12 @@ read-only, silent, no serial port, no BLE, its settings (the board's) in
   socket). Protocol: platform-idf `docs/subsystems/twin-protocol.md`.
 - An app that is more than its inputs sends its state too (crosspad-gui
   `twin/app_feed.h`): REPS from 0.2.0. An older REPS is not shown; it says so.
+- What comes from the port is another program's: every length, index and
+  number is checked where it is read, REPS' state field by field
+  (`RepsFeed.hpp`), and a state with one wrong is not shown. `ctest -R
+  twin_fuzz` sends a view rubbish; run it on an `-DASAN=ON` build after a
+  change there. A CrossPad's request opens one view at a time, one request in
+  5 s counts, and only the CrossPad on the simulator's MIDI input is heard.
 - What inputs do not carry is not followed: the files on the board's card
   (kits, songs, the tempo of a loaded scene), audio meters, the Settings pages
   only the board or only the simulator has.

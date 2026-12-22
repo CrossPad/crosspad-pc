@@ -256,6 +256,13 @@ if(Python3_FOUND AND NOT WIN32)
     set_tests_properties(gui_encoder_walk PROPERTIES LABELS "gui" TIMEOUT 180)
 endif()
 
+# A view of a CrossPad that sends rubbish (its docstring; best in a build with ASAN=ON).
+if(Python3_FOUND)
+    add_test(NAME twin_fuzz COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_twin_fuzz.py
+        $<TARGET_FILE:CrossPad> 1500)
+    set_tests_properties(twin_fuzz PROPERTIES LABELS "gui" TIMEOUT 180)
+endif()
+
 add_test(NAME gui_audio_citest COMMAND gui_tests "[citest]")
 set_tests_properties(gui_audio_citest PROPERTIES
     LABELS "gui;flaky"

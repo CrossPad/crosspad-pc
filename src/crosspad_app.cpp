@@ -1277,7 +1277,8 @@ static void boot_devices()
         pc_gui::post([](void* ud) {
             auto* f = static_cast<std::vector<uint8_t>*>(ud);
 #ifndef __EMSCRIPTEN__
-            if (twin_view::isRequest(f->data(), f->size())) twin_view::open();
+            // Not from any other instrument that happens to be on the MIDI input.
+            if (midi.hearsCrossPad()) twin_view::request(f->data(), f->size());
 #endif
             stm32Handler.handleMessage(f->data(), static_cast<unsigned>(f->size()));
             delete f;
