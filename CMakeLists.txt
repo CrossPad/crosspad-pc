@@ -1171,16 +1171,6 @@ if(USE_AUDIO)
     endif()
 endif()
 
-# On Windows, GUI applications do not show a console by default,
-# which hides log output. This ensures a console is available for logging.
-if (WIN32)
-    if (MSVC)
-        target_link_options(CrossPad PRIVATE "/SUBSYSTEM:CONSOLE")
-    else()
-        target_link_options(CrossPad PRIVATE "-mconsole")
-    endif()
-endif()
-
 # ── Tests ──
 option(BUILD_TESTING "Build Catch2 unit tests" ON)
 if(BUILD_TESTING)
