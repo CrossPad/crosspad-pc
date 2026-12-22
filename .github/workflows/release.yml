@@ -7,257 +7,111 @@ on:
     inputs:
       tag:
         description: 'Release tag (e.g. v1.0.0)'
-        required: false
+        required: true
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  build-windows:
-    runs-on: windows-latest
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-        with:
-          submodules: recursive
-          token: ${{ secrets.SUBMODULE_PAT }}
-
-      - name: Extract version from tag
-        id: version
-        shell: bash
-        run: |
-          TAG="${GITHUB_REF#refs/tags/v}"
-          if [ -n "${{ github.event.inputs.tag }}" ]; then
-            TAG="${{ github.event.inputs.tag }}"
-            TAG="${TAG#v}"
-          fi
-          echo "version=$TAG" >> $GITHUB_OUTPUT
-
-      - name: Set up vcpkg
-        uses: lukka/run-vcpkg@v11
-        with:
-          vcpkgGitCommitId: 'b472291f295551b7127359ea38fdd2ca092f6f1b'
-
-      - name: Cache vcpkg installed packages
-        uses: actions/cache@v4
-        with:
-          path: ${{ env.RUNVCPKG_VCPKG_ROOT }}/installed
-          key: vcpkg-release-${{ runner.os }}-${{ hashFiles('**/vcpkgGitCommitId') }}-sdl2
-          restore-keys: vcpkg-release-${{ runner.os }}-
-
-      - name: Install SDL2
-        run: ${{ env.VCPKG_ROOT }}/vcpkg install sdl2:x64-windows
-
-      - name: Set up MSVC
-        uses: ilammy/msvc-dev-cmd@v1
-        with:
-          arch: x64
-
-      - name: Configure
-        run: >
-          cmake -B build -G Ninja
-          -DCMAKE_TOOLCHAIN_FILE="${{ env.RUNVCPKG_VCPKG_ROOT }}/scripts/buildsystems/vcpkg.cmake"
-          -DCMAKE_BUILD_TYPE=Release
-          -DBUILD_TESTING=OFF
-          "-DCROSSPAD_VERSION_OVERRIDE=${{ steps.version.outputs.version }}"
-
-      - name: Build
-        run: cmake --build build
-
-      - name: Package
-        shell: bash
-        run: |
-          mkdir -p dist/CrossPad
-          cp bin/CrossPad.exe dist/CrossPad/CrossPad.exe
-          # Copy SDL2.dll from vcpkg installed dir
-          cp "$RUNVCPKG_VCPKG_ROOT/installed/x64-windows/bin/SDL2.dll" dist/CrossPad/
-          # Copy assets
-          cp -r lib/crosspad-gui/assets dist/CrossPad/assets
-
-      - name: Upload artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: CrossPad-Windows-x64
-          path: dist/CrossPad
-
-  build-linux:
+  version:
     runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.v.outputs.tag }}
+      version: ${{ steps.v.outputs.version }}
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-        with:
-          submodules: recursive
-          token: ${{ secrets.SUBMODULE_PAT }}
-
-      - name: Extract version from tag
-        id: version
+      - id: v
+        env:
+          INPUT: ${{ github.event.inputs.tag }}
         run: |
-          TAG="${GITHUB_REF#refs/tags/v}"
-          if [ -n "${{ github.event.inputs.tag }}" ]; then
-            TAG="${{ github.event.inputs.tag }}"
-            TAG="${TAG#v}"
-          fi
-          echo "version=$TAG" >> $GITHUB_OUTPUT
+          TAG="${INPUT:-${GITHUB_REF#refs/tags/}}"
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || { echo "not a version tag: $TAG"; exit 1; }
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
 
-      - name: Cache apt packages
-        uses: actions/cache@v4
-        with:
-          path: /var/cache/apt/archives
-          key: apt-${{ runner.os }}-sdl2-ninja-alsa
+  build:
+    needs: version
+    uses: ./.github/workflows/build.yml
+    with:
+      version: ${{ needs.version.outputs.version }}
+    secrets:
+      MACOS_CERT_P12_BASE64: ${{ secrets.MACOS_CERT_P12_BASE64 }}
+      MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+      MACOS_SIGN_IDENTITY: ${{ secrets.MACOS_SIGN_IDENTITY }}
+      APPLE_ID: ${{ secrets.APPLE_ID }}
+      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+      APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+      WINDOWS_CERT_PFX_BASE64: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
+      WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
 
-      - name: Install dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libsdl2-dev ninja-build libasound2-dev libpulse-dev libdbus-1-dev
-
-      - name: Configure
-        run: >
-          cmake -B build -G Ninja
-          -DCMAKE_BUILD_TYPE=Release
-          -DBUILD_TESTING=OFF
-          -DCROSSPAD_VERSION_OVERRIDE=${{ steps.version.outputs.version }}
-
-      - name: Build
-        run: cmake --build build
-
-      - name: Create AppImage icon
-        run: |
-          python3 -c "
-          from PIL import Image
-          img = Image.open('logo.png')
-          img.thumbnail((256, 256), Image.LANCZOS)
-          new_img = Image.new('RGBA', (256, 256), (0, 0, 0, 0))
-          x = (256 - img.width) // 2
-          y = (256 - img.height) // 2
-          new_img.paste(img, (x, y))
-          new_img.save('CrossPad.png')
-          "
-
-      - name: Build AppImage
-        run: |
-          # Download linuxdeploy
-          wget -q https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-x86_64.AppImage
-          chmod +x linuxdeploy-x86_64.AppImage
-
-          # Prepare AppDir
-          mkdir -p AppDir/usr/bin
-          cp bin/CrossPad AppDir/usr/bin/CrossPad
-          chmod +x AppDir/usr/bin/CrossPad
-          cp -r lib/crosspad-gui/assets AppDir/usr/bin/assets
-
-          # Build AppImage
-          export OUTPUT=CrossPad-Linux-x86_64.AppImage
-          ./linuxdeploy-x86_64.AppImage \
-            --appdir=AppDir \
-            --desktop-file=CrossPad.desktop \
-            --icon-file=CrossPad.png \
-            --output=appimage
-
-      - name: Upload artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: CrossPad-Linux-x64
-          path: CrossPad-Linux-x86_64.AppImage
-
+  # The only job that can write: it takes the built packages and runs none of the build.
   release:
-    needs: [build-windows, build-linux]
+    needs: [version, build]
     runs-on: ubuntu-latest
-    if: startsWith(github.ref, 'refs/tags/v') || github.event.inputs.tag != ''
+    permissions:
+      contents: write
     steps:
-      - name: Download Windows artifact
-        uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: CrossPad-Windows-x64
-          path: CrossPad-Windows-x64
-
-      - name: Download Linux artifact
-        uses: actions/download-artifact@v4
-        with:
-          name: CrossPad-Linux-x64
-          path: CrossPad-Linux-x64
+          pattern: CrossPad-*
+          path: dist
           merge-multiple: true
 
-      - name: Create archives
-        run: |
-          cd CrossPad-Windows-x64 && zip -r ../CrossPad-Windows-x64.zip . && cd ..
-          cp CrossPad-Linux-x64/CrossPad-Linux-x86_64.AppImage .
-
       - name: Checkout (for changelog generation)
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           path: repo
-          token: ${{ secrets.SUBMODULE_PAT }}
-
-      - name: Determine tag and stability
-        id: tag
-        run: |
-          if [ -n "${{ github.event.inputs.tag }}" ]; then
-            TAG="${{ github.event.inputs.tag }}"
-          else
-            TAG="${GITHUB_REF#refs/tags/}"
-          fi
-          echo "name=$TAG" >> $GITHUB_OUTPUT
-          # Tags with a dash after version are pre-releases (v0.2.9-CR, v0.3.0-beta, etc.)
-          VERSION="${TAG#v}"
-          if echo "$VERSION" | grep -q '-'; then
-            echo "prerelease=true" >> $GITHUB_OUTPUT
-          else
-            echo "prerelease=false" >> $GITHUB_OUTPUT
-          fi
+          persist-credentials: false
 
       - name: Generate changelog
-        id: changelog
+        env:
+          TAG: ${{ needs.version.outputs.tag }}
         run: |
-          TAG="${{ steps.tag.outputs.name }}"
-          # Find previous tag
-          PREV_TAG=$(git -C repo tag --sort=-v:refname | grep -v "^${TAG}$" | head -1)
-          if [ -z "$PREV_TAG" ]; then
-            CHANGELOG=$(git -C repo log --pretty=format:"- %s" HEAD | head -30)
-          else
-            CHANGELOG=$(git -C repo log --pretty=format:"- %s" "${PREV_TAG}..${TAG}" 2>/dev/null || git -C repo log --pretty=format:"- %s" HEAD | head -30)
-          fi
+          PREV_TAG=$(git -C repo tag --sort=-v:refname | grep -vxF "$TAG" | head -1)
           {
             echo "## What's Changed"
-            echo ""
-            echo "$CHANGELOG"
-            echo ""
-            echo "**Full Changelog**: https://github.com/CrossPad/crosspad-pc/compare/${PREV_TAG}...${TAG}"
+            echo
+            git -C repo log --pretty=format:"- %s" "${PREV_TAG:+$PREV_TAG..}HEAD" | head -60
+            echo
+            echo
+            echo "**Full Changelog**: https://github.com/${GITHUB_REPOSITORY}/compare/${PREV_TAG}...${TAG}"
           } > release_body.md
           cat release_body.md
 
       - name: Create GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3 # v3.1.0
         with:
-          tag_name: ${{ steps.tag.outputs.name }}
-          name: CrossPad PC ${{ steps.tag.outputs.name }}
+          tag_name: ${{ needs.version.outputs.tag }}
+          name: CrossPad PC ${{ needs.version.outputs.tag }}
           body_path: release_body.md
-          draft: false
-          prerelease: ${{ steps.tag.outputs.prerelease == 'true' }}
-          files: |
-            CrossPad-Windows-x64.zip
-            CrossPad-Linux-x86_64.AppImage
+          # A dash after the version marks a pre-release (v0.3.0-beta).
+          prerelease: ${{ contains(needs.version.outputs.tag, '-') }}
+          files: dist/*
 
       - name: Detect release type
         id: release_type
+        env:
+          TAG_NAME: ${{ needs.version.outputs.tag }}
+          STABLE_ROLE: ${{ vars.DISCORD_ROLE_STABLE }}
+          NIGHTLY_ROLE: ${{ vars.DISCORD_ROLE_NIGHTLY }}
         run: |
-          TAG="${{ steps.tag.outputs.name }}"
+          TAG="$TAG_NAME"
           if echo "$TAG" | grep -qE '^(CR-)?v[0-9]+\.[0-9]+\.[0-9]+$'; then
             echo "type=stable" >> $GITHUB_OUTPUT
             echo "label=✅ Stable" >> $GITHUB_OUTPUT
             echo "color=5814783" >> $GITHUB_OUTPUT
-            echo "role_id=${{ vars.DISCORD_ROLE_STABLE }}" >> $GITHUB_OUTPUT
+            echo "role_id=$STABLE_ROLE" >> $GITHUB_OUTPUT
           else
             echo "type=nightly" >> $GITHUB_OUTPUT
             echo "label=🌙 Nightly" >> $GITHUB_OUTPUT
             echo "color=16750848" >> $GITHUB_OUTPUT
-            echo "role_id=${{ vars.DISCORD_ROLE_NIGHTLY }}" >> $GITHUB_OUTPUT
+            echo "role_id=$NIGHTLY_ROLE" >> $GITHUB_OUTPUT
           fi
 
       - name: Notify Discord
         if: success()
         env:
-          TAG_NAME: ${{ steps.tag.outputs.name }}
+          TAG_NAME: ${{ needs.version.outputs.tag }}
           RELEASE_LABEL: ${{ steps.release_type.outputs.label }}
           RELEASE_COLOR: ${{ steps.release_type.outputs.color }}
           ROLE_ID: ${{ steps.release_type.outputs.role_id }}
@@ -283,7 +137,7 @@ jobs:
                 color: $color,
                 fields: [
                   { name: "Type", value: $label, inline: true },
-                  { name: "Platform", value: "Windows x64, Linux x64", inline: true }
+                  { name: "Platform", value: "Windows, macOS, Linux", inline: true }
                 ]
               }]
             }')

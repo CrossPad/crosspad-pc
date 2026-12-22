@@ -19,12 +19,18 @@ void pc_platform_init(void);
 #ifdef __cplusplus
 }
 
+#include <string>
+
 namespace crosspad { class IAudioOutput; }
 namespace crosspad { class IAudioInput; }
 namespace crosspad { class ISynthEngine; }
 namespace crosspad { class RgbColor; }
 
 // ── PC-specific device management (dual outputs/inputs) ─────────────────
+
+/// The directory of images and docs that goes with this binary (ends in "/"):
+/// beside it, or where its package puts it; empty when there is none.
+std::string pc_platform_find_assets();
 
 /// Set the second audio output (OUT2) — PC mixer-specific
 void pc_platform_set_audio_output_2(crosspad::IAudioOutput* audio);
