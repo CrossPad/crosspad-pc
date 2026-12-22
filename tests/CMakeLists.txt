@@ -192,9 +192,6 @@ endif()
 # kernel .c files, heap_4.c, and the platform port .c files.
 target_sources(crosspad_tests PRIVATE ${FREERTOS_SOURCES})
 if(MSVC OR MINGW)
-    target_sources(crosspad_tests PRIVATE
-        ${PROJECT_SOURCE_DIR}/src/freertos/freertos_win32_port.c
-    )
     target_include_directories(crosspad_tests PRIVATE
         ${PROJECT_SOURCE_DIR}/FreeRTOS/portable/MSVC-MingW
     )

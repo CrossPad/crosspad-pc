@@ -214,8 +214,8 @@ void Stm32EmuWindow::buildKeyboardButton(lv_obj_t* parent)
     lv_obj_set_style_text_font(kbModeLabel_, &lv_font_montserrat_10, 0);
     lv_obj_set_style_text_color(kbModeLabel_, lv_color_hex(0x555555), 0);
     lv_obj_set_style_text_align(kbModeLabel_, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_set_width(kbModeLabel_, 40);
-    lv_obj_set_pos(kbModeLabel_, KB_BTN_CX - 20, KB_BTN_CY + KB_BTN_DIA / 2 + 2);
+    lv_obj_set_width(kbModeLabel_, 60);   // "GLOBAL" is the longest
+    lv_obj_set_pos(kbModeLabel_, KB_BTN_CX - 30, KB_BTN_CY + KB_BTN_DIA / 2 + 2);
 
     // Click callback
     lv_obj_add_event_cb(kbButton_, onKbButtonClicked, LV_EVENT_CLICKED, this);

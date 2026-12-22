@@ -137,6 +137,45 @@ static void cursor_auto_hide(lv_display_t * disp)
 static void cursor_auto_hide(lv_display_t * disp) { (void)disp; }
 #endif
 
+/* How many times its pixels a window holding a w x h picture is to be.
+ * Windows with the process DPI aware (crosspad.manifest) sizes windows in real
+ * pixels, so the monitor's scaling is applied here; the other desktops size in
+ * the scaled units already. Never larger than the screen has room for, title
+ * bar included (a 1080p laptop at 150 %, a 768-line screen, a 13" MacBook).
+ * Only on a desktop: a test's dummy screen and a page's canvas stay as asked. */
+static float window_zoom(SDL_Window * win, int32_t w, int32_t h)
+{
+  const char * driver = SDL_GetCurrentVideoDriver();
+  const bool windows = driver && SDL_strcmp(driver, "windows") == 0;
+  if (!driver || (!windows && SDL_strcmp(driver, "cocoa") != 0 && SDL_strcmp(driver, "x11") != 0
+                  && SDL_strcmp(driver, "wayland") != 0))
+    return 1.0f;
+  const int display = SDL_GetWindowDisplayIndex(win);
+  float zoom = 1.0f, dpi = 0.0f;
+  if (windows && SDL_GetDisplayDPI(display, NULL, &dpi, NULL) == 0 && dpi > 96.0f) zoom = dpi / 96.0f;
+  SDL_Rect room;
+  if (SDL_GetDisplayUsableBounds(display, &room) == 0) {
+    const float fit_w = (float)room.w / (float)w;
+    const float fit_h = ((float)room.h - 32.0f * zoom) / (float)h;
+    if (fit_w < zoom) zoom = fit_w;
+    if (fit_h < zoom) zoom = fit_h;
+  }
+  return zoom < 0.5f ? 0.5f : zoom;
+}
+
+/* In the screen's free area: SDL's "centred" counts the taskbar's strip too,
+ * and a window that fills the rest would reach under it. */
+static void center(SDL_Window * win)
+{
+  SDL_Rect room;
+  if (SDL_GetDisplayUsableBounds(SDL_GetWindowDisplayIndex(win), &room) != 0) return;
+  int w = 0, h = 0, top = 0;
+  SDL_GetWindowSize(win, &w, &h);
+  SDL_GetWindowBordersSize(win, &top, NULL, NULL, NULL);
+  const int y = room.y + top + (room.h - top - h) / 2;
+  SDL_SetWindowPosition(win, room.x + (room.w - w) / 2, y > room.y + top ? y : room.y + top);
+}
+
 /* LVGL's SDL driver takes the window's RESIZED event as a new display
  * resolution (window size / zoom). Fullscreen keeps the LCD's resolution and
  * lets the renderer's logical size scale it, and a resizable hi-res window
@@ -149,6 +188,22 @@ static int resized_filter(void * user, SDL_Event * e)
       s_disp && e->window.windowID == SDL_GetWindowID(sdl_hal_window(s_disp)))
     return 0;
   return 1;
+}
+
+void sdl_hal_fit_window(lv_display_t * disp)
+{
+  SDL_Window * win = sdl_hal_window(disp);
+  if (!win) return;
+  const float zoom = window_zoom(win, lv_display_get_horizontal_resolution(disp),
+                                 lv_display_get_vertical_resolution(disp));
+  if (zoom == 1.0f) return;
+  /* Smooth between whole multiples; nearest keeps a whole one exact. */
+  if (zoom != (float)(int)zoom) SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "linear");
+  /* The driver would take the new size back as a resolution, a pixel short
+   * where the division does not come out whole. */
+  SDL_SetEventFilter(resized_filter, NULL);
+  lv_sdl_window_set_zoom(disp, zoom);
+  center(win);
 }
 
 void sdl_hal_fullscreen(lv_display_t * disp)
@@ -178,7 +233,17 @@ void sdl_hal_hires(lv_display_t * disp, bool fullscreen, bool force_4x3)
    * the filter keeps it off the driver. */
   SDL_SetEventFilter(resized_filter, NULL);
   cursor_auto_hide(disp);
-  if (!fullscreen) return;
+  if (!fullscreen) {
+    const float zoom = window_zoom(win, lv_display_get_horizontal_resolution(disp),
+                                   lv_display_get_vertical_resolution(disp));
+    if (zoom != 1.0f) {
+      /* The display follows the window's size (hires/PcHires.cpp). */
+      SDL_SetWindowSize(win, (int)(lv_display_get_horizontal_resolution(disp) * zoom),
+                        (int)(lv_display_get_vertical_resolution(disp) * zoom));
+      center(win);
+    }
+    return;
+  }
   SDL_DisplayMode mode;
   if (SDL_GetDesktopDisplayMode(SDL_GetWindowDisplayIndex(win), &mode) != 0) return;
   int32_t w = mode.w, h = mode.h;

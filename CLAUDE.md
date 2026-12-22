@@ -337,8 +337,17 @@ which starts that slot's binary (`--fw-slot=A|B`) and ends this process.
 - A kit with `standalone` starts into that app with no launcher (Escape is the
   power click there); `"top_bar": false` gives it the whole panel.
 
-Switching on Windows goes through `CreateProcessW` and is not tried on a
-Windows machine yet.
+On Windows a switch and a restart (`pc_fw::restartSelf()`) go through
+`CreateProcessW`.
+
+### Windows
+
+`crosspad.manifest` makes the process per-monitor DPI aware (so window sizes are
+real pixels: `hal.c` zooms the plain window by the monitor's scaling and keeps
+it on the screen), sets the UTF-8 code page (every `char*` path, `getenv` and
+`argv` is UTF-8) and allows long paths. The program is a GUI-subsystem one; run
+from a console it writes there. A crash leaves `crash.log` and `crash.dmp` in
+the profile. The Visual C++ runtime is copied beside the exe unless linked in.
 
 ## Compatibility with ESP32-S3
 
@@ -348,7 +357,7 @@ This simulator must stay compatible with the ESP32-S3 firmware ([platform-idf](h
 - **PadManager is the single source of truth** for pad state, note mapping, and LED coordination. Always route pad events through PadManager, not directly to apps.
 - **Settings persistence** uses `IKeyValueStore` abstraction — ESP32 uses NVS, PC uses filesystem. `CrosspadSettings` singleton must be loaded/saved through this interface.
 - **crosspad-gui components** are shared — launcher, status bar, styles. The PC simulator sets `IGuiPlatform` for display dimensions and hooks.
-- **LCD resolution** is 320x240 (`CP_LCD_HOR_RES`/`CP_LCD_VER_RES`), matching hardware. The SDL window is larger (800x942, `Stm32EmuWindow::WIN_W/WIN_H`): the device's front with the cables in its sockets round it; the LCD is at (260,155), 1:1.
+- **LCD resolution** is 320x240 (`CP_LCD_HOR_RES`/`CP_LCD_VER_RES`), matching hardware. The SDL window is larger (800x942, `Stm32EmuWindow::WIN_W/WIN_H`): the device's front with the cables in its sockets round it; the LCD is at (260,155), 1:1. A screen without the room for it gets the whole window scaled down (`sdl_hal_fit_window()`), which the mouse and the control port follow; the screenshot then has the window's size.
 
 ### Remote Control Server
 
@@ -378,6 +387,7 @@ Used by the [crosspad-mcp](https://github.com/CrossPad/crosspad-mcp) simulator t
 - crosspad-core and crosspad-gui use `idf_component_register()` in their own CMakeLists.txt (ESP-IDF build system). This project bypasses that by globbing their sources in the top-level CMakeLists.txt.
 - Third-party code (LVGL, RtMidi, RtAudio, ml_synth) is compiled with warnings suppressed (`/w` on MSVC). Project code uses default warning levels.
 - `LV_USE_FS_WIN32` is enabled with driver letter `'C'` for Windows file system access (`LV_USE_FS_POSIX` with `'C'` elsewhere).
+- Windows: a crash writes the exception and module+offset to `<profile>/crash.log` and a minidump `crash.dmp` beside it.
 - Linux: a crash prints the signal, the thread and a backtrace to stderr and appends it to `<profile>/crash.log` (`src/pc_stubs/CrashHandler.cpp`; off under ASan). LVGL's built-in heap hides use-after-free from ASan: for such a hunt set `LV_USE_STDLIB_MALLOC` to `LV_STDLIB_CLIB` locally.
 - FreeRTOS heap is 32 MB (`config/FreeRTOSConfig.h`). The MSVC-MingW port uses Windows threads under the hood.
 - FetchContent pulls ArduinoJson 7.3.0 (required by crosspad-core settings), RtMidi 6.0.0, RtAudio 6.0.0, SimpleBLE v0.7.3 with fmt 11.0.2 (when `USE_BLE`), and Catch2 v3.5.0 (tests).
