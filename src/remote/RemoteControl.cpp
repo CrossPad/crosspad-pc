@@ -756,6 +756,7 @@ static std::string handle_enc_group() {
                  json_string("label", t ? t : "") + "}";
     }
     return "{" + json_bool("ok", true) + "," + json_int("count", (int)n) + "," + json_int("focus", focus) + "," +
+           json_int("pending", sdl_encoder_pending()) + "," +
            json_bool("editing", g && lv_group_get_editing(g)) + ",\"items\":[" + items + "]}";
 }
 

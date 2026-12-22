@@ -85,7 +85,7 @@ jobs:
       matrix:
         include:
           - { name: Windows, os: windows-latest, preset: windows-release }
-          - { name: macOS, os: macos-latest, preset: macos-release }
+          - { name: macOS, os: macos-15-intel, preset: macos-release }
           - { name: Linux, os: ubuntu-24.04, preset: linux-release }
     env:
       SIGN_MACOS: ${{ secrets.MACOS_CERT_P12_BASE64 != '' }}

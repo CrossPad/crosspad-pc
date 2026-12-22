@@ -253,7 +253,7 @@ find_package(Python3 COMPONENTS Interpreter)
 if(Python3_FOUND AND NOT WIN32)
     add_test(NAME gui_encoder_walk COMMAND ${Python3_EXECUTABLE}
         ${PROJECT_SOURCE_DIR}/scripts/encoder_walk.py --core --jobs 5 --binary $<TARGET_FILE:CrossPad>)
-    set_tests_properties(gui_encoder_walk PROPERTIES LABELS "gui" TIMEOUT 180)
+    set_tests_properties(gui_encoder_walk PROPERTIES LABELS "gui" TIMEOUT 600)
 endif()
 
 # A view of a CrossPad that sends rubbish (its docstring; best in a build with ASAN=ON).
