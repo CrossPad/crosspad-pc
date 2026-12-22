@@ -5,7 +5,7 @@
  * Runs the same CrossPad GUI as main.cpp but under FreeRTOS scheduler.
  */
 
-#ifdef _MSC_VER
+#ifdef _WIN32
   #include <Windows.h>
 #else
   #include <unistd.h>
@@ -98,6 +98,16 @@ static void lvgl_task(void* pvParameters)
 {
     (void)pvParameters;
     printf("Starting LVGL task\n");
+#ifdef _WIN32
+    // The FreeRTOS port asked for the realtime class, which starves the desktop
+    // and, run by an administrator, gets it. Ahead of ordinary programs is
+    // enough for the audio; and Windows 11 is not to coarsen the 1 ms timer of
+    // a covered or minimised window, which the audio thread paces itself by.
+    SetPriorityClass(GetCurrentProcess(), ABOVE_NORMAL_PRIORITY_CLASS);
+    PROCESS_POWER_THROTTLING_STATE timer = {PROCESS_POWER_THROTTLING_CURRENT_VERSION,
+                                            PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION, 0};
+    SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, &timer, sizeof(timer));
+#endif
 #ifdef __EMSCRIPTEN__
     // The page keeps its keyboard: SDL listens only on its own canvas.
     SDL_SetHint(SDL_HINT_EMSCRIPTEN_KEYBOARD_ELEMENT, "#cpsim-canvas");
@@ -123,7 +133,11 @@ static void lvgl_task(void* pvParameters)
             ? sdl_hal_init(Stm32EmuWindow::LCD_W, Stm32EmuWindow::LCD_H)
             : sdl_hal_init(Stm32EmuWindow::WIN_W, Stm32EmuWindow::WIN_H);
     }
-    if (crosspad_app_fullscreen() && !crosspad_app_hires()) sdl_hal_fullscreen(disp);
+    if (crosspad_app_fullscreen()) {
+        if (!crosspad_app_hires()) sdl_hal_fullscreen(disp);
+    } else if (!crosspad_app_hires()) {
+        sdl_hal_fit_window(disp);
+    }
     crosspad_app_init();
 #ifdef __EMSCRIPTEN__
     // The page's side door (src/wasm/wasm_bridge.cpp): its clock, the board's
@@ -175,7 +189,14 @@ static void lvgl_task(void* pvParameters)
 
 int main(int argc, char** argv)
 {
-#ifndef _WIN32
+#ifdef _WIN32
+    // A windowed program starts with no console: run from one, it writes there
+    // (output that is redirected or piped already goes where it was told).
+    if (!GetStdHandle(STD_OUTPUT_HANDLE) && AttachConsole(ATTACH_PARENT_PROCESS)) {
+        freopen("CONOUT$", "w", stdout);
+        freopen("CONOUT$", "w", stderr);
+    }
+#else
     // Line by line into a log file too: a hang or a kill keeps what was said.
     setvbuf(stdout, nullptr, _IOLBF, 0);
 #endif

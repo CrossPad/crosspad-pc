@@ -391,7 +391,7 @@ endif()
 
 # Windows application icon
 if(WIN32)
-    set(WIN_RESOURCES crosspad.rc)
+    set(WIN_RESOURCES crosspad.rc crosspad.manifest)
 else()
     set(WIN_RESOURCES "")
 endif()
@@ -447,7 +447,7 @@ set(MAIN_LIBS lvgl lvgl::examples lvgl::demos lvgl::thorvg ${SDL2_LIBRARIES} Ard
 if(EMSCRIPTEN)
     list(APPEND MAIN_SOURCES src/freertos_main.cpp ${FREERTOS_SOURCES})
 elseif(MSVC OR MINGW)
-    list(APPEND MAIN_SOURCES src/freertos_main.cpp src/freertos/freertos_win32_port.c ${FREERTOS_SOURCES})
+    list(APPEND MAIN_SOURCES src/freertos_main.cpp ${FREERTOS_SOURCES})
 else()
     list(APPEND MAIN_SOURCES src/freertos_main.cpp ${FREERTOS_PORT_DIR}/utils/wait_for_event.c ${FREERTOS_SOURCES})
     if(APPLE)
@@ -812,6 +812,8 @@ endforeach()
 foreach(_asset ${_crosspad_gui_assets} ${_crosspad_app_assets})
     file(COPY "${_asset}" DESTINATION "${_crosspad_asset_stage}")
 endforeach()
+# The Instructions app's text.
+file(COPY "${CMAKE_SOURCE_DIR}/docs/instructions.md" DESTINATION "${_crosspad_asset_stage}/docs")
 # Kit icons (config/fw_kits/icons/<kit>.png) as the board draws them, for a
 # slot whose package is not on the card: the Firmware views ask for the icon
 # of its kit (src/fw/PcFwViewService.cpp).
@@ -969,7 +971,8 @@ if(TARGET twin_source_id)
     add_dependencies(CrossPad twin_source_id)
     target_compile_definitions(CrossPad PRIVATE TWIN_HELLO=1)   # else a firmware from before it
 endif()
-set_target_properties(CrossPad PROPERTIES OUTPUT_NAME "${CROSSPAD_EXE_NAME}")
+# WIN32_EXECUTABLE: no console window beside the program's own on Windows.
+set_target_properties(CrossPad PROPERTIES OUTPUT_NAME "${CROSSPAD_EXE_NAME}" WIN32_EXECUTABLE ON)
 target_compile_definitions(CrossPad PRIVATE
     CROSSPAD_FW_KIT_ID="${CROSSPAD_FW_KIT}"
     CROSSPAD_FW_KIT_NAME="${CROSSPAD_FW_KIT_NAME}"
@@ -1115,7 +1118,7 @@ endif()
 
 # Winsock + COM (folder picker dialog) for Windows
 if(WIN32)
-    target_link_libraries(CrossPad ws2_32 ole32 shell32 winhttp)
+    target_link_libraries(CrossPad ws2_32 ole32 shell32 winhttp dbghelp)
 
     # Copy SDL2.dll next to the exe so dev builds match release layout.
     # This ensures the auto-updater can swap exe+dll without PATH issues.
@@ -1131,6 +1134,19 @@ if(WIN32)
                 "${SDL2_DLL_PATH}"
                 "$<TARGET_FILE_DIR:CrossPad>/SDL2.dll"
             COMMENT "Copying SDL2.dll to output directory"
+        )
+    endif()
+
+    # A clean Windows has no Visual C++ runtime (MSVCP140.dll): unless it is
+    # linked in, it ships beside the exe, as SDL2.dll does.
+    set(CMAKE_INSTALL_SYSTEM_RUNTIME_LIBS_SKIP ON)
+    include(InstallRequiredSystemLibraries)
+    if(CMAKE_INSTALL_SYSTEM_RUNTIME_LIBS AND NOT CMAKE_MSVC_RUNTIME_LIBRARY STREQUAL "MultiThreaded")
+        add_custom_command(TARGET CrossPad POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                ${CMAKE_INSTALL_SYSTEM_RUNTIME_LIBS} "$<TARGET_FILE_DIR:CrossPad>"
+            COMMENT "Copying the Visual C++ runtime to output directory"
+            COMMAND_EXPAND_LISTS
         )
     endif()
 endif()
@@ -1172,16 +1188,6 @@ if(USE_AUDIO)
             lib/ml_synth/ml_utils_stub.cpp
             PROPERTIES COMPILE_FLAGS "-w"
         )
-    endif()
-endif()
-
-# On Windows, GUI applications do not show a console by default,
-# which hides log output. This ensures a console is available for logging.
-if (WIN32)
-    if (MSVC)
-        target_link_options(CrossPad PRIVATE "/SUBSYSTEM:CONSOLE")
-    else()
-        target_link_options(CrossPad PRIVATE "-mconsole")
     endif()
 endif()
 
