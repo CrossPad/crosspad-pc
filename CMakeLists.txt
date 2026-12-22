@@ -383,6 +383,7 @@ set(PC_STUB_SOURCES
     src/pc_stubs/ShutdownSignals.cpp
     src/pc_stubs/CrashHandler.cpp
     src/pc_stubs/PcSubprocess.cpp
+    src/pc_stubs/PcExePath.cpp
 )
 if(NOT EMSCRIPTEN)
     list(APPEND PC_STUB_SOURCES src/pc_stubs/PcPower.cpp src/pc_stubs/PcHostStats.cpp)
@@ -452,6 +453,12 @@ elseif(MSVC OR MINGW)
     list(APPEND MAIN_SOURCES src/freertos_main.cpp src/freertos/freertos_win32_port.c ${FREERTOS_SOURCES})
 else()
     list(APPEND MAIN_SOURCES src/freertos_main.cpp ${FREERTOS_PORT_DIR}/utils/wait_for_event.c ${FREERTOS_SOURCES})
+    if(APPLE)
+        # Cocoa: the window's task on the process's first thread (src/freertos/posix_main_thread.h)
+        list(APPEND MAIN_SOURCES src/freertos/posix_main_thread.c)
+        set_source_files_properties(${FREERTOS_PORT_DIR}/port.c PROPERTIES
+            COMPILE_DEFINITIONS pthread_create=cp_port_pthread_create)
+    endif()
 endif()
 if(EMSCRIPTEN)
     list(APPEND MAIN_LIBS freertos_config)
@@ -464,6 +471,9 @@ if(EMSCRIPTEN)
     list(APPEND MAIN_LIBS m)
 elseif(NOT MSVC)
     list(APPEND MAIN_LIBS m pthread)
+endif()
+if(APPLE)
+    list(APPEND MAIN_LIBS "-framework IOKit" "-framework CoreFoundation")   # PcUart's USB names
 endif()
 
 # MIDI sources and libraries
@@ -1013,12 +1023,20 @@ foreach(_app_dir ${_kit_app_dirs})
 endforeach()
 target_link_libraries(CrossPad ${MAIN_LIBS} ${CROSSPAD_PC_APP_LIBS})
 
+# macOS: what the permission prompts need (microphone, Bluetooth). Without the
+# keys the first use of either ends the process.
+if(APPLE)
+    target_link_options(CrossPad PRIVATE
+        "LINKER:-sectcreate,__TEXT,__info_plist,${CMAKE_SOURCE_DIR}/config/macos_info.plist")
+endif()
+
 # Every lv_async_call() -- crosspad-gui's and the apps' included -- through
 # pc_gui::post(), which queues a call made off the LVGL thread instead of
 # letting it into LVGL's timer list and allocator (src/pc_stubs/GuiThread.hpp).
-if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-    target_link_options(CrossPad PRIVATE "LINKER:--wrap=lv_async_call")
-    target_compile_definitions(CrossPad PRIVATE CROSSPAD_WRAP_LV_ASYNC=1)
+# LVGL's own definition is compiled under another name (no ld --wrap on macOS).
+if(CMAKE_SYSTEM_NAME MATCHES "^(Linux|Darwin)$")
+    target_compile_definitions(lvgl PRIVATE lv_async_call=lv_async_call_direct)
+    target_compile_definitions(CrossPad PRIVATE CROSSPAD_OWN_LV_ASYNC=1)
 endif()
 
 # Export the dynamic symbol table so the backtrace an LVGL assert prints

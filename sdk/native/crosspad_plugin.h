@@ -12,8 +12,8 @@
  * - Name, icon and place in the launcher come from manifest.json.
  * - create and destroy run on the LVGL thread. destroy gets nullptr when
  *   somebody else has deleted the screen: release what the app owns then.
- * - From any other thread, LVGL work goes through
- *   crosspad_gui::getGuiPlatform().postToGui(), never lv_async_call().
+ * - Any other thread hands its LVGL work over with lv_async_call(), which is
+ *   safe there in CrossPad, or crosspad_gui::getGuiPlatform().postToGui().
  * - Everything but the macro is static or in an anonymous namespace: a global
  *   name CrossPad has too is CrossPad's.
  * - The library is never unloaded, so static data stays; a new version is

@@ -11,6 +11,7 @@
 
 #include "updater/PcUpdater.hpp"
 #include "crosspad_pc_version.h"
+#include "pc_stubs/PcExePath.hpp"
 
 #include <crosspad/fw/Semver.hpp>
 #include <crosspad/net/IHttpClient.hpp>
@@ -294,16 +295,9 @@ static std::string getTempUpdateDir()
 
 /* ── Static helpers ──────────────────────────────────────────────────── */
 
-std::string PcUpdater::getCurrentExePath()
-{
-    wchar_t path[MAX_PATH];
-    GetModuleFileNameW(nullptr, path, MAX_PATH);
-    return to_utf8(path);
-}
-
 std::string PcUpdater::getCacheDir()
 {
-    fs::path exeDir = fs::path(getCurrentExePath()).parent_path();
+    fs::path exeDir = fs::path(pc_exe_path()).parent_path();
     return (exeDir / "versions").string();
 }
 
@@ -628,7 +622,7 @@ static void writeBatchScript(std::ofstream& bat, const std::string& sourceExe,
 
 std::string PcUpdater::prepareInstall()
 {
-    std::string exePath = getCurrentExePath();
+    std::string exePath = pc_exe_path();
     std::string exeDir = fs::path(exePath).parent_path().string();
     std::string batPath = tempDir_ + "\\update.bat";
 
@@ -650,7 +644,7 @@ std::string PcUpdater::prepareInstallFromCache(const std::string& version)
         return "";
     }
 
-    std::string exePath = getCurrentExePath();
+    std::string exePath = pc_exe_path();
     std::string exeDir = fs::path(exePath).parent_path().string();
     std::string tempDir = getTempUpdateDir();
     fs::create_directories(tempDir);
@@ -677,7 +671,7 @@ static void cacheCurrentExe()
 
     if (fs::exists(cachedExe)) return; // already cached
 
-    std::string curExe = PcUpdater::getCurrentExePath();
+    std::string curExe = pc_exe_path();
     std::error_code ec;
     fs::copy_file(curExe, cachedExe, fs::copy_options::none, ec);
     if (!ec) {
@@ -766,23 +760,6 @@ namespace fs = std::filesystem;
 static std::string getTempUpdateDir()
 {
     return "/tmp/crosspad_update";
-}
-
-std::string PcUpdater::getCurrentExePath()
-{
-    char buf[PATH_MAX];
-    ssize_t len = readlink("/proc/self/exe", buf, sizeof(buf) - 1);
-    if (len < 0) return "";
-    buf[len] = '\0';
-    std::string path(buf);
-    // Built anew or updated while this one runs: the kernel marks the old
-    // file, and the path is the new one's.
-    static const std::string kGone = " (deleted)";
-    if (path.size() > kGone.size() && path.compare(path.size() - kGone.size(), kGone.size(), kGone) == 0
-        && !fs::exists(path)) {
-        path.erase(path.size() - kGone.size());
-    }
-    return path;
 }
 
 std::string PcUpdater::getCacheDir()
@@ -950,7 +927,7 @@ std::string PcUpdater::prepareInstall()
 {
     if (extractDir_.empty()) return "";
 
-    std::string exePath = getCurrentExePath();
+    std::string exePath = pc_exe_path();
     std::string tempDir = getTempUpdateDir();
     fs::create_directories(tempDir);
     std::string scriptPath = tempDir + "/update.sh";
@@ -983,7 +960,7 @@ std::string PcUpdater::prepareInstallFromCache(const std::string& version)
         return "";
     }
 
-    std::string exePath = getCurrentExePath();
+    std::string exePath = pc_exe_path();
     std::string tempDir = getTempUpdateDir();
     fs::create_directories(tempDir);
     std::string scriptPath = tempDir + "/update.sh";
@@ -1019,7 +996,7 @@ static void cacheCurrentExe()
 
     if (fs::exists(cachedPath)) return;
 
-    std::string curExe = PcUpdater::getCurrentExePath();
+    std::string curExe = pc_exe_path();
     std::error_code ec;
     fs::copy_file(curExe, cachedPath, fs::copy_options::none, ec);
     if (!ec) {
@@ -1096,7 +1073,6 @@ bool PcUpdater::downloadAndCache(const ReleaseInfo&, UpdateProgressCallback cb)
     return false;
 }
 
-std::string PcUpdater::getCurrentExePath() { return ""; }
 std::string PcUpdater::getCacheDir() { return ""; }
 bool PcUpdater::isCached(const std::string&) const { return false; }
 std::vector<std::string> PcUpdater::getCachedVersions() const { return {}; }
