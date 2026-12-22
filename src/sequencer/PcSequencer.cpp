@@ -6,6 +6,7 @@
 #include "PcSequencer.hpp"
 
 #include "crosspad-mixer/AudioMixerEngine.hpp"
+#include "crosspad/audio/NoteTime.hpp"
 #include "crosspad/pad/PadManager.hpp"
 #include "crosspad/platform/PlatformServices.hpp"
 #include "crosspad/sequencer/MetronomeNode.hpp"
@@ -16,9 +17,9 @@
 #include "crosspad-gui/components/mode_overlay.h"
 #include "pc_stubs/pc_platform.h"
 
-#include "FreeRTOS.h"
-#include "task.h"
+#include "freertos/task.h"
 
+#include <mutex>
 #include <cstdio>
 #include <string>
 
@@ -28,23 +29,17 @@ crosspad::MetronomeNode s_metronome;
 crosspad::PatternSequencer s_sequencer;
 crosspad::SequencerController s_controller;
 
-/// While a pattern or a count-in runs the poll is the jitter a fired hit
-/// inherits; idle it only decides how soon a transport start is noticed.
+/// While a pattern or a count-in runs, well inside the metronome's lead, so
+/// each hit is named before its frame is rendered; idle it only decides how
+/// soon a transport start is noticed.
 constexpr uint32_t kPollLiveMs = 2;
 constexpr uint32_t kPollIdleMs = 20;
 constexpr uint32_t kStoreSweepMs = 500;
-constexpr uint32_t kTaskStack = 4096;
-/// The poll fires pads, which post on the event bus: a FreeRTOS task. At the
-/// LVGL task's priority (1), not above it as on the board: the poll and the
-/// Sequencer screen share the pattern's std::mutex, and on the POSIX port a
-/// task blocked on one still counts as running, so a higher priority would
-/// starve LVGL of the CPU it needs to let go. The store likewise.
-constexpr UBaseType_t kPollPriority = 1;
-constexpr UBaseType_t kStorePriority = 1;
 
 void poll_task(void*)
 {
     for (;;) {
+        s_metronome.setLead(crosspad::RenderClock::main().leadFrames());
         s_sequencer.poll();
         const auto st = s_sequencer.state();
         const bool live = st == crosspad::SequencerState::Running ||
@@ -125,7 +120,10 @@ void sequencer_init(AudioMixerEngine& mixer, uint8_t audibleOutputs)
     crosspad::getPadManager().setInputTap([](void*, uint8_t pad, uint8_t vel) {
         /* A hit on the MODE map picks an app and plays nothing (the board's
          * tap, midiCallbacks.cpp). */
-        if (!crosspad_gui::mode_overlay_is_open()) s_sequencer.noteIn(pad, vel);
+        if (crosspad_gui::mode_overlay_is_open()) return;
+        static std::mutex one;   // a thread per way in; the sequencer's ring takes one writer
+        std::lock_guard<std::mutex> lock(one);
+        s_sequencer.noteIn(pad, vel);
     }, nullptr);
     s_controller.setSeqLength(crosspad::SequencerLimits::MAX_SEQ_LENGTH);
     s_controller.init(s_sequencer);
@@ -135,9 +133,8 @@ void sequencer_init(AudioMixerEngine& mixer, uint8_t audibleOutputs)
     /* The pattern is the transport's home, as on the board: it holds it until
      * an app takes it and gets it back when that app is left stopped. */
     crosspad::transportSetHome(crosspad::sequencerTransport());
-    /* The process ends with _Exit(); these run until then. */
-    xTaskCreate(poll_task, "seq_poll", kTaskStack, nullptr, kPollPriority, nullptr);
-    xTaskCreate(store_task, "seq_store", kTaskStack, nullptr, kStorePriority, nullptr);
+    xTaskCreate(poll_task, "seq_poll", 0, nullptr, 1, nullptr);
+    xTaskCreate(store_task, "seq_store", 0, nullptr, 1, nullptr);
 }
 
 } // namespace crosspad_pc

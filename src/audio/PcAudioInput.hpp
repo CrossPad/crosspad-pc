@@ -10,7 +10,10 @@
 
 #include <crosspad/synth/IAudioInput.hpp>
 #include <RtAudio.h>
-#include <crosspad/audio/AudioRingBuffer.hpp>
+#include <crosspad/audio/AsyncResampler.hpp>
+
+#include "RtDevice.hpp"
+#include "RtGate.hpp"
 
 #include <atomic>
 #include <memory>
@@ -26,20 +29,9 @@ public:
 
     // -- Lifecycle --
     /// Open the input device RtAudio calls @p deviceName ("" = its default
-    /// input), resolved by the instance that opens it (RtAudio numbers
-    /// devices per instance).
-    bool begin(const std::string& deviceName = {},
-               uint32_t sampleRate = 44100, uint32_t bufferFrames = 256,
-               RtAudio::Api api = RtAudio::UNSPECIFIED);
-
-    /// Open the first input device whose name contains @p nameSubstring.
-    /// On Linux forces the PulseAudio backend so that null-sink monitor
-    /// sources (used by the virtual mixer sinks) are discoverable.
-    /// Returns false if no match is found or the stream fails to start.
-    bool beginByName(const std::string& nameSubstring,
-                     uint32_t sampleRate = 44100,
-                     uint32_t bufferFrames = 256);
-
+    /// input).
+    /// The device runs at the rate it prefers; read() returns @p engineRate.
+    bool begin(const std::string& deviceName, uint32_t engineRate, uint32_t bufferFrames = 256);
     void end();
 
     // -- IAudioInput --
@@ -48,28 +40,25 @@ public:
     uint32_t getBufferSize() const override;
     void getInputLevel(int16_t& left, int16_t& right) const override;
 
-    // -- Device management --
-    unsigned int getInputDeviceCount() const;
-    std::string getInputDeviceName(unsigned int index) const;
-    unsigned int getDefaultInputDevice() const;
-    bool isOpen() const;
+    crosspad::AsyncResampler::Stats getBridgeStats() const { return bridge_.stats(); }
+    /// True when the open stream stopped being served. Poll from one thread.
+    bool failed();
 
-    /// Stop current stream and re-open on a different device.
-    bool switchDevice(const std::string& deviceName);
+    // -- Device management --
+    bool isOpen() const;
 
     /// Name of the currently open input device (empty if closed).
     std::string getCurrentDeviceName() const;
-    unsigned int getCurrentDeviceId() const;
 
 private:
-    std::unique_ptr<RtAudio> rtAudio_;
-    crosspad::AudioRingBuffer<int16_t> inputRing_;
+    RtDevice device_;
+    crosspad::AsyncResampler bridge_;
+    RtGate gate_;             ///< read() against end()/begin()
+    StreamWatch watch_;
+    std::atomic<uint32_t> callbacks_{0};
 
-    uint32_t sampleRate_    = 44100;
-    uint32_t bufferFrames_  = 256;
-    bool     streamOpen_    = false;
-    unsigned int currentDeviceId_ = 0;
-    std::string  currentDeviceName_;
+    uint32_t sampleRate_    = 48000;   ///< what read() returns
+    std::atomic<bool> streamOpen_{false};
 
     std::atomic<int16_t> inPeakL_{0};
     std::atomic<int16_t> inPeakR_{0};
@@ -79,4 +68,7 @@ private:
                                 RtAudioStreamStatus status, void* userData);
     int handleCallback(const int16_t* inputBuffer, unsigned int nFrames,
                        RtAudioStreamStatus status);
+
+public:
+    std::atomic<uint32_t> diagOverflows_{0};
 };

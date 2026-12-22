@@ -1,36 +1,35 @@
 #pragma once
 
 #include "lvgl/lvgl.h"
-#include "crosspad-gui/virtual_device/VirtualEncoder.h"
-#include "crosspad-gui/virtual_device/VirtualPadGrid.h"
-#include "crosspad-gui/virtual_device/VirtualPowerButton.h"
+#include "DeviceFront.hpp"
+#include "front/FrontGeometry.hpp"
 #include "EmuJackPanel.hpp"
 #include "EmuSdCardSlot.hpp"
 #include "KeyboardCapture.hpp"
 #include <cstdint>
 
 /**
- * @brief CrossPad device body rendered in LVGL with embedded LCD area.
+ * @brief The CrossPad seen from the front, with the LCD in its place.
  *
- * Assembles the full device visualization (LCD, encoder, pad grid, label)
- * on the active LVGL screen and returns a 320x240 container where the
- * LCD GUI should be rendered.
+ * Assembles the device front (DeviceFront), the controls the simulator adds
+ * around it (connectors, card slot, keyboard capture) and returns a 320x240
+ * container where the LCD GUI should be rendered.
  */
 class Stm32EmuWindow {
 public:
     Stm32EmuWindow() = default;
     ~Stm32EmuWindow();
 
-    static constexpr int32_t WIN_W = 490;
-    static constexpr int32_t WIN_H = 714;
+    static constexpr int32_t WIN_W = emu_front::WIN_W;
+    static constexpr int32_t WIN_H = emu_front::WIN_H;
 
     /// Where the 320x240 panel sits inside the window, in LVGL coordinates.
     /// The one copy of this geometry: the layout below and the remote-control
     /// server (screenshot crop, click coordinate spaces) both read it here.
-    static constexpr int32_t LCD_W = 320;
-    static constexpr int32_t LCD_H = 240;
-    static constexpr int32_t LCD_X = (WIN_W - LCD_W) / 2;
-    static constexpr int32_t LCD_Y = 58;
+    static constexpr int32_t LCD_W = emu_front::LCD_W;
+    static constexpr int32_t LCD_H = emu_front::LCD_H;
+    static constexpr int32_t LCD_X = emu_front::LCD_X;
+    static constexpr int32_t LCD_Y = emu_front::LCD_Y;
 
     /// Build device body on the active screen. Returns the 320x240 LCD container.
     /// Call after sdl_hal_init(WIN_W, WIN_H) and pc_platform_init(). The body is
@@ -48,7 +47,8 @@ public:
     void handleEncoderPress(bool pressed);
 
     /// Forward mouse wheel delta to the virtual encoder rotation.
-    void handleEncoderWheel(int dy);
+    /// The knob in the picture turns by @p dy steps of the wheel.
+    void turnKnob(int dy) { front_.handleWheelDelta(dy); }
 
     /// Access the jack panel for wiring device selection callbacks.
     EmuJackPanel& getJackPanel() { return jackPanel_; }
@@ -63,9 +63,7 @@ private:
     lv_obj_t* screen_       = nullptr;
     lv_obj_t* lcdContainer_ = nullptr;
 
-    crosspad_gui::VirtualEncoder     encoder_;
-    crosspad_gui::VirtualPadGrid     padGrid_;
-    crosspad_gui::VirtualPowerButton powerBtn_;
+    DeviceFront    front_;
     EmuJackPanel   jackPanel_;
     EmuSdCardSlot  sdCardSlot_;
     KeyboardCapture kbCapture_;

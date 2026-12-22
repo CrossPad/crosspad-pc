@@ -7,11 +7,9 @@
  * waited for an allocator lock another thread held at the moment of the fork
  * -- for ever (47f6c4b). Everything here goes through posix_spawnp() with an
  * argv and an environment built in the parent, so nothing of ours runs in the
- * child. The child gets default signal dispositions and an empty mask (the
- * FreeRTOS POSIX port blocks and handles signals of its own), and no file
- * descriptor but 0, 1 and 2: the control port's socket, the PipeWire and X11
- * connections stay ours. Every wait retries on EINTR -- the port's SIGALRM
- * interrupts blocking calls on its task threads without SA_RESTART.
+ * child. The child gets default signal dispositions and an empty mask, and no
+ * file descriptor but 0, 1 and 2: the control port's socket, the PipeWire and
+ * X11 connections stay ours. Every wait retries on EINTR.
  */
 #pragma once
 
@@ -49,6 +47,15 @@ Result run(const std::vector<std::string>& argv, const Options& opt = {});
 /// stderr are ours, or /dev/null with @p quiet; @p newSession puts it in a
 /// session of its own (setsid), so it outlives us and our terminal.
 pid_t spawn(const std::vector<std::string>& argv, bool quiet, bool newSession);
+
+/// Start @p argv in the directory @p dir and return at once: its pid, or -1.
+/// @p in is its stdin, @p out its stdout and stderr; Options' environment
+/// applies. A session of its own, so kill(-pid) reaches what it started too.
+pid_t spawnOn(int in, int out, const std::vector<std::string>& argv, const std::string& dir,
+              const Options& opt);
+
+/// pipe() whose ends no child inherits.
+bool cloexecPipe(int fd[2]);
 
 /// Reap @p pid: true once it has ended, with @p exitCode its status (-1
 /// when it did not exit normally, or is no child of ours). @p block waits for

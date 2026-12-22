@@ -1,5 +1,5 @@
 # ── Catch2 test suite for crosspad-core logic ──
-# Compiles core sources + FreeRTOS + Null stubs. No SDL2, no LVGL, no GUI.
+# Compiles core sources + Null stubs. No SDL2, no LVGL, no GUI.
 
 include(FetchContent)
 
@@ -19,8 +19,10 @@ set(CORE_TEST_SOURCES
     # The default PlatformServices::fileSystem.
     ${PROJECT_SOURCE_DIR}/lib/crosspad-core/src/platform/PosixFileSystem.cpp
 
-    # Event bus (FreeRTOS — same as main target)
-    ${PROJECT_SOURCE_DIR}/src/pc_stubs/FreeRtosEventBus.cpp
+    # Event bus and tasks: the simulator's
+    ${PROJECT_SOURCE_DIR}/src/pc_stubs/PcEventBus.cpp
+    ${PROJECT_SOURCE_DIR}/lib/crosspad-core/src/event/SubscriptionTable.cpp
+    ${PROJECT_SOURCE_DIR}/src/compat/freertos/freertos.cpp
 
     # Pad system
     ${PROJECT_SOURCE_DIR}/lib/crosspad-core/src/pad/PadManager.cpp
@@ -62,6 +64,14 @@ set(CORE_TEST_SOURCES
     ${PROJECT_SOURCE_DIR}/lib/crosspad-core/src/control/PitchedStatus.cpp
     ${PROJECT_SOURCE_DIR}/lib/crosspad-core/src/control/WaveStatus.cpp
     ${PROJECT_SOURCE_DIR}/src/remote/ControlJson.cpp
+    ${PROJECT_SOURCE_DIR}/src/DevicePrefs.cpp
+
+    # Runtime apps: the parts without a screen
+    ${PROJECT_SOURCE_DIR}/src/runtime/AppPackage.cpp
+    ${PROJECT_SOURCE_DIR}/src/runtime/AppProtocol.cpp
+    ${PROJECT_SOURCE_DIR}/src/runtime/AppLink.cpp
+    ${PROJECT_SOURCE_DIR}/src/runtime/Coprocess.cpp
+    ${PROJECT_SOURCE_DIR}/src/pc_stubs/PcExePath.cpp
 
     # The sampler's waveform cache and loader (test_waveform_loader)
     ${PROJECT_SOURCE_DIR}/src/apps/crosspad-sampler/src/SamplerPlatformCallbacks.cpp
@@ -79,7 +89,12 @@ set(AUDIO_TEST_SOURCES
     ${PROJECT_SOURCE_DIR}/src/audio/PcAudio.cpp
     ${PROJECT_SOURCE_DIR}/src/audio/PcAudioModule.cpp
     ${PROJECT_SOURCE_DIR}/src/audio/PcFxBus.cpp
+    ${PROJECT_SOURCE_DIR}/src/audio/sampler/PcWaveColumns.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/audio/audio_test_stubs.cpp
+    ${PROJECT_SOURCE_DIR}/src/synth/MlPianoSynth.cpp
+    ${PROJECT_SOURCE_DIR}/lib/ml_synth/ml_fm.cpp
+    ${PROJECT_SOURCE_DIR}/lib/ml_synth/ml_status_stub.cpp
+    ${PROJECT_SOURCE_DIR}/lib/ml_synth/ml_utils_stub.cpp
 )
 
 # ── Test sources ──
@@ -88,11 +103,15 @@ set(TEST_SOURCES
     test_platform_capabilities.cpp
     test_app_registry.cpp
     test_event_bus.cpp
+    test_tasks.cpp
     test_pad_manager.cpp
     test_settings.cpp
     test_e2e_scenarios.cpp
     test_control_json.cpp
+    test_device_choice.cpp
+    test_screenshot_file.cpp
     test_waveform_loader.cpp
+    test_runtime_apps.cpp
 )
 
 # Child processes (POSIX): the helper and its test
@@ -110,6 +129,9 @@ set(AUDIO_TEST_FILES
     audio/test_PitchedEngine.cpp
     audio/test_OutputRoute.cpp
     audio/test_PcFxBus.cpp
+    audio/test_MlPianoSynth.cpp
+    audio/test_StreamWatch.cpp
+    audio/test_WaveColumns.cpp
 )
 
 # ── Native PipeWire backend tests (only when CMake detected usable headers) ──
@@ -120,6 +142,7 @@ if(CROSSPAD_PIPEWIRE_OK)
         ${PROJECT_SOURCE_DIR}/src/audio/pipewire/PwVirtualSinkCapture.cpp
         ${PROJECT_SOURCE_DIR}/src/audio/pipewire/PwVirtualSinkManager.cpp
         ${PROJECT_SOURCE_DIR}/src/audio/pipewire/PwDefaultSinkGuard.cpp
+        ${PROJECT_SOURCE_DIR}/src/audio/pipewire/PwProducer.cpp
         ${PROJECT_SOURCE_DIR}/src/audio/pipewire/PwVirtualSource.cpp
         ${PROJECT_SOURCE_DIR}/src/audio/pipewire/PwSinkEnumerator.cpp
     )
@@ -136,7 +159,6 @@ target_compile_definitions(crosspad_tests PRIVATE
     PLATFORM_PC=1
     CP_LCD_HOR_RES=320
     CP_LCD_VER_RES=240
-    USE_FREERTOS=1
 )
 
 target_include_directories(crosspad_tests PRIVATE
@@ -146,6 +168,7 @@ target_include_directories(crosspad_tests PRIVATE
     ${PROJECT_SOURCE_DIR}/src/apps/crosspad-mixer/include
     ${PROJECT_SOURCE_DIR}/src/apps/crosspad-mixer/include/crosspad-mixer
     ${PROJECT_SOURCE_DIR}/src/apps/crosspad-sampler/include
+    ${PROJECT_SOURCE_DIR}/lib/ml_synth
     ${CMAKE_CURRENT_SOURCE_DIR}
     ${CMAKE_CURRENT_SOURCE_DIR}/audio
 )
@@ -154,8 +177,6 @@ target_link_libraries(crosspad_tests PRIVATE
     Catch2::Catch2
     Catch2::Catch2WithMain  # not strictly required (we have test_main.cpp), kept for matchers
     ArduinoJson
-    freertos_config
-    freertos_kernel
 )
 
 # RtAudio is required by PcAudio.hpp (transitively via PcAudioModule.cpp).
@@ -163,32 +184,18 @@ target_link_libraries(crosspad_tests PRIVATE
 if(USE_AUDIO AND TARGET rtaudio)
     target_link_libraries(crosspad_tests PRIVATE rtaudio)
 endif()
+if(WIN32)
+    target_link_libraries(crosspad_tests PRIVATE winmm)   # PcAudioModule.cpp's timer
+endif()
 
 # Native PipeWire backend (test_PwVirtualAudio.cpp + PwContext.cpp).
 # CROSSPAD_PW_INCLUDE_DIRS is already applied directory-wide via the
 # top-level include_directories() call in the USE_VIRTUAL_AUDIO block.
 if(CROSSPAD_PIPEWIRE_OK)
     target_link_libraries(crosspad_tests PRIVATE ${CROSSPAD_PW_LIBS})
-endif()
-
-# FreeRTOS heap + port sources (pvPortMalloc, vPortFree, port layer)
-# FREERTOS_SOURCES is defined in the top-level CMakeLists.txt and includes
-# kernel .c files, heap_4.c, and the platform port .c files.
-target_sources(crosspad_tests PRIVATE ${FREERTOS_SOURCES})
-if(MSVC OR MINGW)
-    target_sources(crosspad_tests PRIVATE
-        ${PROJECT_SOURCE_DIR}/src/freertos/freertos_win32_port.c
-    )
-    target_include_directories(crosspad_tests PRIVATE
-        ${PROJECT_SOURCE_DIR}/FreeRTOS/portable/MSVC-MingW
-    )
-else()
-    target_sources(crosspad_tests PRIVATE
-        ${PROJECT_SOURCE_DIR}/FreeRTOS/portable/ThirdParty/GCC/Posix/utils/wait_for_event.c
-    )
-    target_include_directories(crosspad_tests PRIVATE
-        ${PROJECT_SOURCE_DIR}/FreeRTOS/portable/ThirdParty/GCC/Posix
-    )
+    # What scripts/audio_latency.py measures with.
+    add_executable(audio_probe latency/probe.cpp)
+    target_link_libraries(audio_probe PRIVATE ${CROSSPAD_PW_LIBS})
 endif()
 
 include(CTest)
@@ -234,8 +241,47 @@ set_tests_properties(gui_integration PROPERTIES
     TIMEOUT 60
 )
 
+# Every control of the shared screens with the encoder alone (its docstring);
+# without --core, by hand, every app.
+find_package(Python3 COMPONENTS Interpreter)
+if(Python3_FOUND AND NOT WIN32)
+    add_test(NAME gui_encoder_walk COMMAND ${Python3_EXECUTABLE}
+        ${PROJECT_SOURCE_DIR}/scripts/encoder_walk.py --core --jobs 5 --binary $<TARGET_FILE:CrossPad>)
+    set_tests_properties(gui_encoder_walk PROPERTIES LABELS "gui" TIMEOUT 600)
+    add_test(NAME gui_pad_edits COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_pad_edits.py
+        $<TARGET_FILE:CrossPad>)
+    set_tests_properties(gui_pad_edits PROPERTIES LABELS "gui" TIMEOUT 120)
+endif()
+
+# A view of a CrossPad that sends rubbish (its docstring; best in a build with ASAN=ON).
+if(Python3_FOUND)
+    add_test(NAME twin_fuzz COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_twin_fuzz.py
+        $<TARGET_FILE:CrossPad> 1500)
+    set_tests_properties(twin_fuzz PROPERTIES LABELS "gui" TIMEOUT 180)
+endif()
+
 add_test(NAME gui_audio_citest COMMAND gui_tests "[citest]")
 set_tests_properties(gui_audio_citest PROPERTIES
     LABELS "gui;flaky"
     TIMEOUT 60
 )
+
+# ── Runtime apps end to end (docs/runtime-apps.md): the examples installed,
+# driven, killed and removed in a running simulator ──
+find_package(Python3 COMPONENTS Interpreter)
+if(Python3_FOUND)
+    set(_native "")
+    if(NOT WIN32)
+        add_test(NAME runtime_apps_native_build COMMAND ${CMAKE_CTEST_COMMAND}
+            --build-and-test ${PROJECT_SOURCE_DIR}/sdk/examples/hello-native ${CMAKE_BINARY_DIR}/hello-native
+            --build-generator ${CMAKE_GENERATOR} --build-options -DCrossPadPlugin_DIR=${CMAKE_BINARY_DIR}/sdk)
+        set_tests_properties(runtime_apps_native_build PROPERTIES LABELS "gui" FIXTURES_SETUP native_app)
+        set(_native --native ${CMAKE_BINARY_DIR}/hello-native/hello-native)
+    endif()
+    add_test(NAME runtime_apps COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_runtime_apps.py
+        $<TARGET_FILE:CrossPad> ${_native})
+    add_test(NAME runtime_apps_hires COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_runtime_apps.py
+        $<TARGET_FILE:CrossPad> --lcd --hires)
+    set_tests_properties(runtime_apps runtime_apps_hires PROPERTIES LABELS "gui" TIMEOUT 120)
+    set_tests_properties(runtime_apps PROPERTIES FIXTURES_REQUIRED native_app)
+endif()

@@ -82,13 +82,6 @@ if(EMSCRIPTEN AND NOT CROSSPAD_FIRMWARE_DIR)
     message(FATAL_ERROR "The browser build runs a board's firmware: set CROSSPAD_FIRMWARE_DIR to a platform-idf checkout (preset web-twin)")
 endif()
 
-# Set the correct FreeRTOS port for the current compiler
-if(MSVC OR MINGW)
-    set(FREERTOS_PORT MSVC_MINGW CACHE STRING "FreeRTOS port" FORCE)
-else()
-    set(FREERTOS_PORT GCC_POSIX CACHE STRING "FreeRTOS port" FORCE)
-endif()
-
 set(LVGL_PRO_PROJECT_DIR
     ""
     CACHE PATH "Path to LVGL Pro Project folder")
@@ -98,45 +91,16 @@ option(USE_AUDIO "Enable system audio output via RtAudio" ON)
 option(USE_BLE "Enable BLE MIDI via SimpleBLE" ON)
 option(USE_VIRTUAL_AUDIO "Enable OS-visible virtual audio sinks (system mixer)" ON)
 
-# FreeRTOS — always enabled (required for crosspad-core event bus & LVGL OSAL)
-add_library(freertos_config INTERFACE)
-target_include_directories(freertos_config SYSTEM INTERFACE ${PROJECT_SOURCE_DIR}/config)
-target_compile_definitions(freertos_config INTERFACE projCOVERAGE_TEST=0)
-
-if(NOT EMSCRIPTEN)
-    add_subdirectory(FreeRTOS)
-endif()
-
-include_directories(${PROJECT_SOURCE_DIR}/FreeRTOS/include)
-include_directories(${PROJECT_SOURCE_DIR}/config)
-
-if(EMSCRIPTEN)
-    # The browser: tasks are fibers on one thread (src/freertos/wasm/port.c).
-    set(FREERTOS_PORT_DIR ${PROJECT_SOURCE_DIR}/src/freertos/wasm)
-elseif(MSVC OR MINGW)
-    set(FREERTOS_PORT_DIR ${PROJECT_SOURCE_DIR}/FreeRTOS/portable/MSVC-MingW)
-else()
-    set(FREERTOS_PORT_DIR ${PROJECT_SOURCE_DIR}/FreeRTOS/portable/ThirdParty/GCC/Posix)
-endif()
-include_directories(${FREERTOS_PORT_DIR})
-
-file(GLOB FREERTOS_SOURCES
-    "${PROJECT_SOURCE_DIR}/FreeRTOS/*.c"
-    "${PROJECT_SOURCE_DIR}/FreeRTOS/portable/MemMang/heap_4.c"
-    "${FREERTOS_PORT_DIR}/*.c"
-)
-
 # Main include files of the project
 include_directories(${PROJECT_SOURCE_DIR}/main/inc)
-# ESP-IDF header shims (esp_log, esp_timer, heap caps, FreeRTOS idf additions)
-# for app code written against the board.
-include_directories(${PROJECT_SOURCE_DIR}/src/compat)
+# ESP-IDF's headers for code written against the board (esp_log, esp_timer, heap
+# caps), and the part of FreeRTOS's API in use, on threads (src/compat/freertos).
+include_directories(${PROJECT_SOURCE_DIR}/src/compat ${PROJECT_SOURCE_DIR}/src/compat/freertos)
 
-# The simulator registers more built-in apps than a board (CITest, AppStore,
-# MLPiano, Serial Monitor, Update); at the core's default of 16 the last ones --
-# Settings and Update -- were silently dropped. Global: AppRegistry's size is in
-# its header, so every translation unit has to agree on it.
-add_compile_definitions(CROSSPAD_MAX_APPS=32)
+# Room for the built-in apps and as many installed ones. Global: AppRegistry's
+# size is in its header, so every translation unit has to agree on it.
+set(CROSSPAD_MAX_APPS 64)
+add_compile_definitions(CROSSPAD_MAX_APPS=${CROSSPAD_MAX_APPS})
 
 # Define options for LVGL with default values (OFF)
 option(LV_USE_DRAW_SDL "Use SDL draw unit" OFF)
@@ -162,8 +126,6 @@ if(EMSCRIPTEN)
     set(SDL2_LIBRARIES "")
     # Web MIDI / WebAudio stand in for RtMidi / RtAudio (src/wasm/web_io.cpp).
     include_directories(${SDL2_INCLUDE_DIRS} ${PROJECT_SOURCE_DIR}/src/wasm/shim)
-else()
-    find_package(SDL2 REQUIRED)
 endif()
 
 include(FetchContent)
@@ -176,6 +138,22 @@ if(MSVC)
     string(REGEX REPLACE "/W[0-4]" "/w" CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS}")
 endif()
 
+# SDL2: Linux takes the distribution's (its Wayland, PipeWire and libdecor
+# support, a dependency of the .deb and bundled into the AppImage); Windows and
+# macOS build the pinned release static, so nothing has to be installed for it.
+if(NOT EMSCRIPTEN)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        option(CROSSPAD_SYSTEM_SDL2 "Use the system's SDL2 instead of the pinned release" ON)
+    else()
+        option(CROSSPAD_SYSTEM_SDL2 "Use the system's SDL2 instead of the pinned release" OFF)
+    endif()
+    if(CROSSPAD_SYSTEM_SDL2)
+        find_package(SDL2 REQUIRED)
+    else()
+        include(packaging/sdl2.cmake)
+    endif()
+endif()
+
 # ArduinoJson (header-only, required by crosspad-core settings)
 FetchContent_Declare(
     ArduinoJson
@@ -183,6 +161,9 @@ FetchContent_Declare(
     GIT_TAG        v7.3.0
 )
 FetchContent_MakeAvailable(ArduinoJson)
+# Strings over 64 kB (a runtime app's canvas). It is part of the library's
+# namespace, so everything that shares a JsonDocument has to have it.
+target_compile_definitions(ArduinoJson INTERFACE ARDUINOJSON_STRING_LENGTH_SIZE=4)
 
 # MIDI support via RtMidi
 if(USE_MIDI AND NOT EMSCRIPTEN)
@@ -209,8 +190,11 @@ if(USE_AUDIO AND NOT EMSCRIPTEN)
     set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
     # Rename RtAudio's "uninstall" target to avoid collision with RtMidi's
     set(RTAUDIO_TARGETNAME_UNINSTALL "rtaudio-uninstall" CACHE STRING "" FORCE)
-    # Keep dynamic CRT (/MDd) — don't let RtAudio switch to static /MT
-    set(RTAUDIO_STATIC_MSVCRT OFF)
+    # RtAudio follows the runtime the rest is built with: static only in the
+    # Windows release preset.
+    if(NOT CMAKE_MSVC_RUNTIME_LIBRARY STREQUAL "MultiThreaded")
+        set(RTAUDIO_STATIC_MSVCRT OFF)
+    endif()
     # On Linux, enable PulseAudio backend so virtual-sink monitor sources are
     # discoverable by name. Requires libpulse-dev on the build host.
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
@@ -294,6 +278,11 @@ add_compile_definitions($<$<BOOL:${LV_USE_FFMPEG}>:LV_USE_FFMPEG=1>)
 # when built as a separate DLL)
 set(BUILD_SHARED_LIBS OFF)
 
+# A quarter of a first build, and nothing here uses them.
+foreach(_part BUILD_DEMOS BUILD_EXAMPLES USE_THORVG_INTERNAL)
+    set(CONFIG_LV_${_part} OFF CACHE BOOL "" FORCE)
+endforeach()
+
 # Code includes "lvgl/lvgl.h": with an LVGL other than the submodule, that name
 # has to reach it before the project root (where the submodule sits) does.
 if(NOT CP_LVGL_DIR STREQUAL "${CMAKE_SOURCE_DIR}/lvgl")
@@ -303,11 +292,54 @@ if(NOT CP_LVGL_DIR STREQUAL "${CMAKE_SOURCE_DIR}/lvgl")
 endif()
 add_subdirectory(${CP_LVGL_DIR} lvgl)
 target_include_directories(lvgl PUBLIC ${PROJECT_SOURCE_DIR} ${SDL2_INCLUDE_DIRS})
+if(APPLE)
+    target_compile_definitions(lvgl PRIVATE SDL_CreateWindow=cp_sdl_create_window)   # src/hal/hal.c
+endif()
 
 # Montserrat with European diacritics comes from crosspad-gui (src/fonts/,
 # compiled with the gui sources below); LVGL's own copies leave its build.
 include(${CP_GUI_DIR}/cmake/crosspad_gui_fonts.cmake)
 crosspad_gui_replace_lvgl_fonts(lvgl)
+
+# Hi-res (src/hires/): the Montserrat fonts the UI names are defined by
+# PcHiresFonts.cpp, which holds a copy of the bitmap font at UI scale 1 and the
+# TTF at that many times the size at any other. The bitmap fonts are compiled
+# here under cp_px_montserrat_<n>, LVGL's own sizes moved out of its target.
+set(HIRES_SOURCES "")
+if(NOT EMSCRIPTEN AND NOT CROSSPAD_FIRMWARE_DIR)
+    set(CROSSPAD_HIRES ON)
+    crosspad_gui_font_sizes(_gui_font_sizes)
+    get_target_property(_lvgl_srcs lvgl SOURCES)
+    foreach(_n 10 12 14 16 18 20 22 24 26 28 30 32 34 36 38 40 42 44 46 48)
+        if(_n IN_LIST _gui_font_sizes)
+            set(_src "${CP_GUI_DIR}/src/fonts/lv_font_montserrat_${_n}.c")
+        else()
+            set(_src "${CP_LVGL_DIR}/src/font/lv_font_montserrat_${_n}.c")
+            list(FILTER _lvgl_srcs EXCLUDE REGEX "/lv_font_montserrat_${_n}\\.c$")
+            list(APPEND HIRES_SOURCES "${_src}")
+        endif()
+        set_source_files_properties("${_src}" PROPERTIES
+            COMPILE_DEFINITIONS "lv_font_montserrat_${_n}=cp_px_montserrat_${_n}")
+    endforeach()
+    set_property(TARGET lvgl PROPERTY SOURCES ${_lvgl_srcs})
+    foreach(_f pixel_8 body_8)
+        set_source_files_properties("${CP_GUI_DIR}/src/design/cp_font_${_f}.c" PROPERTIES
+            COMPILE_DEFINITIONS "cp_font_${_f}=cp_px_font_${_f}")
+    endforeach()
+    foreach(_ttf "montserrat|${CP_GUI_DIR}/tools/fonts/Montserrat-Medium.ttf"
+                 "symbols|${CMAKE_SOURCE_DIR}/src/hires/fonts/FontAwesome5-symbols.ttf")
+        string(REPLACE "|" ";" _ttf "${_ttf}")
+        list(GET _ttf 0 _name)
+        list(GET _ttf 1 _in)
+        set(_out "${CMAKE_BINARY_DIR}/hires/ttf_${_name}.c")
+        add_custom_command(OUTPUT "${_out}"
+            COMMAND ${CMAKE_COMMAND} -DIN=${_in} -DOUT=${_out} -DNAME=cp_ttf_${_name}
+                    -P "${CMAKE_SOURCE_DIR}/cmake/embed_file.cmake"
+            DEPENDS "${_in}" "${CMAKE_SOURCE_DIR}/cmake/embed_file.cmake" VERBATIM)
+        list(APPEND HIRES_SOURCES "${_out}")
+    endforeach()
+    list(APPEND HIRES_SOURCES src/hires/PcHiresFonts.cpp src/hires/PcHires.cpp)
+endif()
 
 # Restore warning level for project code
 if(MSVC)
@@ -336,38 +368,73 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
 
 # ── PC platform stubs (event bus, singletons, interface impls) ──
 set(PC_STUB_SOURCES
-    src/pc_stubs/FreeRtosEventBus.cpp
+    src/pc_stubs/PcEventBus.cpp
+    src/main.cpp
+    src/compat/freertos/freertos.cpp
     src/pc_stubs/PcPlatformStubs.cpp
     src/pc_stubs/PcHttpClient.cpp
     src/pc_stubs/GuiThread.cpp
     src/pc_stubs/ShutdownSignals.cpp
+    src/pc_stubs/CrashHandler.cpp
     src/pc_stubs/PcSubprocess.cpp
+    src/pc_stubs/PcExePath.cpp
 )
+if(NOT EMSCRIPTEN)
+    list(APPEND PC_STUB_SOURCES src/pc_stubs/PcPower.cpp src/pc_stubs/PcHostStats.cpp)
+endif()
 
 # Windows application icon
 if(WIN32)
-    set(WIN_RESOURCES crosspad.rc)
+    set(WIN_RESOURCES crosspad.rc crosspad.manifest)
 else()
     set(WIN_RESOURCES "")
 endif()
 
-set(MAIN_SOURCES ${WIN_RESOURCES} src/mouse_cursor_icon.c src/hal/hal.c
+# The device front's pictures (src/stm32_emu/front/, made by scripts/device_front/),
+# embedded: a kit's binary in a firmware slot has them with it.
+set(EMU_FRONT_SOURCES "")
+foreach(_name front pad_face pad_hot pad_glow knob knob_light
+        cable_in1 cable_in2 cable_usb cable_midi_in cable_midi_out cable_out1 cable_out2
+        cable_usb2 ghost_jack ghost_usb ghost_side ghost_usb2 ghost_i2c)
+    set(_in "${CMAKE_SOURCE_DIR}/src/stm32_emu/front/${_name}.png")
+    set(_out "${CMAKE_BINARY_DIR}/emu_front/${_name}.c")
+    add_custom_command(OUTPUT "${_out}"
+        COMMAND ${CMAKE_COMMAND} -DIN=${_in} -DOUT=${_out} -DNAME=cp_front_${_name}
+                -P "${CMAKE_SOURCE_DIR}/cmake/embed_file.cmake"
+        DEPENDS "${_in}" "${CMAKE_SOURCE_DIR}/cmake/embed_file.cmake" VERBATIM)
+    list(APPEND EMU_FRONT_SOURCES "${_out}")
+endforeach()
+
+set(MAIN_SOURCES ${WIN_RESOURCES} src/hal/hal.c src/hal/encoder.cpp
     src/stm32_emu/Stm32EmuWindow.cpp
     src/stm32_emu/EmuJackPanel.cpp
+    src/stm32_emu/JackWiring.cpp
+    src/stm32_emu/DeviceFront.cpp
+    src/stm32_emu/FrontPicture.cpp
     src/stm32_emu/EmuSdCardSlot.cpp
     src/stm32_emu/KeyboardCapture.cpp
     src/crosspad_app.cpp
+    src/DevicePrefs.cpp
+    src/twin/Lockstep.cpp
     ${CROSSPAD_CORE_SOURCES}
     ${CROSSPAD_GUI_SOURCES}
     ${PC_STUB_SOURCES}
+    ${HIRES_SOURCES}
+    ${EMU_FRONT_SOURCES}
 )
 if(EMSCRIPTEN)
     # The page's side door (LCD out, the board's inputs in), Web MIDI/Audio, Web Serial.
-    list(APPEND MAIN_SOURCES src/wasm/wasm_bridge.cpp src/wasm/web_io.cpp src/wasm/web_uart.cpp)
+    list(APPEND MAIN_SOURCES src/wasm/wasm_bridge.cpp src/wasm/web_io.cpp src/wasm/web_uart.cpp src/wasm/fibers.cpp)
 else()
     # The simulator's own firmware slots and kit packages (a twin's are the board's, TWIN_FW).
-    list(APPEND MAIN_SOURCES src/uart/PcUart.cpp src/remote/RemoteControl.cpp src/remote/ControlJson.cpp
+    list(APPEND MAIN_SOURCES src/twin/Follow.cpp src/twin/BoardLink.cpp src/twin/MidiPort.cpp src/twin/TcpPort.cpp
+         src/twin/SimBoard.cpp
+         src/uart/PcUart.cpp src/remote/RemoteControl.cpp src/remote/VerbsUi.cpp
+         src/remote/VerbsEngine.cpp src/remote/ControlJson.cpp src/remote/RemoteCursor.cpp
          src/fw/PcFirmware.cpp src/fw/PcFwDesc.cpp src/fw/PcFwViewService.cpp)
+    # Apps installed while CrossPad runs (docs/runtime-apps.md)
+    list(APPEND MAIN_SOURCES src/runtime/RuntimeApps.cpp src/runtime/AppPackage.cpp src/runtime/AppProtocol.cpp
+         src/runtime/AppLink.cpp src/runtime/Coprocess.cpp src/runtime/ProcessApp.cpp src/runtime/NativeApp.cpp)
 endif()
 # Sources from outside this repository, built into the simulator as its own are.
 # With any given, hal.c calls `void crosspad_platform_start(lv_display_t*)`, which
@@ -376,32 +443,20 @@ set(CROSSPAD_EXTRA_SOURCES "" CACHE STRING "Extra source files to build into the
 if(CROSSPAD_EXTRA_SOURCES)
     list(APPEND MAIN_SOURCES ${CROSSPAD_EXTRA_SOURCES})
 endif()
-set(MAIN_LIBS lvgl lvgl::examples lvgl::demos lvgl::thorvg ${SDL2_LIBRARIES} ArduinoJson)
-
-# FreeRTOS entry point + platform port
-if(EMSCRIPTEN)
-    list(APPEND MAIN_SOURCES src/freertos_main.cpp ${FREERTOS_SOURCES})
-elseif(MSVC OR MINGW)
-    list(APPEND MAIN_SOURCES src/freertos_main.cpp src/freertos/freertos_win32_port.c ${FREERTOS_SOURCES})
-else()
-    list(APPEND MAIN_SOURCES src/freertos_main.cpp ${FREERTOS_PORT_DIR}/utils/wait_for_event.c ${FREERTOS_SOURCES})
-endif()
-if(EMSCRIPTEN)
-    list(APPEND MAIN_LIBS freertos_config)
-else()
-    list(APPEND MAIN_LIBS freertos_config freertos_kernel)
-endif()
-
+set(MAIN_LIBS lvgl ${SDL2_LIBRARIES} ArduinoJson)
 
 if(EMSCRIPTEN)
     list(APPEND MAIN_LIBS m)
 elseif(NOT MSVC)
     list(APPEND MAIN_LIBS m pthread)
 endif()
+if(APPLE)
+    list(APPEND MAIN_LIBS "-framework IOKit" "-framework CoreFoundation")   # PcUart's USB names
+endif()
 
 # MIDI sources and libraries
 if(USE_MIDI)
-    list(APPEND MAIN_SOURCES src/midi/PcMidi.cpp)
+    list(APPEND MAIN_SOURCES src/midi/PcMidi.cpp src/midi/MidiDevices.cpp)
     if(NOT EMSCRIPTEN)
         list(APPEND MAIN_LIBS rtmidi)
     endif()
@@ -425,7 +480,7 @@ endif()
 # Audio sources and libraries
 if(USE_AUDIO)
     list(APPEND MAIN_SOURCES src/audio/PcAudio.cpp src/audio/PcAudioInput.cpp src/audio/PcAudioModule.cpp)
-    list(APPEND MAIN_SOURCES src/audio/audio_platform.cpp)
+    list(APPEND MAIN_SOURCES src/audio/AudioDevices.cpp src/audio/AudioEngine.cpp src/audio/audio_platform.cpp)
     if(NOT EMSCRIPTEN)
         list(APPEND MAIN_LIBS rtaudio)
     endif()
@@ -439,6 +494,7 @@ if(USE_AUDIO)
         src/audio/sampler/PcSamplerPort.cpp
         src/audio/sampler/PcPitchedPort.cpp
         src/audio/sampler/PcInstrumentHost.cpp
+        src/audio/sampler/PcWaveColumns.cpp
         src/sequencer/PcSequencer.cpp
         src/song/PcSongEnginePort.cpp
         src/song/PcSongSounds.cpp
@@ -467,6 +523,7 @@ if(USE_AUDIO)
                 src/audio/pipewire/PwVirtualSinkCapture.cpp
                 src/audio/pipewire/PwVirtualSinkManager.cpp
                 src/audio/pipewire/PwDefaultSinkGuard.cpp
+                src/audio/pipewire/PwProducer.cpp
                 src/audio/pipewire/PwVirtualSource.cpp
                 src/audio/pipewire/PwSinkEnumerator.cpp
             )
@@ -537,6 +594,7 @@ function(_crosspad_kit_list json key out)
 endfunction()
 _crosspad_kit_list("${_kit_json}" apps _kit_apps)
 _crosspad_kit_list("${_kit_json}" exclude _kit_excluded)
+_crosspad_kit_list("${_kit_json}" include _kit_included)
 if(CROSSPAD_FW_KIT STREQUAL "full")
     set(CROSSPAD_EXE_NAME "CrossPad")
 else()
@@ -642,7 +700,8 @@ endforeach()
 
 # An app whose crosspad-app.json names "kits" belongs to those kits only (a
 # game is a firmware of its own): any other kit neither compiles nor
-# registers it -- the board's rule too (platform-idf main/app/CMakeLists.txt).
+# registers it -- the board's rule too (platform-idf main/app/CMakeLists.txt) --
+# unless its own file asks for it ("include").
 foreach(_app_dir ${_app_submodule_dirs})
     get_filename_component(_app_name "${_app_dir}" NAME)
     if(NOT EXISTS "${_app_dir}/crosspad-app.json")
@@ -650,7 +709,7 @@ foreach(_app_dir ${_app_submodule_dirs})
     endif()
     file(READ "${_app_dir}/crosspad-app.json" _app_json)
     _crosspad_kit_list("${_app_json}" kits _app_kits)
-    if(_app_kits AND NOT CROSSPAD_FW_KIT IN_LIST _app_kits)
+    if(_app_kits AND NOT CROSSPAD_FW_KIT IN_LIST _app_kits AND NOT _app_name IN_LIST _kit_included)
         list(APPEND _kit_excluded "${_app_name}")
     endif()
 endforeach()
@@ -737,6 +796,10 @@ endforeach()
 foreach(_asset ${_crosspad_gui_assets} ${_crosspad_app_assets})
     file(COPY "${_asset}" DESTINATION "${_crosspad_asset_stage}")
 endforeach()
+# The Python SDK of the runtime apps, where src/runtime/ProcessApp.cpp has it found
+configure_file(sdk/python/crosspad_app.py "${_crosspad_asset_stage}/python/crosspad_app.py" COPYONLY)
+# The Instructions app's text.
+file(COPY "${CMAKE_SOURCE_DIR}/docs/instructions.md" DESTINATION "${_crosspad_asset_stage}/docs")
 # Kit icons (config/fw_kits/icons/<kit>.png) as the board draws them, for a
 # slot whose package is not on the card: the Firmware views ask for the icon
 # of its kit (src/fw/PcFwViewService.cpp).
@@ -777,6 +840,9 @@ include(${CP_CORE_DIR}/cmake/crosspad_git_rev.cmake)
 crosspad_git_rev(CROSSPAD_CORE_REV "${CP_CORE_DIR}")
 crosspad_git_rev(CROSSPAD_GUI_REV  "${CP_GUI_DIR}")
 
+
+# The SDK for native apps
+include(cmake/plugin_sdk.cmake)
 
 # Auto-generate app registry initialization
 include(${CP_CORE_DIR}/cmake/crosspad_app_registry.cmake)
@@ -894,7 +960,8 @@ if(TARGET twin_source_id)
     add_dependencies(CrossPad twin_source_id)
     target_compile_definitions(CrossPad PRIVATE TWIN_HELLO=1)   # else a firmware from before it
 endif()
-set_target_properties(CrossPad PROPERTIES OUTPUT_NAME "${CROSSPAD_EXE_NAME}")
+# WIN32_EXECUTABLE: no console window beside the program's own on Windows.
+set_target_properties(CrossPad PROPERTIES OUTPUT_NAME "${CROSSPAD_EXE_NAME}" WIN32_EXECUTABLE ON)
 target_compile_definitions(CrossPad PRIVATE
     CROSSPAD_FW_KIT_ID="${CROSSPAD_FW_KIT}"
     CROSSPAD_FW_KIT_NAME="${CROSSPAD_FW_KIT_NAME}"
@@ -913,6 +980,9 @@ target_compile_definitions(CrossPad PRIVATE
     CROSSPAD_GUI_REV="${CROSSPAD_GUI_REV}"
     CROSSPAD_PC_VERSION="${CP_VERSION}"
 )
+if(CROSSPAD_HIRES)
+    target_compile_definitions(CrossPad PRIVATE CROSSPAD_HIRES=1)
+endif()
 target_include_directories(CrossPad PRIVATE
     ${PROJECT_SOURCE_DIR}/src
     ${CP_CORE_DIR}/include
@@ -938,9 +1008,10 @@ target_link_libraries(CrossPad ${MAIN_LIBS} ${CROSSPAD_PC_APP_LIBS})
 # Every lv_async_call() -- crosspad-gui's and the apps' included -- through
 # pc_gui::post(), which queues a call made off the LVGL thread instead of
 # letting it into LVGL's timer list and allocator (src/pc_stubs/GuiThread.hpp).
-if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-    target_link_options(CrossPad PRIVATE "LINKER:--wrap=lv_async_call")
-    target_compile_definitions(CrossPad PRIVATE CROSSPAD_WRAP_LV_ASYNC=1)
+# LVGL's own definition is compiled under another name (no ld --wrap on macOS).
+if(CMAKE_SYSTEM_NAME MATCHES "^(Linux|Darwin)$")
+    target_compile_definitions(lvgl PRIVATE lv_async_call=lv_async_call_direct)
+    target_compile_definitions(CrossPad PRIVATE CROSSPAD_OWN_LV_ASYNC=1)
 endif()
 
 # Export the dynamic symbol table so the backtrace an LVGL assert prints
@@ -952,8 +1023,8 @@ endif()
 if(EMSCRIPTEN)
     # The browser build: an ES module a page instantiates (crosspad-web-twin's
     # web/simtwin.js).
-    # ASYNCIFY carries the fiber scheduler; sleeps inside tasks yield
-    # (src/wasm/web_io.cpp); time() is the board's in a twin (wasm_bridge.cpp).
+    # Threads are fibers (src/wasm/fibers.cpp, on ASYNCIFY); time() is the
+    # board's in a twin (wasm_bridge.cpp).
     # The pages that load it live in crosspad-web-twin, whose build sets both.
     set(CROSSPAD_WEB_OUT "${CMAKE_BINARY_DIR}/web" CACHE PATH "Where the browser build (CrossPad.mjs/.wasm/.data) goes")
     # /assets: a board's assets partition when one was mirrored (a board can
@@ -1011,25 +1082,22 @@ if(EMSCRIPTEN)
         -sMODULARIZE=1 -sEXPORT_ES6=1 -sEXPORT_NAME=CrossPadSim -sENVIRONMENT=web -sEXIT_RUNTIME=0
         -lidbfs.js -sFORCE_FILESYSTEM=1
         -Wl,--wrap=nanosleep -Wl,--wrap=time -Wl,--wrap=sched_yield
-        -Wl,--wrap=pthread_create -Wl,--wrap=pthread_join -Wl,--wrap=pthread_detach
+        -Wl,--wrap=pthread_create -Wl,--wrap=pthread_join -Wl,--wrap=pthread_detach -Wl,--wrap=pthread_exit
+        -Wl,--wrap=pthread_self -Wl,--wrap=pthread_cond_wait -Wl,--wrap=pthread_cond_timedwait
+        -Wl,--wrap=pthread_cond_signal -Wl,--wrap=pthread_cond_broadcast
         "-sEXPORTED_FUNCTIONS=['_main','_malloc','_free']"
         "-sDEFAULT_LIBRARY_FUNCS_TO_INCLUDE=['$stringToNewUTF8']"
         "-sEXPORTED_RUNTIME_METHODS=['HEAPU8','HEAPF32','FS','IDBFS','callMain','addRunDependency','removeRunDependency','stringToNewUTF8','UTF8ToString']"
         --preload-file "${_web_assets}@/assets"
     )
-    # What the board and its twin both describe their screens with (TWIN_STATE):
-    # the firmware's, so both sides agree.
-    set(_twin_state_h "${CROSSPAD_FIRMWARE_DIR}/main/include/twin_state.h")
-    if(NOT EXISTS "${_twin_state_h}")
-        message(FATAL_ERROR "The twin needs ${_twin_state_h}: this firmware has no board side of the twin.")
+    if(NOT EXISTS "${CP_GUI_DIR}/include/crosspad-gui/twin/twin_state.h")
+        message(FATAL_ERROR "The twin needs a firmware whose crosspad-gui has twin/ (2.25 or newer).")
     endif()
-    message(STATUS "twin_state.h: ${_twin_state_h}")
-    configure_file("${_twin_state_h}" "${CMAKE_BINARY_DIR}/generated/twin_state.h" COPYONLY)
 endif()
 
 # Winsock + COM (folder picker dialog) for Windows
 if(WIN32)
-    target_link_libraries(CrossPad ws2_32 ole32 shell32 winhttp)
+    target_link_libraries(CrossPad ws2_32 ole32 shell32 winhttp dbghelp winmm)
 
     # Copy SDL2.dll next to the exe so dev builds match release layout.
     # This ensures the auto-updater can swap exe+dll without PATH issues.
@@ -1039,7 +1107,7 @@ if(WIN32)
               "C:/vcpkg/installed/x64-windows/bin"
         NO_DEFAULT_PATH
     )
-    if(SDL2_DLL_PATH)
+    if(SDL2_DLL_PATH AND CROSSPAD_SYSTEM_SDL2)
         add_custom_command(TARGET CrossPad POST_BUILD
             COMMAND ${CMAKE_COMMAND} -E copy_if_different
                 "${SDL2_DLL_PATH}"
@@ -1047,9 +1115,20 @@ if(WIN32)
             COMMENT "Copying SDL2.dll to output directory"
         )
     endif()
-endif()
 
-target_compile_definitions(CrossPad PRIVATE USE_FREERTOS=1)
+    # A clean Windows has no Visual C++ runtime (MSVCP140.dll): unless it is
+    # linked in, it ships beside the exe, as SDL2.dll does.
+    set(CMAKE_INSTALL_SYSTEM_RUNTIME_LIBS_SKIP ON)
+    include(InstallRequiredSystemLibraries)
+    if(CMAKE_INSTALL_SYSTEM_RUNTIME_LIBS AND NOT CMAKE_MSVC_RUNTIME_LIBRARY STREQUAL "MultiThreaded")
+        add_custom_command(TARGET CrossPad POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                ${CMAKE_INSTALL_SYSTEM_RUNTIME_LIBS} "$<TARGET_FILE_DIR:CrossPad>"
+            COMMENT "Copying the Visual C++ runtime to output directory"
+            COMMAND_EXPAND_LISTS
+        )
+    endif()
+endif()
 
 # Dev build flag — exposed to C++ so apps can show dev-only info
 if(BUILD_TESTING)
@@ -1086,16 +1165,6 @@ if(USE_AUDIO)
             lib/ml_synth/ml_utils_stub.cpp
             PROPERTIES COMPILE_FLAGS "-w"
         )
-    endif()
-endif()
-
-# On Windows, GUI applications do not show a console by default,
-# which hides log output. This ensures a console is available for logging.
-if (WIN32)
-    if (MSVC)
-        target_link_options(CrossPad PRIVATE "/SUBSYSTEM:CONSOLE")
-    else()
-        target_link_options(CrossPad PRIVATE "-mconsole")
     endif()
 endif()
 
@@ -1138,6 +1207,9 @@ if(CMAKE_BUILD_TYPE STREQUAL "Debug")
         )
         # Vendor code: these two are 674 of its 709 Debug warnings and drown the rest.
         target_compile_options(lvgl PRIVATE -Wno-shadow -Wno-unused-parameter)
+        # Drawn in software: unoptimised, a Debug build spends most of a frame of a
+        # large --hires window in here.
+        target_compile_options(lvgl PRIVATE $<$<CONFIG:Debug>:-O2>)
     endif()
 
 if (ASAN)
@@ -1151,4 +1223,8 @@ if (ASAN)
 else()
     message(STATUS "AddressSanitizer disabled")
 endif()
+endif()
+
+if(NOT EMSCRIPTEN)
+    include(packaging/package.cmake)
 endif()

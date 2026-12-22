@@ -1,0 +1,58 @@
+#pragma once
+/**
+ * @file BoardLink.hpp
+ * @brief The conversation with the CrossPad being followed.
+ *
+ * Over whatever carries MIDI messages (Port.hpp): asks for the mirror every
+ * 2 s (it lapses after 6), hands its frames to the lockstep, and runs the
+ * safety net -- TWIN_STATE every second and whenever the board's telemetry
+ * moved, TWIN_SETTINGS when the settings drift, TWIN_HELLO on every (new)
+ * lock. The protocol: platform-idf docs/subsystems/twin-protocol.md; the
+ * browser's own side of it is crosspad-web-twin web/boardlink.js.
+ *
+ * Replies carry no id, so one request is out at a time.
+ */
+#include <cstddef>
+#include <cstdint>
+#include <deque>
+#include <functional>
+#include <mutex>
+#include <string>
+
+namespace twin {
+
+class BoardLink {
+public:
+    using Send = std::function<void(const uint8_t*, size_t)>;
+    explicit BoardLink(Send send) : send_(std::move(send)) {}
+
+    /// Every message from the board's port. Any thread.
+    void onMessage(const uint8_t* d, size_t n);
+    /// Every pass of the LVGL task's loop, @p nowMs a steady clock.
+    void poll(double nowMs);
+    /// The port is new: ask at once, forget what the last board said.
+    void restart();
+    /// The board's firmware ("v1.2.1"), "" until it has said.
+    const std::string& version() const { return version_; }
+
+private:
+    void request(std::string verb, std::function<void(const std::string&)> onReply);
+    void fetchSettings();
+    void text(uint8_t sub, const std::string& verb);
+
+    Send send_;
+    std::mutex mutex_;                    // the four below, from the port's thread
+    std::string incoming_;                // a reply, maybe in parts
+    std::deque<std::string> replies_;
+    bool askNow_ = false;
+    double lastFrame_ = -1e9;
+
+    struct Pending { std::string verb; std::function<void(const std::string&)> done; };
+    std::deque<Pending> queue_;           // the first one is out when sentAt_ >= 0
+    double sentAt_ = -1;
+    double keepaliveAt_ = -1e9, checkAt_ = -1e9;
+    bool wasLocked_ = false;
+    std::string settings_, version_;
+};
+
+} // namespace twin

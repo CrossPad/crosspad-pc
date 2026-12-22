@@ -38,6 +38,10 @@ public:
     /// Cycle to next mode: Off → Focus → Global → Off.
     void cycleMode();
 
+    /// The power button from another input (the right mouse button): pressed,
+    /// then released -- a tap is back, a hold the drawer, as with Space.
+    void power(bool pressed);
+
     /// Set mode directly.
     void setMode(Mode m);
 
@@ -58,6 +62,8 @@ public:
     void setPowerCallback(ActionCallback cb) { onPower_ = cb; }
     void setPowerReleaseCallback(ActionCallback cb) { onPowerRelease_ = cb; }
     void setVolumeCallback(ActionCallback cb) { onVolume_ = cb; }
+    /// F11: between fullscreen and a window.
+    void setFullscreenCallback(ActionCallback cb) { onFullscreen_ = cb; }
 
     /// Process Windows messages for global hotkeys (call from a timer or message pump).
     /// Only relevant in Global mode on Windows.
@@ -69,6 +75,7 @@ private:
     ActionCallback onPower_  = nullptr;
     ActionCallback onPowerRelease_ = nullptr;
     ActionCallback onVolume_ = nullptr;
+    ActionCallback onFullscreen_ = nullptr;
 
     /// Map SDL keycode to pad index (0-15), or -1 if unmapped.
     static int keyToPad(int keycode);

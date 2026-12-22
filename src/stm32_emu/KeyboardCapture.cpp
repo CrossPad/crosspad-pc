@@ -130,6 +130,12 @@ void KeyboardCapture::setMode(Mode m)
     printf("[KeyboardCapture] Mode: %s\n", names[(int)m]);
 }
 
+void KeyboardCapture::power(bool pressed)
+{
+    if (pressed) { if (onPower_) onPower_(); }
+    else         { if (onPowerRelease_) onPowerRelease_(); }
+}
+
 /* ── Key event handling ──────────────────────────────────────────────── */
 
 bool KeyboardCapture::handleKey(int keycode, bool pressed, bool isRepeat)
@@ -140,6 +146,10 @@ bool KeyboardCapture::handleKey(int keycode, bool pressed, bool isRepeat)
     // ── Navigation shortcuts — always active regardless of capture mode ──
     if (pressed && keycode == SDLK_ESCAPE) {
         if (onEscape_) onEscape_();
+        return true;
+    }
+    if (pressed && keycode == SDLK_F11) {
+        if (onFullscreen_) onFullscreen_();
         return true;
     }
 
@@ -153,8 +163,8 @@ bool KeyboardCapture::handleKey(int keycode, bool pressed, bool isRepeat)
         return true;
     }
 
-    // Volume overlay used to live on the power key; it keeps a key of its own.
-    if (pressed && keycode == SDLK_v) {
+    // The volume overlay, on a key no pad has.
+    if (pressed && keycode == SDLK_u) {
         if (onVolume_) onVolume_();
         return true;
     }

@@ -1,8 +1,8 @@
 /**
  * @file    web_io.cpp
  * @brief   The browser twin's I/O backends: RtMidi over Web MIDI, RtAudio over
- *          WebAudio (pull model), cooperative sleeps, and the service list the
- *          LVGL loop drives in place of the PC's helper threads.
+ *          WebAudio (pull model), and the service list the LVGL loop drives in
+ *          place of the PC's helper threads.
  *
  * The page side lives in simtwin.js (Module.webMidi / Module.webAudio).
  */
@@ -16,16 +16,8 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
-#include <ctime>
-#include <cerrno>
-#include <pthread.h>
 #include <deque>
 #include <vector>
-
-#include "FreeRTOS.h"
-#include "task.h"
-
-extern "C" BaseType_t xPortWasmInTask(void);
 
 /* ── Page glue ───────────────────────────────────────────────────────── */
 
@@ -65,70 +57,6 @@ extern "C" void wasm_audio_add_producer(void (*fn)(void*), void* ctx, uint32_t b
 extern "C" void wasm_audio_remove_producer(void* ctx) {
     s_producers.erase(std::remove_if(s_producers.begin(), s_producers.end(),
                                      [ctx](const Producer& p) { return p.ctx == ctx; }), s_producers.end());
-}
-
-/* ── Cooperative sleeps ──────────────────────────────────────────────── */
-// A task fiber that sleeps must hand the CPU to the others (and to the page),
-// not spin: std::this_thread::sleep_for / usleep inside a task become
-// vTaskDelay. Outside a task (the page calling in) they stay real waits.
-extern "C" int __real_nanosleep(const struct timespec* req, struct timespec* rem);
-extern "C" int __wrap_nanosleep(const struct timespec* req, struct timespec* rem) {
-    if (req && xPortWasmInTask()) {
-        const double ms = req->tv_sec * 1000.0 + req->tv_nsec / 1e6;
-        vTaskDelay(std::max<TickType_t>(1, (TickType_t)std::ceil(ms / portTICK_PERIOD_MS)));
-        if (rem) { rem->tv_sec = 0; rem->tv_nsec = 0; }
-        return 0;
-    }
-    return __real_nanosleep(req, rem);
-}
-extern "C" int __real_sched_yield(void);
-extern "C" int __wrap_sched_yield(void) {
-    if (xPortWasmInTask()) { taskYIELD(); return 0; }
-    return __real_sched_yield();
-}
-
-/* ── std::thread → FreeRTOS tasks ──────────────────────────────────────── */
-// libc++ starts a std::thread with pthread_create, which a no-pthreads build
-// refuses. The PC code spawns short helpers (MIDI reconnect, jack-panel
-// switching, …): each becomes a task fiber, scheduled like any other.
-namespace {
-struct PThread {
-    void* (*fn)(void*);
-    void* arg;
-    void* ret = nullptr;
-    bool done = false;
-    bool detached = false;
-};
-void pthreadEntry(void* p) {
-    auto* t = static_cast<PThread*>(p);
-    t->ret = t->fn(t->arg);
-    t->done = true;
-    if (t->detached) delete t;
-    vTaskDelete(nullptr);
-}
-}
-extern "C" int __wrap_pthread_create(pthread_t* th, const pthread_attr_t*, void* (*fn)(void*), void* arg) {
-    auto* t = new PThread{fn, arg};
-    if (xTaskCreate(pthreadEntry, "pthread", 4096, t, 1, nullptr) != pdPASS) { delete t; return EAGAIN; }
-    *th = (pthread_t)t;
-    return 0;
-}
-extern "C" int __wrap_pthread_join(pthread_t th, void** ret) {
-    auto* t = (PThread*)th;
-    if (!t) return EINVAL;
-    while (!t->done) {
-        if (!xPortWasmInTask()) return EDEADLK;   // the page cannot wait on a task
-        vTaskDelay(1);
-    }
-    if (ret) *ret = t->ret;
-    delete t;
-    return 0;
-}
-extern "C" int __wrap_pthread_detach(pthread_t th) {
-    auto* t = (PThread*)th;
-    if (!t) return EINVAL;
-    if (t->done) delete t; else t->detached = true;
-    return 0;
 }
 
 /* ── RtMidi ──────────────────────────────────────────────────────────── */

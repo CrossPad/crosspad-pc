@@ -6,7 +6,7 @@
  *
  * Each platform implementation creates/detects "virtual speakers" that other
  * apps (DAWs, browsers, games) can route their audio to. CrossPad then
- * captures from the sinks' monitor sources as IN#1 / IN#2 inputs for its mixer.
+ * captures from the sinks' monitor sources as IN 1/2 / IN 3/4 inputs for its mixer.
  *
  *   Linux:   pactl module-null-sink created at runtime (zero deps for user)
  *   Windows: detect VB-CABLE A/B by name in RtAudio device list
@@ -27,15 +27,16 @@ namespace crosspad_pc {
 class IVirtualSinkManager {
 public:
     struct VirtualSink {
-        std::string displayName;        // e.g. "CrossPad virtual IN#1"
+        std::string displayName;        // e.g. "CrossPad virtual IN 1/2"
         std::string captureDeviceName;  // substring to match in RtAudio input device list
         uint32_t    channelCount = 2;
     };
 
     virtual ~IVirtualSinkManager() = default;
 
-    /// Create (or detect) `sinkCount` virtual sinks. Returns true on success.
-    virtual bool setup(uint32_t sinkCount) = 0;
+    /// Create (or detect) `sinkCount` virtual sinks at @p sampleRate, the
+    /// engine's. Returns true on success.
+    virtual bool setup(uint32_t sinkCount, uint32_t sampleRate) = 0;
 
     /// Tear down any sinks that were created at setup time.
     /// Must be idempotent and safe to call from signal handlers / atexit.

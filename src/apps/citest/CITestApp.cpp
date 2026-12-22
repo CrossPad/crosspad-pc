@@ -8,6 +8,7 @@
  */
 
 #include "CITestApi.hpp"
+#include "crosspad-gui/design/cp_scale.h"
 
 #include "pc_stubs/PcApp.hpp"
 #include "pc_stubs/pc_platform.h"
@@ -25,8 +26,7 @@
 #include "crosspad/platform/PlatformServices.hpp"
 
 #include "lvgl.h"
-#include "FreeRTOS.h"
-#include "task.h"
+#include "freertos/task.h"
 
 #include <cstdio>
 #include <cmath>
@@ -163,11 +163,9 @@ static void drainTap(crosspad::AudioRingBuffer<int16_t>& tap) {
     while (tap.available() > 0) tap.read(junk, 512);
 }
 
-// ── Test runner (runs in FreeRTOS task) ──
+// ── Test runner (a task of its own) ──
 
-static void testRunnerTask(void* pvParam) {
-    (void)pvParam;
-
+static void testRunnerTask(void*) {
 #ifdef HAS_MIXER
     auto& mixer = getMixerEngine();
 #endif
@@ -180,7 +178,6 @@ static void testRunnerTask(void* pvParam) {
         for (int i = 0; i < NUM_STAGES; i++)
             setStage(i, StageResult::FAIL, "no synth engine");
         s_testRunning.store(false);
-        vTaskDelete(nullptr);
         return;
     }
 
@@ -189,7 +186,6 @@ static void testRunnerTask(void* pvParam) {
     for (int i = 0; i < NUM_STAGES; i++)
         setStage(i, StageResult::FAIL, "mixer not installed");
     s_testRunning.store(false);
-    vTaskDelete(nullptr);
     return;
 #else
     // Save original mixer state
@@ -424,7 +420,6 @@ static void testRunnerTask(void* pvParam) {
 
     s_testRunning.store(false);
     s_uiDirty.store(true);
-    vTaskDelete(nullptr);
 }
 
 // ── App lifecycle ──
@@ -433,10 +428,10 @@ static lv_obj_t* CITest_create(lv_obj_t* parent, App*) {
     lv_obj_t* cont = lv_obj_create(parent);
     lv_obj_set_size(cont, lv_pct(100), lv_pct(100));
     lv_obj_set_style_bg_color(cont, lv_color_hex(0x1A1A2E), 0);
-    lv_obj_set_style_pad_all(cont, 8, 0);
+    lv_obj_set_style_pad_all(cont, CP_S(8), 0);
     lv_obj_set_flex_flow(cont, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_align(cont, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
-    lv_obj_set_style_pad_row(cont, 2, 0);
+    lv_obj_set_style_pad_row(cont, CP_S(2), 0);
 
     // Title
     s_titleLabel = lv_label_create(cont);
@@ -470,7 +465,7 @@ static lv_obj_t* CITest_create(lv_obj_t* parent, App*) {
 
     // Start test runner
     s_testRunning.store(true);
-    xTaskCreate(testRunnerTask, "CITest", 8192, nullptr, 1, nullptr);
+    xTaskCreate(testRunnerTask, "CITest", 0, nullptr, 1, nullptr);
 
     printf("[CITest] App started\n");
     return cont;
@@ -500,12 +495,9 @@ bool start() {
         st.detail[0] = '\0';
     }
     s_uiDirty.store(true);
-    BaseType_t ok = xTaskCreate(testRunnerTask, "CITest", 8192, nullptr, 1, nullptr);
-    if (ok != pdPASS) {
-        s_testRunning.store(false);
-        return false;
-    }
-    return true;
+    const bool ok = xTaskCreate(testRunnerTask, "CITest", 0, nullptr, 1, nullptr) == pdPASS;
+    if (!ok) s_testRunning.store(false);
+    return ok;
 }
 
 bool isRunning() { return s_testRunning.load(); }

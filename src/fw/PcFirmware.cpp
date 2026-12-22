@@ -1,19 +1,22 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "fw/PcFirmware.hpp"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <system_error>
 
-#include <ArduinoJson.h>
+#include "JsonFile.hpp"
 
 #include "crosspad/fw/FwCatalog.hpp"
+#include "twin/Follow.hpp"
 #include "crosspad_app.hpp"
 #include "crosspad-gui/components/boot_splash.h"
 #include "crosspad-gui/components/ui_toast.h"
 #include "crosspad-gui/platform/IGuiPlatform.h"
+#include "pc_stubs/PcExePath.hpp"
 #include "pc_stubs/PcSubprocess.hpp"
 #include "pc_stubs/pc_platform.h"
 #include "updater/PcUpdater.hpp"
@@ -32,6 +35,9 @@ using crosspad::FwSlotState;
 namespace pc_fw {
 
 namespace {
+
+/* The command line after the program's name, for restartSelf(). */
+std::vector<std::string> s_args;
 
 constexpr const char* kProject = "crosspad-pc";
 constexpr const char* kSlotArg = "--fw-slot=";
@@ -135,13 +141,7 @@ void save() {
         o["state"] = stateName(r.state);
         o["attempts"] = r.attempts;
     }
-    const std::string tmp = slotsFile() + ".tmp";
-    {
-        std::ofstream f(tmp, std::ios::trunc);
-        serializeJsonPretty(doc, f);
-    }
-    fs::rename(tmp, slotsFile(), ec);
-    if (ec) std::printf("[Firmware] could not save %s: %s\n", slotsFile().c_str(), ec.message().c_str());
+    writeJsonFile(slotsFile(), doc);
 }
 
 void refreshInfo() {
@@ -184,13 +184,12 @@ bool slotBootable(int slot) {
  * was told itself passes it on through the environment. */
 void shareAssets() {
     if (std::getenv("CROSSPAD_ASSETS")) return;
-    const fs::path dir = fs::path(PcUpdater::getCurrentExePath()).parent_path() / "assets";
-    std::error_code ec;
-    if (!fs::is_directory(dir, ec)) return;
+    const std::string dir = pc_platform_find_assets();
+    if (dir.empty()) return;
 #ifdef _WIN32
-    _putenv_s("CROSSPAD_ASSETS", dir.string().c_str());
+    _putenv_s("CROSSPAD_ASSETS", dir.c_str());
 #else
-    setenv("CROSSPAD_ASSETS", dir.string().c_str(), 1);
+    setenv("CROSSPAD_ASSETS", dir.c_str(), 1);
 #endif
 }
 
@@ -203,8 +202,15 @@ std::wstring wide(const std::string& s) {
 }
 #endif
 
+/* A started program, to ask after; 0 when it did not start. */
+#ifdef _WIN32
+using Child = HANDLE;
+#else
+using Child = pid_t;
+#endif
+
 /* Starts @p argv and returns at once; it inherits our environment. */
-bool launch(const std::vector<std::string>& argv) {
+Child launch(const std::vector<std::string>& argv) {
 #ifdef _WIN32
     std::wstring cmd;
     for (const std::string& a : argv) cmd += L"\"" + wide(a) + L"\" ";
@@ -213,15 +219,27 @@ bool launch(const std::vector<std::string>& argv) {
     PROCESS_INFORMATION pi = {};
     // A slot's copy has no SDL2.dll beside it: started in this binary's
     // directory, the DLL search finds this one's.
-    const std::wstring cwd = wide(fs::path(PcUpdater::getCurrentExePath()).parent_path().string());
+    const std::wstring cwd = wide(fs::path(pc_exe_path()).parent_path().string());
     if (!CreateProcessW(wide(argv[0]).c_str(), cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, cwd.c_str(), &si,
                         &pi))
-        return false;
+        return 0;
     CloseHandle(pi.hThread);
-    CloseHandle(pi.hProcess);
-    return true;
+    return pi.hProcess;
 #else
-    return pc_proc::spawn(argv, /*quiet=*/false, /*newSession=*/false) >= 0;
+    const pid_t pid = pc_proc::spawn(argv, /*quiet=*/false, /*newSession=*/false);
+    return pid > 0 ? pid : 0;
+#endif
+}
+
+/* False once it has ended; its remains are gone then too. */
+bool running(Child child) {
+#ifdef _WIN32
+    if (WaitForSingleObject(child, 0) == WAIT_TIMEOUT) return true;
+    CloseHandle(child);
+    return false;
+#else
+    int code = 0;
+    return !pc_proc::reap(child, /*block=*/false, code);
 #endif
 }
 
@@ -244,13 +262,14 @@ bool spawnSlot(int slot) {
 /* The restart into @p slot: its binary is started, this process ends. */
 bool startSlot(int slot) {
     if (!spawnSlot(slot)) return false;
-    crosspad_app_shutdown();
-    std::_Exit(0);
+    crosspad_app_quit();
+    return true;
 }
 
 /* The board's switch: the target becomes the boot slot, on trial unless it
  * confirmed itself before. */
 bool switchTo(int slot, bool clearRollback, bool force) {
+    if (twin_view::active()) return false;   // the CrossPad switches, not its view
     if (!force && s_slots[s_running].state == FwSlotState::Trial) {
         std::printf("[Firmware] switch refused: this firmware has not confirmed itself yet\n");
         return false;
@@ -272,6 +291,7 @@ bool switchTo(int slot, bool clearRollback, bool force) {
     }
     s_boot = slot;
     save();
+    pc_platform_flush_settings();
     copySettings(preferencesFile(), settingsFile(s_running));
     if (startSlot(slot)) return true;
     r = before;
@@ -368,6 +388,7 @@ ImageDesc ownDesc() {
 }
 
 void parseArgs(int argc, char** argv) {
+    s_args.assign(argv + 1, argv + argc);
     for (int i = 1; i < argc; ++i) {
         if (std::strncmp(argv[i], kSlotArg, std::strlen(kSlotArg)) == 0) {
             const char c = argv[i][std::strlen(kSlotArg)];
@@ -416,7 +437,7 @@ void boot() {
     } else {
         // Started by hand: flashed over USB into slot A, which boots.
         s_running = 0;
-        s_slots[0].exe = PcUpdater::getCurrentExePath();
+        s_slots[0].exe = pc_exe_path();
         s_slots[0].package.clear();
         s_slots[0].state = FwSlotState::Confirmed;
     }
@@ -424,7 +445,7 @@ void boot() {
     SlotRec& r = s_slots[s_running];
     r.kit = own.kit;
     r.version = own.version;
-    if (r.exe.empty()) r.exe = PcUpdater::getCurrentExePath();
+    if (r.exe.empty()) r.exe = pc_exe_path();
     if (r.state == FwSlotState::Empty) r.state = FwSlotState::Confirmed;
     s_boot = s_running;
     save();
@@ -587,5 +608,29 @@ bool installAndSwitch(const std::string& pkg, bool allowUnknownBuild) {
 }
 
 bool switchToOther(bool clearRollback) { return switchTo(other(s_running), clearRollback, false); }
+
+Launch launchSelf(std::vector<std::string> args) {
+    static Child child = 0;
+    if (child && running(child)) return Launch::Running;
+    args.insert(args.begin(), pc_exe_path());
+    shareAssets();
+    child = launch(args);
+    return child ? Launch::Started : Launch::Failed;
+}
+
+bool restartSelf(const char* from, const char* to) {
+    std::vector<std::string> argv{pc_exe_path()};
+    argv.insert(argv.end(), s_args.begin(), s_args.end());
+    if (from && to) std::replace(argv.begin() + 1, argv.end(), std::string(from), std::string(to));
+    shareAssets();
+    if (!launch(argv)) {
+        std::printf("[Firmware] could not restart %s\n", argv[0].c_str());
+        return false;
+    }
+    std::printf("[Firmware] restarting\n");
+    std::fflush(stdout);
+    crosspad_app_quit();
+    return true;
+}
 
 } // namespace pc_fw

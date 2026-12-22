@@ -19,20 +19,38 @@ and routes the result to the physical outputs.
 ```
 
 - **`crosspad_vin1` / `crosspad_vin2`** — `Audio/Sink` pw_streams ("CrossPad
-  IN#1"/"IN#2"). Any app that can pick an audio output sees these as regular
+  IN 1/2"/"IN 3/4"). Any app that can pick an audio output sees these as regular
   speakers; audio sent to them becomes Mixer IN1/IN2.
-- **`crosspad_out`** — an `Audio/Source/Virtual` pw_stream ("CrossPad Out").
+- **`crosspad_out`** — an `Audio/Source` pw_stream ("CrossPad Out").
   Fed by an aux tap on the mixer's OUT1 bus (post-master int16 mirror), it
   makes CrossPad show up as a microphone in OBS/DAWs — no loopback device
   needed.
 
-All three are S16/48k/stereo; the PipeWire adapter handles format/rate
+All three are S16/stereo at the engine's rate (Settings' audio sample rate,
+whatever the devices run at); the PipeWire adapter handles format/rate
 conversion for clients that use something else. Monitor ports on the vin
 streams come for free (PipeWire adds them automatically for any `Audio/Sink`
 node), which is what lets external tools like `qpwgraph` tap the same signal
 today (see [docs/audio-plugins.md](audio-plugins.md)).
 
-End-to-end latency target: **~15 ms** with default settings.
+From a note to the sound server CrossPad takes 6 ms at the default block (64)
+and a server's block of 256, 8 ms with the engine at 44.1 kHz, 2-3 ms at a
+server's block of 64, and each note takes the same, to 0.2 ms: it waits as long
+as the unluckiest one would, so what was played evenly is heard evenly. A
+pattern is on the metronome's click to the sample. `scripts/audio_latency.py`
+measures it. What another program plays into a virtual input waits in a ring
+besides.
+
+## Clocks and rates
+
+The engine renders at one rate, the `audioEngine.sampleRate` setting
+(44.1, 48 or 96 kHz; 48 kHz in the browser), when the first output that is
+playing asks for sound, or at the system clock's pace when none is. Every
+other edge with a clock of its own (the second output, each capture input, the
+two virtual sinks and CrossPad Out) goes through a `crosspad::AsyncResampler`: a ring whose
+reader converts the rate and steers its fill level, so two clocks that drift
+apart never run it dry or over. `[AudioHealth]` in the log names an edge only
+when its ring ran dry, overflowed or threw a backlog away.
 
 ## Architecture (Linux, native PipeWire)
 
@@ -46,7 +64,9 @@ End-to-end latency target: **~15 ms** with default settings.
   atomics — no allocation, locking, or logging on the RT thread.
 - **`PwVirtualSinkManager`** — `IVirtualSinkManager` impl wrapping two
   `PwVirtualSinkCapture` instances (`crosspad_vin1`/`crosspad_vin2`).
-- **`PwVirtualSource`** — the `Audio/Source/Virtual` stream backing
+- **`PwProducer`** — a stream the graph pulls sound from. OUT 1/2 and OUT 3/4
+  are one each, onto a sink or the default one; `CrossPad Out` is one.
+- **`PwVirtualSource`** — the `Audio/Source` stream backing
   `crosspad_out`; `pushSamples()` is called from the audio thread via the
   mixer's aux-stream tap.
 - **`PwDefaultSinkGuard`** — reads/writes WirePlumber's `default` metadata
@@ -95,7 +115,7 @@ configured key is cleared instead and WirePlumber picks a real default.
 With the takeover on, the system default IS `crosspad_vin1`, so an output
 that follows the default plays into the simulator's own input: the user
 hears nothing and the mixer feeds itself. Another simulator's takeover does
-the same to this one. `crosspad_app.cpp` therefore keeps two routes per
+the same to this one. `src/audio/AudioDevices.cpp` therefore keeps two routes per
 output: the user's pick (what `device_preferences.json` holds: a sink in
 `audio_outN_pa`, an RtAudio device by name in `audio_outN`, or nothing = the
 default) and what actually plays.
@@ -129,7 +149,7 @@ capturable, but CrossPad never touches the system default. There's no
 settings-screen UI for this yet (lives in `crosspad-gui`, out of scope here)
 — hand-edit the bool in the device-preferences JSON at
 `pc_platform_get_profile_dir()` + `/device_preferences.json` (see
-`getDevicePrefsPath()` in `src/crosspad_app.cpp`).
+`src/DevicePrefs.cpp`).
 
 ### Shutdown order
 
@@ -143,10 +163,10 @@ lives on its `pw_thread_loop`.
 
 ### Latency & realtime
 
-Each pw_stream requests `node.latency = 256/48000` (~5.3 ms per graph hop)
-and sets `PW_STREAM_FLAG_RT_PROCESS`; PipeWire's `module-rt` promotes the
-graph thread to a realtime scheduling class when the session is configured
-for it (standard on desktop distros with `pipewire.conf`'s default RT rules).
+Each stream asks for `node.latency` = its block (256/48000 unless the engine's
+block is larger) and sets `PW_STREAM_FLAG_RT_PROCESS`; the context is made with
+`client-rt.conf`, whose `module-rt` makes the streams' thread a real-time one
+where the session allows it. A stream without that flag is a block later.
 
 ## Fallback matrix
 
@@ -155,7 +175,7 @@ for it (standard on desktop distros with `pipewire.conf`'s default RT rules).
 | Linux, PipeWire daemon reachable | **Native `pw_stream`** (this doc) | Primary path — direct `Audio/Sink`/`Audio/Source` nodes, no PulseAudio round-trip. |
 | Linux, daemon unreachable at startup | `pactl` null-sinks + `libpulse-simple` monitor capture | Legacy path (`LinuxPipewireSinks.cpp`), selected automatically by `VirtualSinkFactory` when `PwVirtualSinkManager::isAvailable()` is false. |
 | Windows | None yet | Planned: WASAPI loopback capture, VB-CABLE interop. No virtual audio *endpoint* is possible without a signed kernel driver — CrossPad will not ship one; users install VB-CABLE and CrossPad will auto-detect it. |
-| macOS | None yet | Planned: BlackHole auto-detection (same reasoning as Windows — no in-process virtual device without a signed driver/extension). |
+| macOS | None | An installed BlackHole or Loopback device is an ordinary CoreAudio device: pick it in the jack panel ([building-macos.md](building-macos.md#audio-and-midi)). |
 
 ## Build Requirements
 
@@ -211,6 +231,5 @@ CROSSPAD_PW_TEST_MUTATE=1 build/bin/crosspad_tests "[.mutate]"
 ## Roadmap
 
 - Windows WASAPI loopback capture + VB-CABLE auto-detection
-- macOS BlackHole auto-detection
 - Settings-screen UI toggle for `pw_takeover_default` (currently prefs-file only)
 - System tray with per-channel mute/volume (background operation)

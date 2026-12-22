@@ -1,17 +1,27 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "PcAudioModule.hpp"
-#include "PcAudio.hpp"
 
 #include <crosspad/audio/AudioFormatConvert.hpp>
+#include <crosspad/audio/NoteTime.hpp>
 #include <crosspad-mixer/AudioMixerEngine.hpp>
+
+#if defined(__SSE__) || defined(_M_X64) || (defined(_M_IX86_FP) && _M_IX86_FP >= 1)
+#include <xmmintrin.h>
+#endif
 
 #include <chrono>
 #include <cstring>
 #include <cstdio>
 #include <algorithm>
 
-#if !defined(_WIN32) && !defined(__EMSCRIPTEN__)
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <timeapi.h>
+#elif !defined(__EMSCRIPTEN__)
 #include <pthread.h>
 #include <sched.h>
 #endif
@@ -170,9 +180,19 @@ crosspad::IAudioStream* PcAudioModule::getOutputStream(uint8_t index) {
 }
 
 void PcAudioModule::setOutputDevice(uint8_t index, PcAudioOutput* device) {
-    if (index < NUM_OUTPUTS) {
-        outputs_[index].setDevice(device);
-    }
+    if (index >= NUM_OUTPUTS) return;
+    if (PcAudioOutput* was = outputs_[index].getDevice()) was->setRenderer(nullptr);
+    outputs_[index].setDevice(device);
+#ifndef __EMSCRIPTEN__
+    if (device) device->setRenderer(this);
+#endif
+}
+
+unsigned PcAudioModule::missedBlocks() const {
+    unsigned missed = late_.load();
+    for (const auto& out : outputs_)
+        if (out.isOpen()) missed += out.getDevice()->diagRingShortfalls_.load();
+    return missed;
 }
 
 // ── Thread management ──────────────────────────────────────────────────────
@@ -182,7 +202,7 @@ void PcAudioModule::start() {
     running_.store(true);
 #ifdef __EMSCRIPTEN__
     // The page pulls audio (src/wasm/web_io.cpp): process() runs per block it asks for.
-    wasm_audio_add_producer([](void* self) { static_cast<PcAudioModule*>(self)->process(); },
+    wasm_audio_add_producer([](void* self) { static_cast<PcAudioModule*>(self)->timedProcess(); },
                             this, config_.frameCount);
     return;
 #endif
@@ -202,7 +222,64 @@ void PcAudioModule::stop() {
     }
 }
 
+/// Decaying tails (filters, reverbs, envelopes) run into denormals, which cost
+/// many times a normal float operation: treat them as zero on this thread.
+static void flushDenormalsToZero() {
+#if defined(__SSE__) || defined(_M_X64) || (defined(_M_IX86_FP) && _M_IX86_FP >= 1)
+    _mm_setcsr(_mm_getcsr() | 0x8040);   // flush-to-zero, denormals-are-zero
+#elif defined(__aarch64__) && !defined(_MSC_VER)
+    uint64_t fpcr;
+    __asm__ __volatile__("mrs %0, fpcr" : "=r"(fpcr));
+    __asm__ __volatile__("msr fpcr, %0" : : "r"(fpcr | (1ull << 24)));
+#endif
+}
+
+void PcAudioModule::timedProcess() {
+    const auto start = std::chrono::steady_clock::now();
+    process();
+    crosspad::RenderClock::main().blockDone(config_.frameCount);
+    const auto us = static_cast<uint32_t>(std::chrono::duration_cast<std::chrono::microseconds>(
+        std::chrono::steady_clock::now() - start).count());
+    diagCycles_.fetch_add(1, std::memory_order_relaxed);
+    diagProcessUsSum_.fetch_add(us, std::memory_order_relaxed);
+    if (us > diagProcessUsMax_.load(std::memory_order_relaxed)) diagProcessUsMax_.store(us, std::memory_order_relaxed);
+}
+
+uint8_t PcAudioModule::driver(int64_t now) const {
+    uint8_t i = 0;
+    while (i < NUM_OUTPUTS && now - askedAt_[i].load(std::memory_order_relaxed) > kSilentNs) ++i;
+    return i;
+}
+
+bool PcAudioModule::renderFor(PcAudioOutput& out, uint32_t frames) {
+    if (!running_.load(std::memory_order_acquire)) return false;
+    const int64_t start = audioNowNs();
+    uint8_t self = 0;
+    while (self < NUM_OUTPUTS && outputs_[self].getDevice() != &out) ++self;
+    if (self == NUM_OUTPUTS) return false;
+    askedAt_[self].store(start, std::memory_order_relaxed);
+    if (driver(start) != self) return false;
+
+    flushDenormalsToZero();
+    std::lock_guard<std::mutex> alone(render_);
+    auto& clock = crosspad::RenderClock::main();
+    clock.passBegins(start, static_cast<double>(frames) * config_.sampleRate / out.getDeviceRate(), config_.sampleRate);
+    // Counted down, not asked again: an output that is closing takes nothing.
+    for (uint32_t lacks = out.lacking(frames); lacks > 0;) {
+        timedProcess();
+        lacks -= std::min(lacks, config_.frameCount);
+    }
+    clock.passEnds();
+    if (audioNowNs() - start > static_cast<int64_t>(frames) * 1000000000LL / out.getDeviceRate())
+        late_.fetch_add(1, std::memory_order_relaxed);
+    return true;
+}
+
 void PcAudioModule::audioThreadFunc() {
+    flushDenormalsToZero();
+#ifdef _WIN32
+    timeBeginPeriod(1);   // its sleeps go by 15.6 ms otherwise
+#endif
 #if !defined(_WIN32) && !defined(__EMSCRIPTEN__)
     /* One below the device callback, so the callback that empties the ring is
      * never kept waiting by the thread that fills it. */
@@ -216,6 +293,7 @@ void PcAudioModule::audioThreadFunc() {
         }
     }
 #endif
+    // As long as an output asks for its sound there is nothing to do here.
     // Absolute-deadline pacing. A relative sleep_for(frameDuration - elapsed)
     // loses the kernel wakeup overshoot (~50-150us) on EVERY cycle — the
     // error accumulates into a ~2% production deficit that periodically
@@ -235,6 +313,12 @@ void PcAudioModule::audioThreadFunc() {
     bool first = true;
 
     while (running_.load(std::memory_order_relaxed)) {
+        if (driver(audioNowNs()) != NUM_OUTPUTS) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            next  = std::chrono::steady_clock::now();
+            first = true;
+            continue;
+        }
         auto start = std::chrono::steady_clock::now();
 
         // Loop health metrics: actual period + process() duration. Cheap
@@ -248,21 +332,16 @@ void PcAudioModule::audioThreadFunc() {
             uint32_t p = static_cast<uint32_t>(periodUs);
             if (p > diagPeriodUsMax_.load(std::memory_order_relaxed))
                 diagPeriodUsMax_.store(p, std::memory_order_relaxed);
-            diagCycles_.fetch_add(1, std::memory_order_relaxed);
         }
         first = false;
         prevStart = start;
 
-        process();
-
-        auto elapsed = std::chrono::steady_clock::now() - start;
         {
-            auto procUs = std::chrono::duration_cast<std::chrono::microseconds>(elapsed).count();
-            diagProcessUsSum_.fetch_add(static_cast<uint64_t>(procUs),
-                                        std::memory_order_relaxed);
-            uint32_t p = static_cast<uint32_t>(procUs);
-            if (p > diagProcessUsMax_.load(std::memory_order_relaxed))
-                diagProcessUsMax_.store(p, std::memory_order_relaxed);
+            std::lock_guard<std::mutex> alone(render_);
+            auto& clock = crosspad::RenderClock::main();
+            clock.passBegins(audioNowNs(), config_.frameCount, config_.sampleRate);
+            timedProcess();
+            clock.passEnds();
         }
 
         next += frameDuration;
@@ -275,6 +354,9 @@ void PcAudioModule::audioThreadFunc() {
         // catches up by producing the next block right away.
         std::this_thread::sleep_until(next);
     }
+#ifdef _WIN32
+    timeEndPeriod(1);
+#endif
 }
 
 } // namespace crosspad_pc

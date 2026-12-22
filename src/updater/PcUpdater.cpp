@@ -11,6 +11,7 @@
 
 #include "updater/PcUpdater.hpp"
 #include "crosspad_pc_version.h"
+#include "pc_stubs/PcExePath.hpp"
 
 #include <crosspad/fw/Semver.hpp>
 #include <crosspad/net/IHttpClient.hpp>
@@ -231,6 +232,7 @@ std::vector<ReleaseInfo> PcUpdater::listReleases()
 
 #include <Windows.h>
 #include <winhttp.h>
+#include "runtime/Coprocess.hpp"
 
 #include <fstream>
 #include <filesystem>
@@ -294,17 +296,12 @@ static std::string getTempUpdateDir()
 
 /* ── Static helpers ──────────────────────────────────────────────────── */
 
-std::string PcUpdater::getCurrentExePath()
-{
-    wchar_t path[MAX_PATH];
-    GetModuleFileNameW(nullptr, path, MAX_PATH);
-    return to_utf8(path);
-}
-
 std::string PcUpdater::getCacheDir()
 {
-    fs::path exeDir = fs::path(getCurrentExePath()).parent_path();
-    return (exeDir / "versions").string();
+    fs::path exeDir = fs::path(pc_exe_path()).parent_path();
+    // An install under Program Files cannot be written beside: the user's own.
+    const char* local = std::getenv("LOCALAPPDATA");
+    return ((local && *local ? fs::path(local) / "CrossPad" : exeDir) / "versions").string();
 }
 
 bool PcUpdater::isCached(const std::string& version) const
@@ -470,9 +467,20 @@ static bool downloadExtractAndCache(const ReleaseInfo& release,
     // Extract
     if (progressCb) progressCb(UpdateState::Extracting, 0, "Extracting...");
     fs::create_directories(extractDir);
-    std::string cmd = "powershell -NoProfile -Command \"Expand-Archive -Path '"
-        + zipPath + "' -DestinationPath '" + extractDir + "' -Force\"";
-    if (system(cmd.c_str()) != 0) {
+    // In a PowerShell '...' string an apostrophe (O'Brien) is written twice.
+    auto quoted = [](std::string s) {
+        for (size_t at = 0; (at = s.find('\'', at)) != std::string::npos; at += 2) s.insert(at, 1, '\'');
+        return "'" + s + "'";
+    };
+    auto unpack = pc_apps::Coprocess::start({"powershell", "-NoProfile", "-Command",
+        "$ErrorActionPreference = 'Stop'; Expand-Archive -LiteralPath " + quoted(zipPath) +
+        " -DestinationPath " + quoted(extractDir) + " -Force"}, tempDir, {});
+    if (unpack) {
+        unpack->closeInput();
+        char out[512];
+        while (unpack->read(out, sizeof out)) {}
+    }
+    if (!unpack || unpack->wait() != 0) {
         if (progressCb) progressCb(UpdateState::Error, 0, "Extraction failed");
         return false;
     }
@@ -577,6 +585,7 @@ static void writeBatchScript(std::ofstream& bat, const std::string& sourceExe,
                               const std::string& tempDir, DWORD pid)
 {
     bat << "@echo off\r\n";
+    bat << "chcp 65001 >nul\r\n";   // the paths below are UTF-8, a user's name in them
     bat << "echo Updating CrossPad...\r\n";
 
     // Wait for the process to exit by PID (up to 30 seconds)
@@ -628,7 +637,7 @@ static void writeBatchScript(std::ofstream& bat, const std::string& sourceExe,
 
 std::string PcUpdater::prepareInstall()
 {
-    std::string exePath = getCurrentExePath();
+    std::string exePath = pc_exe_path();
     std::string exeDir = fs::path(exePath).parent_path().string();
     std::string batPath = tempDir_ + "\\update.bat";
 
@@ -650,7 +659,7 @@ std::string PcUpdater::prepareInstallFromCache(const std::string& version)
         return "";
     }
 
-    std::string exePath = getCurrentExePath();
+    std::string exePath = pc_exe_path();
     std::string exeDir = fs::path(exePath).parent_path().string();
     std::string tempDir = getTempUpdateDir();
     fs::create_directories(tempDir);
@@ -677,7 +686,7 @@ static void cacheCurrentExe()
 
     if (fs::exists(cachedExe)) return; // already cached
 
-    std::string curExe = PcUpdater::getCurrentExePath();
+    std::string curExe = pc_exe_path();
     std::error_code ec;
     fs::copy_file(curExe, cachedExe, fs::copy_options::none, ec);
     if (!ec) {
@@ -697,8 +706,12 @@ static void launchBatAndExit(const std::string& batPath)
     PROCESS_INFORMATION pi = {};
     std::wstring cmdLine = L"cmd.exe /c \"" + wBatPath + L"\"";
 
-    BOOL ok = CreateProcessW(nullptr, cmdLine.data(), nullptr, nullptr,
-        FALSE, CREATE_NEW_CONSOLE, nullptr, nullptr, &si, &pi);
+    // cmd by its full path, and in its own folder: the script's tasklist, find
+    // and timeout are looked for in the current one first.
+    const std::wstring cmdExe = pc_find_program(L"cmd");
+    const std::wstring cwd = cmdExe.substr(0, cmdExe.find_last_of(L'\\'));
+    BOOL ok = CreateProcessW(cmdExe.c_str(), cmdLine.data(), nullptr, nullptr,
+        FALSE, CREATE_NEW_CONSOLE, nullptr, cwd.c_str(), &si, &pi);
     if (ok) {
         CloseHandle(pi.hThread);
         CloseHandle(pi.hProcess);
@@ -708,10 +721,7 @@ static void launchBatAndExit(const std::string& batPath)
         printf("[Updater] ERROR: Failed to launch script (error %lu)\n", GetLastError());
         return;
     }
-    // What the OS does not clean up first; then _exit(), which works from any
-    // thread and skips CRT cleanup
-    crosspad_app_shutdown();
-    _exit(0);
+    crosspad_app_quit();
 }
 
 void PcUpdater::installAndRestart()
@@ -750,6 +760,7 @@ std::string PcUpdater::getCachedMetadataJson(const std::string& version)
 
 #elif defined(__linux__) // ── Linux implementation (AppImage) ────────── */
 
+#include <cerrno>
 #include <chrono>
 #include <climits>
 #include <filesystem>
@@ -768,13 +779,14 @@ static std::string getTempUpdateDir()
     return "/tmp/crosspad_update";
 }
 
-std::string PcUpdater::getCurrentExePath()
+/* The file an update replaces: the AppImage itself (the program inside it runs
+ * from a read-only mount), else the binary. Empty when it cannot be written, as
+ * an installed .deb's: that one is updated through the package. */
+static std::string updateTarget()
 {
-    char buf[PATH_MAX];
-    ssize_t len = readlink("/proc/self/exe", buf, sizeof(buf) - 1);
-    if (len < 0) return "";
-    buf[len] = '\0';
-    return std::string(buf);
+    const char* appImage = getenv("APPIMAGE");
+    const std::string path = appImage ? appImage : pc_exe_path();
+    return access(path.c_str(), W_OK) == 0 || errno == ETXTBSY ? path : std::string();
 }
 
 std::string PcUpdater::getCacheDir()
@@ -940,9 +952,8 @@ bool PcUpdater::downloadAndCache(const ReleaseInfo& release, UpdateProgressCallb
 
 std::string PcUpdater::prepareInstall()
 {
-    if (extractDir_.empty()) return "";
-
-    std::string exePath = getCurrentExePath();
+    std::string exePath = updateTarget();
+    if (extractDir_.empty() || exePath.empty()) return "";
     std::string tempDir = getTempUpdateDir();
     fs::create_directories(tempDir);
     std::string scriptPath = tempDir + "/update.sh";
@@ -975,7 +986,8 @@ std::string PcUpdater::prepareInstallFromCache(const std::string& version)
         return "";
     }
 
-    std::string exePath = getCurrentExePath();
+    std::string exePath = updateTarget();
+    if (exePath.empty()) return "";
     std::string tempDir = getTempUpdateDir();
     fs::create_directories(tempDir);
     std::string scriptPath = tempDir + "/update.sh";
@@ -1011,7 +1023,7 @@ static void cacheCurrentExe()
 
     if (fs::exists(cachedPath)) return;
 
-    std::string curExe = PcUpdater::getCurrentExePath();
+    std::string curExe = updateTarget();
     std::error_code ec;
     fs::copy_file(curExe, cachedPath, fs::copy_options::none, ec);
     if (!ec) {
@@ -1036,8 +1048,7 @@ static void launchScriptAndExit(const std::string& scriptPath)
     }
     printf("[Updater] Update script launched (PID %d), exiting...\n", pid);
     fflush(stdout);
-    crosspad_app_shutdown();
-    _exit(0);
+    crosspad_app_quit();
 }
 
 void PcUpdater::installAndRestart()
@@ -1088,7 +1099,6 @@ bool PcUpdater::downloadAndCache(const ReleaseInfo&, UpdateProgressCallback cb)
     return false;
 }
 
-std::string PcUpdater::getCurrentExePath() { return ""; }
 std::string PcUpdater::getCacheDir() { return ""; }
 bool PcUpdater::isCached(const std::string&) const { return false; }
 std::vector<std::string> PcUpdater::getCachedVersions() const { return {}; }

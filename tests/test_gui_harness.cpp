@@ -1,7 +1,7 @@
 /**
  * @file    test_gui_harness.cpp
  * @brief   GUI integration tests — launches the full simulator and interacts
- *          via the TCP remote control protocol (localhost:19840).
+ *          via the TCP remote control protocol (CROSSPAD_REMOTE_PORT, 19851 when unset).
  *
  * These tests exercise the LVGL interface end-to-end: launch app, click on
  * launcher icons, navigate settings, verify screenshot changes, pad input
@@ -19,6 +19,7 @@
 #include <catch2/catch_session.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <filesystem>
 #include <string>
 #include <vector>
 #include <thread>
@@ -27,6 +28,8 @@
 #include <cstdlib>
 #include <cstring>
 #include <atomic>
+
+#include "../src/stm32_emu/front/FrontGeometry.hpp"
 
 #ifdef _WIN32
 #  ifndef WIN32_LEAN_AND_MEAN
@@ -45,6 +48,7 @@
 #  include <arpa/inet.h>
 #  include <unistd.h>
 #  include <signal.h>
+#  include <sys/wait.h>
 #  ifdef __linux__
 #    include <sys/prctl.h>
 #  endif
@@ -113,7 +117,7 @@ public:
 
         struct sockaddr_in addr = {};
         addr.sin_family = AF_INET;
-        addr.sin_port = htons(19840);
+        addr.sin_port = htons((unsigned short)std::atoi(std::getenv("CROSSPAD_REMOTE_PORT")));
         inet_pton(AF_INET, "127.0.0.1", &addr.sin_addr);
 
         int waited = 0;
@@ -328,6 +332,8 @@ static bool launchSimulator() {
 static void killSimulator() {
     if (s_simPid > 0) {
         kill(s_simPid, SIGTERM);
+        // Until it has gone: the next run would connect to this one.
+        waitpid(s_simPid, nullptr, 0);
         s_simPid = 0;
         printf("[GUI Test] Simulator killed\n");
     }
@@ -347,6 +353,16 @@ int main(int argc, char* argv[]) {
     WSAStartup(MAKEWORD(2, 2), &wsa);
 #endif
 
+    // Its own port, which the simulator started below inherits: 19840 may belong
+    // to a simulator somebody is using.
+    if (!std::getenv("CROSSPAD_REMOTE_PORT")) {
+#ifdef _WIN32
+        _putenv_s("CROSSPAD_REMOTE_PORT", "19851");
+#else
+        setenv("CROSSPAD_REMOTE_PORT", "19851", 1);
+#endif
+    }
+
     // Launch simulator
     if (!launchSimulator()) {
         printf("[GUI Test] Cannot start simulator — is bin/CrossPad.exe built?\n");
@@ -356,7 +372,7 @@ int main(int argc, char* argv[]) {
     // Connect to remote control
     printf("[GUI Test] Waiting for simulator TCP server...\n");
     if (!g_client.connect(15000)) {
-        printf("[GUI Test] Failed to connect to simulator on port 19840\n");
+        printf("[GUI Test] Failed to connect to simulator on port %s\n", std::getenv("CROSSPAD_REMOTE_PORT"));
         killSimulator();
         return 1;
     }
@@ -394,12 +410,10 @@ TEST_CASE("GUI: Screenshot returns valid image data", "[gui]") {
     int width = json_get_int(resp, "width");
     int height = json_get_int(resp, "height");
 
-    // Window = 320x240 LCD + emulator body. Width (490) is the fixed invariant;
-    // body height drifts with layout (660→680→714…), so assert a sane band
-    // instead of an exact pixel count that rots on every cosmetic body tweak.
-    REQUIRE(width == 490);
-    REQUIRE(height >= 600);
-    REQUIRE(height <= 900);
+    // The whole window: the device's front with the controls round it, scaled
+    // down as a whole on a screen without the room for it
+    REQUIRE(width <= emu_front::WIN_W);
+    REQUIRE(std::abs(width * emu_front::WIN_H - height * emu_front::WIN_W) <= emu_front::WIN_H);
 
     std::string format = json_get_string(resp, "format");
     REQUIRE(format == "png");  // RemoteControl now encodes PNG (was BMP)
@@ -407,6 +421,48 @@ TEST_CASE("GUI: Screenshot returns valid image data", "[gui]") {
     // base64 data should be non-empty
     std::string data = json_get_string(resp, "data");
     REQUIRE(data.size() > 1000); // PNG header + pixel data
+}
+
+TEST_CASE("GUI: A screenshot is written to the checkout's folder only", "[gui]") {
+    namespace fs = std::filesystem;
+    const fs::path outside = fs::temp_directory_path() / "crosspad_gui_shot.png";
+    fs::remove(outside);
+    auto ask = [](const fs::path& p) {
+        return g_client.sendCommand("{\"cmd\":\"screenshot\",\"file\":\"" + p.generic_u8string() + "\"}");
+    };
+    auto refused = ask(outside);
+    CHECK(json_get_bool(refused, "ok", true) == false);
+    CHECK(json_get_string(refused, "error").find("data") != std::string::npos);
+    CHECK_FALSE(fs::exists(outside));
+
+#ifdef CROSSPAD_SIM_BIN
+    // crosspad-mcp 12: <checkout>/screenshots/<name>.png, a folder it makes
+    const fs::path folder = fs::path(CROSSPAD_SIM_BIN).parent_path().parent_path() / "screenshots";
+    const bool made = fs::create_directory(folder);
+    const fs::path file = folder / "gui_test_shot.png";
+    auto written = ask(file);
+    CHECK(json_get_bool(written, "ok") == true);
+    CHECK((fs::exists(file) && (int)fs::file_size(file) == json_get_int(written, "size")));
+    fs::remove(file);
+    if (made) fs::remove(folder);
+#endif
+}
+
+TEST_CASE("GUI: The widgets' coordinates say where the panel is", "[gui]") {
+    // Display pixels, the body round the panel included: place = lcd_origin + scale * the panel's.
+    const std::string origin = "\"lcd_origin\":[" + std::to_string(emu_front::LCD_X) + "," +
+                               std::to_string(emu_front::LCD_Y) + "]";
+    for (const char* cmd : {"ui_tree", "enc_group"}) {
+        INFO(cmd);
+        auto resp = g_client.sendCommand(std::string("{\"cmd\":\"") + cmd + "\"}");
+        CHECK(json_get_bool(resp, "ok") == true);
+        CHECK(resp.find(origin) != std::string::npos);
+        CHECK(json_get_double(resp, "scale") == 1.0);
+        CHECK(json_get_int(resp, "count", -1) != 0);
+    }
+    auto shot = g_client.screenshot();
+    CHECK(shot.find("\"lcd_origin\":[") != std::string::npos);
+    CHECK(json_get_double(shot, "scale") > 0.0);
 }
 
 TEST_CASE("GUI: Stats show registered apps", "[gui]") {
@@ -523,7 +579,6 @@ TEST_CASE("GUI: Screenshot changes after pad press", "[gui]") {
 TEST_CASE("GUI: Launch app by clicking its launcher icon", "[gui]") {
     // The launcher shows app icons in the LCD area (320x240, offset in emulator window)
     // Exact positions depend on theme/layout — we click roughly where the first app tile is
-    // LCD area in emulator: x=85..405, y=39..279 (320x240 LCD)
     // First app tile is roughly at LCD center-ish
 
     // Take screenshot before click
@@ -531,8 +586,8 @@ TEST_CASE("GUI: Launch app by clicking its launcher icon", "[gui]") {
     std::string data1 = json_get_string(shot1, "data");
 
     // Click on approximate first app tile position in the launcher grid
-    // Launcher grid typically starts below status bar (~y=70 in LCD, +39 offset = ~109 in window)
-    g_client.click(170, 150);
+    // A point of the grid below the top bar, from the panel's corner
+    g_client.click(emu_front::LCD_X + 85, emu_front::LCD_Y + 92);
     g_client.waitFrames(10); // Give app time to load
 
     // Take screenshot after click

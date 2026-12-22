@@ -4,6 +4,7 @@
 #include "PcKitLoad.hpp"
 
 #include <crosspad/audio/IAudioNode.hpp>
+#include <crosspad/audio/NoteQueue.hpp>
 #include <crosspad/audio/ScopeTap.hpp>
 #include <crosspad/audio/WavLayout.hpp>
 #include <crosspad/kit/IKitManager.hpp>
@@ -19,6 +20,8 @@
 
 #include <crosspad-sampler/ui/sampler_panel.hpp>
 
+#include "freertos/task.h"
+
 #include <atomic>
 #include <chrono>
 #include <cstdio>
@@ -29,7 +32,6 @@
 #include <mutex>
 #include <string>
 #include <sys/stat.h>
-#include <thread>
 #include <vector>
 
 namespace crosspad_pc {
@@ -73,9 +75,12 @@ constexpr uint32_t kPreviewBlocks = crosspad::StreamWindow::kDefaultBlocks;
 
 /* The streaming pass runs once a millisecond, the board's audio_bg rate --
  * what kPreviewPrimeMaxPasses and the ring's lookahead are sized for. */
-constexpr auto     kIoPeriod        = std::chrono::milliseconds(1);
+constexpr uint32_t kIoPeriodMs      = 1;
+/* With nothing sounding: a note plays its resident head, 93 ms and more,
+ * before it needs the first pass. */
+constexpr uint32_t kIoRestPeriodMs  = 10;
 /* How often a sample the last kit no longer names is looked at again. */
-constexpr uint32_t kRetirePollPasses = 50;
+constexpr uint32_t kRetirePollMs    = 50;
 
 /* Bounds on a teardown's waits: the fades, one render call in flight, a
  * streaming pass to leave. Each is a wait for another thread, never a spin. */
@@ -123,9 +128,10 @@ private:
  * (one producer, the render; one consumer, the streaming thread) and are
  * handed on from there -- the board's render records, its pad_anim paints. */
 struct VoiceReport {
+    enum Kind : uint8_t { End, Start, Struck };
     uint8_t pad;
-    uint8_t layer;
-    bool    on;
+    uint8_t layer;   ///< Struck: the note's key
+    Kind    kind;
 };
 
 class VoiceReports {
@@ -181,7 +187,19 @@ public:
 
     void mix(float* out, uint32_t frames) override {
         const uint32_t t0 = now_us();
-        if (active.load(std::memory_order_acquire)) engine.mix(out, frames);
+        const bool sounds = active.load(std::memory_order_acquire);
+        notes.render(crosspad::RenderClock::main().blockAt(), frames,
+            [&](uint32_t from, uint32_t n) {
+                within.store(from, std::memory_order_relaxed);
+                if (sounds) engine.mix(out + static_cast<size_t>(from) * 2, n);
+                within.store(from + n, std::memory_order_relaxed);
+            },
+            [&](const crosspad::NoteEvent& e) {
+                if (!sounds) return;
+                play(e);
+                if (e.op != Off && e.op != Stop) reports.push({e.pad, e.key, VoiceReport::Struck});
+            });
+        within.store(0, std::memory_order_relaxed);
         if (engine.previewState() != 0) engine.mixPreview(out, frames);
         const uint32_t dt = now_us() - t0;
 
@@ -212,7 +230,35 @@ public:
         if (n) scope.write(mono, n);
     }
 
+    enum Op : uint8_t { On, Fire, Off, Stop };
+
+    /// The note at its frame; at once when the queue is full.
+    void give(Op op, uint8_t pad, uint8_t velocity, int8_t transpose, uint8_t key, uint8_t touch = 0) {
+        if (!active.load(std::memory_order_acquire)) return;
+        crosspad::NoteEvent e;
+        e.at = crosspad::NoteTime::frame();
+        e.op = op;
+        e.note = touch;
+        e.velocity = velocity;
+        e.pad = pad;
+        e.key = key;
+        e.transpose = transpose;
+        if (!notes.push(e, pad)) play(e);
+    }
+
+    void play(const crosspad::NoteEvent& e) {
+        switch (e.op) {
+        case Fire: if (engine.fire(e.note, e.pad, e.velocity, e.transpose, e.key)) break; [[fallthrough]];
+        case On:   engine.noteOn(e.pad, e.velocity, e.transpose, e.key); break;
+        case Off:  engine.noteOff(e.pad, e.key); break;
+        case Stop: engine.stopPad(e.pad); break;
+        }
+    }
+
     SamplerEngine engine;
+    crosspad::NoteQueue notes;
+    VoiceReports reports;
+    std::atomic<uint32_t> within{0};   ///< render: frames of this block the engine has mixed
     crosspad::ScopeTap scope;
     std::atomic<bool> active{false};
     std::atomic<uint32_t> rate{0};
@@ -233,7 +279,6 @@ struct State {
     SampleStore       store;
     SamplerKit        kit;
     SamplerEngine::Params params;
-    VoiceReports      reports;
 
     /* Every loader-side change to the store, the pool and the kit: the kit
      * loader's worker, the pad editor, a release. Recursive: a swap that
@@ -245,7 +290,6 @@ struct State {
     std::atomic<int> kitId{-1};
     int takeFailed = -1;    ///< the kit manager's id of a kit no sample of which could be read
 
-    std::thread io;
     bool started = false;
 };
 
@@ -332,6 +376,16 @@ void release_engine() {
     s.kitId.store(-1, std::memory_order_release);
 }
 
+/// A kit's parameters: every voice the engine has. The defaults are what the
+/// board's processor and card can carry.
+SamplerEngine::Params pc_params() {
+    SamplerEngine::Params p;
+    p.maxVoices = SamplerEngine::kMaxSounding;
+    p.maxStreamingVoices = SamplerEngine::kMaxSounding;
+    p.streamBlocks = kStreamBlocks;
+    return p;
+}
+
 /* Room for an audition with no kit, or beside one that streams nothing. */
 void reserve_rings() {
     State& s = st();
@@ -346,8 +400,7 @@ bool take_kit_now(const TakeSpec& spec) {
     State& s = st();
     release_engine();
 
-    s.params = SamplerEngine::Params{};
-    s.params.streamBlocks = kStreamBlocks;
+    s.params = pc_params();
     s.node.engine.setParams(s.params);
 
     const uint32_t headBytes = plan_heads(spec.kitPath, spec.pads, spec.layers);
@@ -418,9 +471,9 @@ void swap_pad(const TakePadSpec& ps, uint8_t p, const TakeSpec* plan) {
     KitPad next;
     build_pad(ps.kitPath, ps.pad, ps.layers, p, s.headBytes, next);
     const KitPad old = s.kit.pad[p];
-    /* One copy: a note reading the pad meanwhile plays a sample of either
-     * kit, both loaded, and no old one goes back while a voice reads it. */
-    s.kit.pad[p] = next;
+    /* A note meanwhile plays the pad of either kit: both are loaded, and no
+     * old sample goes back while a voice reads it. */
+    s.node.engine.replacePad(s.kit, p, next, [] { vTaskDelay(1); });
 
     for (uint8_t i = 0; i < next.layerCount; ++i) {
         if (next.layers[i].slot < SampleStore::kMaxSlots) s.retired &= ~(1ull << next.layers[i].slot);
@@ -455,16 +508,20 @@ KitInfo* current_sampler_kit() {
 
 // ── Callbacks and the streaming thread ──────────────────────────────────
 
-void on_voice_start(uint8_t pad, uint8_t layer, void*) { st().reports.push({pad, layer, true}); }
-void on_voice_end(uint8_t pad, uint8_t layer, void*)   { st().reports.push({pad, layer, false}); }
+void on_voice_start(uint8_t pad, uint8_t layer, void*) { st().node.reports.push({pad, layer, VoiceReport::Start}); }
+void on_voice_end(uint8_t pad, uint8_t layer, void*)   { st().node.reports.push({pad, layer, VoiceReport::End}); }
 
 /* A Loop pad launches on the metronome's bar line: the sequencer's clock in
  * samples, a mixer channel added after this one, so in the render it still
- * stands where the block this engine mixes starts. */
+ * stands where the block this engine mixes starts; the engine asks at every
+ * note in it. */
 bool bar_clock(void*, uint32_t& framesToBar) {
     const crosspad::MetronomeNode& m = getMetronome();
     if (!m.running()) return false;
+    const uint32_t within = st().node.within.load(std::memory_order_relaxed);
     framesToBar = m.framesToBar();
+    if (framesToBar < within) framesToBar += m.barSamples();
+    framesToBar -= within;
     return true;
 }
 
@@ -476,23 +533,25 @@ void loop_led(uint8_t pad, uint8_t key) {
         pad, ls == SamplerEngine::LoopState::Queued || ls == SamplerEngine::LoopState::Muted);
 }
 
-void io_loop() {
+void io_loop(void*) {
     State& s = st();
-    uint32_t passes = 0;
-    for (;;) {
+    for (uint32_t sinceRetire = 0;;) {
         if (s.node.active.load(std::memory_order_acquire) || s.node.engine.previewBusy()) {
             s.node.engine.serviceIo();
         }
-        s.reports.drain([](const VoiceReport& r) {
+        s.node.reports.drain([](const VoiceReport& r) {
+            if (r.kind == VoiceReport::Struck) return loop_led(r.pad, r.layer);
             crosspad::getPadLedController().notifyNoteDimmed(r.pad, false);
-            if (r.on) crosspad_sampler::sampler_on_engine_note_on(r.pad, r.layer);
+            if (r.kind == VoiceReport::Start) crosspad_sampler::sampler_on_engine_note_on(r.pad, r.layer);
             else      crosspad_sampler::sampler_on_engine_note_off(r.pad, r.layer);
         });
-        if (++passes % kRetirePollPasses == 0) {
+        const uint32_t period = s.node.engine.voicesActive() || s.node.engine.previewBusy() ? kIoPeriodMs : kIoRestPeriodMs;
+        if ((sinceRetire += period) >= kRetirePollMs) {
+            sinceRetire = 0;
             std::unique_lock<std::recursive_mutex> lk(s.loader, std::try_to_lock);
             if (lk.owns_lock() && s.retired) settle_retired();
         }
-        std::this_thread::sleep_for(kIoPeriod);
+        vTaskDelay(pdMS_TO_TICKS(period));
     }
 }
 
@@ -513,7 +572,7 @@ void ensure_started() {
     if (!s.pool.configure(c)) std::printf("[sampler] block pool refused its configuration\n");
 
     s.store.bind(&s.source, &heap_alloc, &heap_free, nullptr);
-    s.params.streamBlocks = kStreamBlocks;
+    s.params = pc_params();
     s.node.engine.setParams(s.params);
     s.node.engine.bind(&s.pool, &s.store);
     s.node.engine.setNoteCallbacks(&on_voice_start, &on_voice_end, nullptr);
@@ -522,8 +581,7 @@ void ensure_started() {
     s.node.engine.setPreviewSource(&s.previewSource);
     s.pool.reserve(kPreviewBlocks);
 
-    s.io = std::thread(io_loop);
-    s.io.detach();
+    xTaskCreate(io_loop, "smp_io", 0, nullptr, 1, nullptr);
 }
 
 bool holds_current(uint8_t pad) {
@@ -597,14 +655,11 @@ bool native_sampler_pad_ready(uint8_t pad) {
 }
 
 void native_sampler_note_on(uint8_t pad, uint8_t velocity, int8_t transpose, uint8_t key) {
-    if (!native_sampler_active()) return;
-    st().node.engine.noteOn(pad, velocity, transpose, key);
-    if (pad < SamplerKit::kPads) loop_led(pad, key);
+    if (pad < SamplerKit::kPads) st().node.give(NativeSamplerNode::On, pad, velocity, transpose, key);
 }
 
 void native_sampler_note_off(uint8_t pad, uint8_t key) {
-    if (!native_sampler_active()) return;
-    st().node.engine.noteOff(pad, key);
+    st().node.give(NativeSamplerNode::Off, pad, 0, 0, key);
 }
 
 bool native_sampler_arm(uint8_t touch, uint8_t pad, int8_t transpose, uint8_t key) {
@@ -613,10 +668,7 @@ bool native_sampler_arm(uint8_t touch, uint8_t pad, int8_t transpose, uint8_t ke
 }
 
 void native_sampler_play(uint8_t touch, uint8_t pad, uint8_t velocity, int8_t transpose, uint8_t key) {
-    if (!native_sampler_active()) return;
-    SamplerEngine& e = st().node.engine;
-    if (!e.fire(touch, pad, velocity, transpose, key)) e.noteOn(pad, velocity, transpose, key);
-    if (pad < SamplerKit::kPads) loop_led(pad, key);
+    if (pad < SamplerKit::kPads) st().node.give(NativeSamplerNode::Fire, pad, velocity, transpose, key, touch);
 }
 
 void native_sampler_disarm(uint8_t touch) {
@@ -650,8 +702,7 @@ bool native_sampler_set_pad_pitch(uint8_t pad, int semitones) {
 }
 
 void native_sampler_stop_pad(uint8_t pad) {
-    if (!native_sampler_active() || pad >= SamplerKit::kPads) return;
-    st().node.engine.stopPad(pad);
+    if (pad < SamplerKit::kPads) st().node.give(NativeSamplerNode::Stop, pad, 0, 0, 0);
 }
 
 bool native_sampler_sync_pad_mode(uint8_t pad) {
@@ -731,6 +782,11 @@ bool native_sampler_waveform(const char* path, int16_t* out, uint32_t count, uin
     return true;
 }
 
+WaveColumnsState native_sampler_waveform_columns(const char* path, uint32_t start, uint32_t end,
+                                                 uint32_t cols, int16_t* lo, int16_t* hi) {
+    return wave_columns_of_file(native_sampler_fs_path(path), start, end, cols, lo, hi);
+}
+
 bool native_sampler_preview(const char* path, uint32_t start, uint32_t end, int volume, int pan) {
     ensure_started();
     SamplerEngine& e = st().node.engine;
@@ -755,6 +811,8 @@ uint32_t native_sampler_scope_snapshot(float* out, uint32_t maxSamples, uint32_t
     if (sampleRate) *sampleRate = scope.sampleRate();
     return scope.snapshot(out, maxSamples);
 }
+
+uint32_t native_sampler_voices() { return st().node.engine.voicesActive(); }
 
 NativeSamplerStats native_sampler_stats() {
     State& s = st();

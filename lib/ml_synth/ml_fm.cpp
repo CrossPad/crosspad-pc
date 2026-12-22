@@ -31,6 +31,7 @@
  * @see https://youtu.be/rGTw05GKwvU
  */
 
+#include <atomic>
 #include "ml_compat.h"
 
 #include "ml_utils.h"
@@ -89,7 +90,7 @@ float millis()
 
 #define MIDI_CH_CNT 16
 
-#define FM_VOICE_CNT    6
+#define FM_VOICE_CNT    32   // 6 on the ESP32 it was written for
 
 /* Replaced original #define fabs/fmax macros with proper std:: calls.
  * The original macros lacked parentheses and conflicted with <cmath>. */
@@ -601,9 +602,19 @@ float FmSynth_GetModulationPitchMultiplier(void)
     return modulationDepth * modulationPitch * (SineNorm((modSpeed * ((float)milliCnt) / 1000.0f)));
 }
 
+static std::atomic<int> soundingCount{0};
+
+int FmSynth_SoundingVoices()
+{
+    return soundingCount.load(std::memory_order_relaxed);
+}
+
 void FmSynth_Process(const float * /*in*/, float *out, int bufLen)
 {
-    milliCnt += (uint32_t)((bufLen * 1000) / sample_rate);
+    static float milliRest = 0.0f;   /* of the short buffers between two notes */
+    milliRest += (bufLen * 1000) / sample_rate;
+    milliCnt += (uint32_t)milliRest;
+    milliRest -= (uint32_t)milliRest;
 
     float pitchVar = pitchBendValue + FmSynth_GetModulationPitchMultiplier();
     pitchMultiplier = std::pow(2.0f, pitchVar / 12.0f);
@@ -625,6 +636,12 @@ void FmSynth_Process(const float * /*in*/, float *out, int bufLen)
             }
         }
         anySounding = anySounding || sounding[j];
+    }
+
+    {
+        int count = 0;
+        for (int j = 0; j < FM_VOICE_CNT; j++) count += sounding[j] ? 1 : 0;
+        soundingCount.store(count, std::memory_order_relaxed);
     }
 
     if (!anySounding)

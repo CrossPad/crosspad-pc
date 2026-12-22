@@ -18,11 +18,6 @@
 #include <filesystem>
 #include <mutex>
 
-#ifdef USE_FREERTOS
-#include "FreeRTOS.h"
-#include "portable.h"
-#endif
-
 #include "lvgl.h"
 
 #ifndef CROSSPAD_CORE_REV
@@ -36,10 +31,10 @@
 #endif
 #include "src/misc/lv_timer_private.h"
 
-#include <ArduinoJson.h>
 
 // crosspad-core interfaces (BEFORE Windows.h to avoid ERROR macro conflict)
 #include "crosspad/platform/CrosspadPlatformInit.hpp"
+#include "JsonFile.hpp"
 #include "pc_stubs/GuiThread.hpp"
 #include "crosspad_app.hpp"
 #include "crosspad/platform/PlatformServices.hpp"
@@ -68,12 +63,19 @@
 
 // PC platform API
 #include "pc_stubs/pc_platform.h"
+#ifndef __EMSCRIPTEN__
+#include "pc_stubs/PcPower.hpp"
+#include "pc_stubs/PcHostStats.hpp"
+#include "pc_stubs/PcExePath.hpp"
+#endif
 
 // crosspad-gui interfaces
 #include "crosspad-gui/platform/IGuiPlatform.h"
 #include "hal/hal.h"
 
-#include "pc_stubs/FreeRtosEventBus.hpp"
+#include "pc_stubs/PcEventBus.hpp"
+#include "twin/Lockstep.hpp"
+#include "crosspad-gui/twin/app_feed.h"
 
 using namespace crosspad;
 
@@ -81,12 +83,6 @@ using namespace crosspad;
 // The simulator's settings and status, handed to crosspad_platform_init()
 // =============================================================================
 
-#ifdef __EMSCRIPTEN__
-/* The board a browser twin follows, as it reports itself (src/wasm/wasm_bridge.cpp). */
-extern "C" bool wasm_twin_heap(uint8_t* ramPct, uint8_t* psramPct);
-extern "C" bool wasm_twin_audio_route(crosspad_gui::AudioRouteState* out);
-extern "C" bool wasm_twin_stm_config(void);
-#endif
 CrosspadSettings* settings = nullptr;
 CrosspadStatus status;
 
@@ -97,6 +93,37 @@ std::string pc_platform_get_sdcard_path();
 // =============================================================================
 // PcClock — IClock via std::chrono
 // =============================================================================
+
+std::string pc_platform_find_assets()
+{
+    namespace fs = std::filesystem;
+    fs::path exeDir;
+#ifndef __EMSCRIPTEN__
+    const std::string exe = pc_exe_path();
+    if (!exe.empty()) exeDir = fs::u8path(exe).parent_path();
+#endif
+
+    std::vector<fs::path> candidates;
+    if (!exeDir.empty()) {
+        candidates = {
+            exeDir / "assets",                                   // bin/, the Windows packages
+            exeDir / ".." / "Resources" / "assets",              // CrossPad.app
+            exeDir / ".." / "share" / "crosspad" / "assets",     // .deb, AppImage
+            exeDir / ".." / "lib" / "crosspad-gui" / "assets",   // a binary in a bare checkout
+        };
+    }
+    if (const char* env = std::getenv("CROSSPAD_ASSETS")) candidates.emplace_back(env);
+    std::error_code ec;
+    candidates.push_back(fs::current_path(ec) / "lib" / "crosspad-gui" / "assets");
+
+    for (const fs::path& candidate : candidates) {
+        if (!fs::is_directory(candidate, ec)) continue;
+        std::string dir = fs::canonical(candidate, ec).string();
+        for (char& c : dir) { if (c == '\\') c = '/'; }
+        return dir + "/";
+    }
+    return {};
+}
 
 namespace {
 
@@ -114,7 +141,7 @@ private:
 };
 
 // =============================================================================
-// PcLedStrip — ILedStrip no-op stub (16 virtual LEDs)
+// PcLedStrip — 16 virtual LEDs, lit from any task and read by the window
 // =============================================================================
 
 class PcLedStrip : public ILedStrip {
@@ -126,14 +153,18 @@ public:
     }
 
     void refresh() override {}
+    void lock() override { mutex_.lock(); }
+    void unlock() override { mutex_.unlock(); }
 
     uint16_t getPixelCount() const override { return PIXEL_COUNT; }
 
-    RgbColor getPixelColor(uint16_t idx) const {
+    RgbColor getPixelColor(uint16_t idx) {
+        std::lock_guard<std::recursive_mutex> guard(mutex_);
         return (idx < PIXEL_COUNT) ? pixels_[idx] : RgbColor(0, 0, 0);
     }
 
 private:
+    std::recursive_mutex mutex_;
     static constexpr uint16_t PIXEL_COUNT = 16;
     RgbColor pixels_[PIXEL_COUNT]{};
 };
@@ -157,44 +188,45 @@ public:
         return true;
     }
 
-    void saveBool(const char* ns, const char* key, bool value) override {
-        store_[makeKey(ns, key)] = value ? 1 : 0;
-        flush();
-    }
+    void saveBool(const char* ns, const char* key, bool value) override { save(ns, key, value); }
 
-    void saveU8(const char* ns, const char* key, uint8_t value) override {
-        store_[makeKey(ns, key)] = value;
-        flush();
-    }
+    void saveU8(const char* ns, const char* key, uint8_t value) override { save(ns, key, value); }
 
-    void saveI32(const char* ns, const char* key, int32_t value) override {
-        store_[makeKey(ns, key)] = value;
-        flush();
-    }
+    void saveI32(const char* ns, const char* key, int32_t value) override { save(ns, key, value); }
 
     bool readBool(const char* ns, const char* key, bool defaultVal) override {
-        auto it = store_.find(makeKey(ns, key));
-        return it != store_.end() ? (it->second != 0) : defaultVal;
+        return read(ns, key, defaultVal) != 0;
     }
 
     uint8_t readU8(const char* ns, const char* key, uint8_t defaultVal) override {
-        auto it = store_.find(makeKey(ns, key));
-        return it != store_.end() ? static_cast<uint8_t>(it->second) : defaultVal;
+        return static_cast<uint8_t>(read(ns, key, defaultVal));
     }
 
     int32_t readI32(const char* ns, const char* key, int32_t defaultVal) override {
-        auto it = store_.find(makeKey(ns, key));
-        return it != store_.end() ? it->second : defaultVal;
+        return read(ns, key, defaultVal);
     }
 
     void eraseAll() override {
+        std::lock_guard<std::mutex> lock(mutex_);
         store_.clear();
-        flush();
+        changed();
+    }
+
+    /// Any thread.
+    void flush() {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (!dirty_) return;
+        dirty_ = false;
+        JsonDocument doc;
+        for (const auto& [key, value] : store_) doc[key] = value;
+        writeJsonFile(filePath_, doc);
     }
 
     const std::string& getProfileDir() const { return profileDir_; }
 
 private:
+    std::mutex mutex_;   ///< the store and dirty_: workers save too
+    bool dirty_ = false;
     std::map<std::string, int32_t> store_;
     std::string profileDir_;
     std::string filePath_;
@@ -222,18 +254,26 @@ private:
         printf("[KVStore] Loaded %zu keys from %s\n", store_.size(), filePath_.c_str());
     }
 
-    void flush() {
-        JsonDocument doc;
-        for (auto it = store_.begin(); it != store_.end(); ++it) {
-            doc[it->first] = it->second;
-        }
+    void save(const char* ns, const char* key, int32_t value) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        const auto [it, isNew] = store_.try_emplace(makeKey(ns, key), value);
+        if (!isNew && it->second == value) return;
+        it->second = value;
+        changed();
+    }
 
-        std::ofstream f(filePath_);
-        if (!f.is_open()) {
-            printf("[KVStore] Failed to write %s\n", filePath_.c_str());
-            return;
-        }
-        serializeJsonPretty(doc, f);
+    int32_t read(const char* ns, const char* key, int32_t defaultVal) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        const auto it = store_.find(makeKey(ns, key));
+        return it != store_.end() ? it->second : defaultVal;
+    }
+
+    /// All the settings are saved one after another: one write for them, in
+    /// the UI's next pass.
+    void changed() {
+        if (dirty_) return;
+        dirty_ = true;
+        pc_gui::post([this] { flush(); });
     }
 };
 
@@ -241,52 +281,97 @@ private:
 // PcGuiPlatform — IGuiPlatform for desktop
 // =============================================================================
 
+static PcMeters s_meters;
+
 class PcGuiPlatform : public crosspad_gui::IGuiPlatform {
 public:
     PcGuiPlatform() : start_(std::chrono::steady_clock::now()) {
         initAssetPath();
     }
 
-#ifdef __EMSCRIPTEN__
-    /* The board's platform, as TWIN_STATE reports it: the apps show the rows
-     * and states the board would. The twin never drives them. */
-    bool usbAudioSupported() override { return true; }
-    bool usbTransferSupported() override { return true; }
-    bool audioRouteSupported() override { return true; }
-    bool getAudioRoute(crosspad_gui::AudioRouteState& out) override { return wasm_twin_audio_route(&out); }
-    bool hasStmConfigWrite() override { return wasm_twin_stm_config(); }
-#endif
+    /* While a CrossPad is followed, its platform as TWIN_STATE reports it: the
+     * apps show the rows and states it would. The twin never drives them. */
+    bool usbAudioSupported() override { return twin::realBoard(); }
+    bool usbTransferSupported() override { return twin::realBoard(); }
+    bool audioRouteSupported() override { return twin::realBoard(); }
+    bool getAudioRoute(crosspad_gui::AudioRouteState& out) override { return twin::audioRoute(&out); }
+    bool hasStmConfigWrite() override { return twin::stmConfig(); }
     crosspad_gui::HeapStats getHeapStats() override {
-#ifdef __EMSCRIPTEN__
-        uint8_t r = 0, p = 0;
-        if (wasm_twin_heap(&r, &p)) return {100u - r, 100u, 100u - p, 100u};
-#endif
-#ifdef USE_FREERTOS
-        uint32_t total = configTOTAL_HEAP_SIZE;
-        uint32_t free  = (uint32_t)xPortGetFreeHeapSize();
-        return {free, total, 0, 0};
+        uint8_t r = 0, p = 0;   // the board's, while following one
+        if (twin::heap(&r, &p)) return {100u - r, 100u, 100u - p, 100u};
+        lv_mem_monitor_t ui;
+        lv_mem_monitor(&ui);
+#ifndef __EMSCRIPTEN__
+        const PcHostStats h = pc_host_stats();
+        return {(size_t)h.ramFree, (size_t)h.ramTotal, ui.free_size, ui.total_size};
 #else
-        return {32 * 1024 * 1024, 32 * 1024 * 1024, 0, 0};
+        return {ui.free_size, ui.total_size, ui.free_size, ui.total_size};
 #endif
     }
+
+#ifndef __EMSCRIPTEN__
+    crosspad_gui::PowerSource getPowerSource() override {
+        if (crosspad_gui::app_feed::following()) return {};   // the CrossPad's battery
+        const PcPowerReading r = pc_power_source();
+        return {r.noBattery, r.onMains};
+    }
+
+    crosspad_gui::VoiceMeter getVoiceMeter() override {
+        crosspad_gui::VoiceMeter m;
+        // A view has the CrossPad's screen, not its meters: none is better than this computer's.
+        if (!s_meters.voices || crosspad_gui::app_feed::following()) return m;
+        const unsigned n = s_meters.voices();
+        m.active = (uint8_t)(n > 255 ? 255 : n);
+        m.unlimited = true;
+        return m;
+    }
+
+    crosspad_gui::DspLoad getDspLoad() override {
+        crosspad_gui::DspLoad d;
+        unsigned avg = 0, gaps = 0;
+        if (crosspad_gui::app_feed::following() || !s_meters.dspLoad || !s_meters.dspLoad(&avg, &gaps)) return d;
+        d.avgPct = (uint8_t)(avg > 255 ? 255 : avg);
+        d.peakPct = d.avgPct;
+        d.overruns = gaps;
+        d.measured = true;
+        return d;
+    }
+#endif
 
     crosspad_gui::PerfStats getPerfStats() override {
         crosspad_gui::PerfStats ps = {};
 
-        // CPU: LVGL timer idle percentage
-        ps.cpu0_pct = 100 - lv_timer_get_idle();
+        ps.fps = framesPerSecond();
 
-        // FPS: derive from LVGL display refresh timer period
-        lv_timer_t * refr = lv_display_get_refr_timer(NULL);
-        if (refr && refr->period > 0) {
-            ps.fps = 1000 / refr->period;
-        }
+        /* The board's meters, each fed with its counterpart here. PSRAM is
+         * what LVGL allocates from there; here it has a pool of its own. */
+        const crosspad_gui::HeapStats heap = getHeapStats();
+        const auto usedPct = [](size_t free, size_t total) {
+            return total ? (uint32_t)((uint64_t)(total - free) * 100 / total) : 0u;
+        };
+        ps.sram_pct = usedPct(heap.sram_free, heap.sram_total);
+        ps.psram_pct = usedPct(heap.psram_free, heap.psram_total);
+        ps.sram_free_kb = (uint32_t)(heap.sram_free / 1024);
+        if (!sramMinKb_ || ps.sram_free_kb < sramMinKb_) sramMinKb_ = ps.sram_free_kb;
+        ps.sram_min_kb = sramMinKb_;
+        lv_mem_monitor_t ui;
+        lv_mem_monitor(&ui);
+        ps.psram_free_kb = (uint32_t)(ui.free_size / 1024);
+        ps.psram_block_kb = (uint32_t)(ui.free_biggest_size / 1024);
 
-#ifdef USE_FREERTOS
-        uint32_t total = configTOTAL_HEAP_SIZE;
-        uint32_t free  = (uint32_t)xPortGetFreeHeapSize();
-        ps.sram_pct = total ? ((total - free) * 100 / total) : 0;
+#ifndef __EMSCRIPTEN__
+        /* Core 1 is LVGL's on the board, core 0 has the audio and the rest. */
+        const PcHostStats h = pc_host_stats();
+        ps.cpu0_pct = h.restCpuPct;
+        ps.cpu1_pct = h.uiCpuPct;
+#else
+        ps.cpu1_pct = 100 - lv_timer_get_idle();
 #endif
+        unsigned peak = 0, gaps = 0;
+        if (s_meters.dspPeak && s_meters.dspPeak(&peak, &gaps)) {
+            ps.dsp_pct = peak;
+            ps.dsp_overruns = gaps;
+        }
         return ps;
     }
 
@@ -316,6 +401,8 @@ public:
     }
 
     void delayMs(uint32_t ms) override {
+        // The power-off button waits between its tries; here the first one took.
+        if (crosspad_app_quitting()) return;
 #ifdef _MSC_VER
         Sleep(ms);
 #else
@@ -324,94 +411,39 @@ public:
     }
 
     void sendPowerOff() override {
+        if (crosspad_gui::app_feed::following()) return;   // the CrossPad went off, not its view
         printf("[PC] Power off requested (exiting)\n");
-        fflush(stdout);
-        // What the OS does not clean up -- the desktop's default sink, the
-        // pactl null-sinks -- before going, as the window's close does.
-        crosspad_app_shutdown();
-        // _exit() skips CRT cleanup (atexit, thread join, static destructors)
-        // which avoids abort() when detached std::threads are still running.
-        _exit(0);
+        crosspad_app_quit();
     }
 
 private:
     std::chrono::steady_clock::time_point start_;
     std::string assetPrefix_ = "C:/";
+    uint32_t sramMinKb_ = 0;       ///< the lowest free memory seen
+
+    /// Frames drawn a second, since the previous call. A still screen draws none.
+    uint32_t framesPerSecond() {
+        static uint32_t frames = 0;
+        static lv_display_t* counted = nullptr;
+        static uint32_t since = 0, last = 0;
+        lv_display_t* disp = lv_display_get_default();
+        if (disp && disp != counted) {
+            counted = disp;
+            lv_display_add_event_cb(disp, [](lv_event_t*) { ++frames; }, LV_EVENT_RENDER_READY, nullptr);
+            frames = 0;
+            since = lv_tick_get();
+        }
+        const uint32_t ms = lv_tick_elaps(since);
+        if (ms < 200) return last;
+        last = (frames * 1000 + ms / 2) / ms;
+        frames = 0;
+        since = lv_tick_get();
+        return last;
+    }
 
     void initAssetPath() {
-        namespace fs = std::filesystem;
-        fs::path exeDir;
-
-#ifdef _MSC_VER
-        char buf[MAX_PATH];
-        DWORD len = GetModuleFileNameA(NULL, buf, MAX_PATH);
-        if (len > 0 && len < MAX_PATH) {
-            exeDir = fs::path(buf).parent_path();
-        }
-#elif defined(__linux__)
-        char buf[4096];
-        ssize_t len = readlink("/proc/self/exe", buf, sizeof(buf) - 1);
-        if (len > 0) {
-            buf[len] = '\0';
-            exeDir = fs::path(buf).parent_path();
-        }
-#elif defined(__APPLE__)
-        char buf[4096];
-        uint32_t size = sizeof(buf);
-        if (_NSGetExecutablePath(buf, &size) == 0) {
-            exeDir = fs::path(buf).parent_path();
-        }
-#endif
-
-        if (!exeDir.empty()) {
-            // Try exe-relative: exe_dir/assets/ (distribution bundle)
-            {
-                fs::path candidate = exeDir / "assets";
-                std::error_code ec;
-                if (fs::exists(candidate, ec)) {
-                    std::string resolved = fs::canonical(candidate, ec).string();
-                    for (char& c : resolved) { if (c == '\\') c = '/'; }
-                    assetPrefix_ = resolved + "/";
-                    return;
-                }
-            }
-            // Try exe-relative: exe_dir/../lib/crosspad-gui/assets/ (dev layout)
-            {
-                fs::path candidate = exeDir / ".." / "lib" / "crosspad-gui" / "assets";
-                std::error_code ec;
-                if (fs::exists(candidate, ec)) {
-                    std::string resolved = fs::canonical(candidate, ec).string();
-                    for (char& c : resolved) { if (c == '\\') c = '/'; }
-                    assetPrefix_ = resolved + "/";
-                    return;
-                }
-            }
-        }
-
-        // Fallback: CROSSPAD_ASSETS env var
-        const char* envPath = std::getenv("CROSSPAD_ASSETS");
-        if (envPath && fs::exists(envPath)) {
-            std::string p(envPath);
-            for (char& c : p) { if (c == '\\') c = '/'; }
-            if (!p.empty() && p.back() != '/') p += '/';
-            assetPrefix_ = p;
-            return;
-        }
-
-        // Fallback: cwd-relative
-        {
-            std::error_code ec;
-            fs::path candidate = fs::current_path(ec) / "lib" / "crosspad-gui" / "assets";
-            if (fs::exists(candidate, ec)) {
-                std::string resolved = fs::canonical(candidate, ec).string();
-                for (char& c : resolved) { if (c == '\\') c = '/'; }
-                assetPrefix_ = resolved + "/";
-                return;
-            }
-        }
-
-        // Last resort
-        assetPrefix_ = "C:/";
+        const std::string dir = pc_platform_find_assets();
+        assetPrefix_ = dir.empty() ? "C:/" : dir;
     }
 };
 
@@ -421,7 +453,7 @@ private:
 
 static PcClock          s_clock;
 static PcLedStrip       s_ledStrip;
-static FreeRtosEventBus s_eventBus;
+static PcEventBus       s_eventBus;
 static PcKeyValueStore  s_kvStore;
 static PcGuiPlatform    s_guiPlatform;
 
@@ -429,8 +461,7 @@ static PadLedController s_padLedController;
 static PadAnimator      s_padAnimator;
 static PadManager       s_padManager;
 
-// PC-specific: dual audio outputs/inputs (managed by crosspad_app.cpp mixer)
-static IAudioOutput* s_audioOutput2 = nullptr;
+// What IN 1/2 and IN 3/4 hear (audio/AudioDevices.cpp)
 static IAudioInput*  s_audioInputs[2] = { nullptr, nullptr };
 
 static bool s_initialized = false;
@@ -553,6 +584,10 @@ extern "C" void pc_platform_init() {
         Capability::Pads | Capability::Leds | Capability::Encoder |
         Capability::Display | Capability::Persistence);
 
+#ifndef __EMSCRIPTEN__
+    pc_power_start();
+#endif
+
     // Register PC HTTP client (WinHTTP on Windows)
     pc_http_client_init();
 
@@ -562,10 +597,6 @@ extern "C" void pc_platform_init() {
 // =============================================================================
 // PC-specific device management (dual outputs/inputs not in PlatformServices)
 // =============================================================================
-
-void pc_platform_set_audio_output_2(IAudioOutput* audio) {
-    s_audioOutput2 = audio;
-}
 
 void pc_platform_set_audio_input(int index, IAudioInput* input) {
     if (index >= 0 && index < 2) {
@@ -581,6 +612,8 @@ crosspad::IAudioInput* pc_platform_get_audio_input(int index) {
 crosspad::ISynthEngine* pc_platform_get_synth_engine() {
     return crosspad::getPlatformServices().synthEngine;
 }
+
+void pc_platform_flush_settings() { s_kvStore.flush(); }
 
 // Save current settings to ~/.crosspad/preferences.json
 void pc_platform_save_settings() {
@@ -611,7 +644,8 @@ const char* pc_platform_get_profile_dir() {
 
 // Auto-update check setting (PC-only, persisted in preferences.json)
 bool pc_platform_get_auto_check_updates() {
-    return s_kvStore.readBool("cfg_system", "auto_check_upd", true);
+    // A view of a CrossPad (twin/Follow.hpp) is no simulator to look after ...
+    return !crosspad_gui::app_feed::following() && s_kvStore.readBool("cfg_system", "auto_check_upd", true);
 }
 
 void pc_platform_set_auto_check_updates(bool enabled) {
@@ -628,7 +662,8 @@ void pc_platform_set_show_prereleases(bool enabled) {
 
 // USB/UART auto-connect setting (PC-only, persisted in preferences.json)
 bool pc_platform_get_usb_autoconnect() {
-    return s_kvStore.readBool("cfg_system", "usb_autoconn", true);
+    // ... and leaves the CrossPad's serial port to others.
+    return !crosspad_gui::app_feed::following() && s_kvStore.readBool("cfg_system", "usb_autoconn", true);
 }
 
 void pc_platform_set_usb_autoconnect(bool enabled) {
@@ -680,9 +715,19 @@ std::string pc_platform_resolve_sdcard_path(const std::string& virtualPath) {
     const std::string root = pc_platform_get_sdcard_path();
     if (root.empty()) return virtualPath;
 
-    // Map "/crosspad/..." → "<sdcard_root>/crosspad/..."
-    if (virtualPath.size() >= 9 && virtualPath.compare(0, 9, "/crosspad") == 0) {
+    // The board's "/" is its card: "/crosspad/..." and whatever else is in
+    // the card's root are the card's here too, so that browsing up from a
+    // folder ends there and not in the computer's own root. A path that is
+    // already the computer's passes through.
+    if (virtualPath.empty() || virtualPath[0] != '/' || virtualPath.compare(0, root.size(), root) == 0) {
+        return virtualPath;
+    }
+    const std::string top = virtualPath.substr(0, virtualPath.find('/', 1));
+    std::error_code ec;
+    if (top == "/" || virtualPath.compare(0, 9, "/crosspad") == 0 || std::filesystem::exists(root + top, ec)) {
         return root + virtualPath;
     }
     return virtualPath;
 }
+
+void pc_platform_set_meters(const PcMeters& meters) { s_meters = meters; }

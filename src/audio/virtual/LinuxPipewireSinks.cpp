@@ -3,7 +3,7 @@
  * @brief PulseAudio/PipeWire virtual sink manager.
  *
  * Uses `pactl load-module module-null-sink` to create two null-sinks named
- * "CrossPad virtual IN#1" / "#2". Works on PulseAudio natively and on
+ * "CrossPad virtual IN 1/2" / "3/4". Works on PulseAudio natively and on
  * PipeWire through pipewire-pulse. The sinks' auto-generated .monitor
  * sources are then captured by CrossPad as IN1/IN2.
  *
@@ -50,15 +50,7 @@ PactlResult runPactl(const char* const argv[]) {
      * "4685. odpływ wejścia" — no '#', and the id first — so the header
      * matcher never fired and CrossPad's own output stream could never be
      * found, let alone pinned. Ask for the untranslated output instead of
-     * trying to recognise every language. pc_proc builds that environment
-     * in the parent and spawns without running anything of ours in the
-     * child -- never fork(): this runs on a FreeRTOS task, and the POSIX
-     * port switches tasks by parking the pthread inside its SIGALRM tick
-     * handler. fork() holds every malloc arena lock across the clone; a tick
-     * landing there parked the LVGL task with those locks held, and the task
-     * the scheduler woke instead (a fresh one, still allocating in
-     * prvWaitForStart with signals blocked) waited on them forever. The
-     * simulator hung on about every other start that way (47f6c4b). */
+     * trying to recognise every language. */
     std::vector<std::string> args;
     for (const char* const* a = argv; *a; ++a) args.emplace_back(*a);
     pc_proc::Options opt;
@@ -87,7 +79,7 @@ class LinuxPipewireSinks : public IVirtualSinkManager {
 public:
     ~LinuxPipewireSinks() override { teardown(); }
 
-    bool setup(uint32_t sinkCount) override {
+    bool setup(uint32_t sinkCount, uint32_t sampleRate) override {
         std::lock_guard<std::mutex> g(mtx_);
         if (!isAvailable()) {
             printf("[VirtSink] pactl / PulseAudio not available — skipping\n");
@@ -106,7 +98,7 @@ public:
 
         for (uint32_t i = 0; i < sinkCount; ++i) {
             const std::string sinkName = instance::nodeName("crosspad_vin" + std::to_string(i + 1));
-            const std::string displayName = instance::description("CrossPad virtual IN#" + std::to_string(i + 1));
+            const std::string displayName = instance::description(std::string("CrossPad virtual IN ") + (i == 0 ? "1/2" : "3/4"));
 
             // pactl's sink_properties= parser splits the value on the first
             // ASCII space and silently discards the rest — neither double nor
@@ -125,10 +117,11 @@ public:
             std::string arg_sinkName = "sink_name=" + sinkName;
             std::string arg_sinkProps = "sink_properties=device.description="
                                         + descEscaped;
+            const std::string arg_rate = "rate=" + std::to_string(sampleRate);
             const char* const argv[] = {
                 "pactl", "load-module", "module-null-sink",
                 arg_sinkName.c_str(), arg_sinkProps.c_str(),
-                "rate=48000", "channels=2", nullptr
+                arg_rate.c_str(), "channels=2", nullptr
             };
             PactlResult r = runPactl(argv);
 

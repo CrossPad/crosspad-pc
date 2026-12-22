@@ -17,14 +17,6 @@
 namespace crosspad_pc {
 namespace audio_platform {
 
-bool supportsPwTakeover() {
-#ifdef USE_PIPEWIRE
-    return true;
-#else
-    return false;
-#endif
-}
-
 std::vector<std::string> prettyInputLabels(const std::vector<std::string>& rawNames) {
     std::vector<std::string> out;
     out.reserve(rawNames.size());
@@ -96,13 +88,6 @@ void stopVirtualCapture(int slot) {
     if (slot < 0 || slot > 1) return;
     s_cap[slot].stop();
 }
-crosspad::IAudioInput* virtualCaptureInput(int slot) {
-    if (slot < 0 || slot > 1) return nullptr;
-    return s_cap[slot].isOpen() ? &s_cap[slot] : nullptr;
-}
-bool virtualCaptureOpen(int slot) {
-    return slot >= 0 && slot <= 1 && s_cap[slot].isOpen();
-}
 void detachVirtualCaptureForShutdown() {
     s_cap[0].detachForShutdown();
     s_cap[1].detachForShutdown();
@@ -110,8 +95,6 @@ void detachVirtualCaptureForShutdown() {
 #else
 crosspad::IAudioInput* startVirtualCapture(int, const std::string&, uint32_t) { return nullptr; }
 void stopVirtualCapture(int) {}
-crosspad::IAudioInput* virtualCaptureInput(int) { return nullptr; }
-bool virtualCaptureOpen(int) { return false; }
 void detachVirtualCaptureForShutdown() {}
 #endif
 

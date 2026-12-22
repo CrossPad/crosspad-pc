@@ -1,5 +1,4 @@
-// The song engine on PC: a FreeRTOS worker task (its sequencer calls post on
-// the event bus, which only a FreeRTOS task may do), malloc'd rings, projects
+// The song engine on PC: a worker task, malloc'd rings, projects
 // in <sdcard_path>/SONGS, the current project in SONGS/.current, and a bounce
 // records the capture bus PcAudioModule renders beside the two it plays.
 
@@ -12,9 +11,8 @@
 #include "pc_stubs/pc_platform.h"
 #include "sequencer/PcSequencer.hpp"
 
-#include "FreeRTOS.h"
-#include "semphr.h"
-#include "task.h"
+#include "freertos/semphr.h"
+#include "freertos/task.h"
 
 #include <atomic>
 #include <chrono>
@@ -28,13 +26,6 @@ namespace {
 
 constexpr const char* kSongsDir = "/SONGS";
 constexpr const char* kCurrentFile = "/.current";
-constexpr uint32_t kWorkerStack = 8192;
-/// The LVGL task's priority (1), not above it as on the board: the worker and
-/// the UI share std::mutexes (the song's), and on the POSIX port a task
-/// blocked on one still counts as running -- above LVGL it would wait forever
-/// for a mutex LVGL never gets the CPU to release. At equal priority the tick
-/// hands LVGL its turn.
-constexpr UBaseType_t kWorkerPriority = 1;
 
 class PcSongPlatform final : public crosspad::ISongEnginePlatform {
 public:
@@ -42,9 +33,9 @@ public:
         : mixer_(mixer), bus_(captureBus), wake_(xSemaphoreCreateBinary()) {}
 
     bool startWorker(void (*entry)(void*), void* arg) override {
-        return xTaskCreate(entry, "song_io", kWorkerStack, arg, kWorkerPriority, nullptr) == pdPASS;
+        return xTaskCreate(entry, "song_io", 0, arg, 1, nullptr) == pdPASS;
     }
-    void joinWorker() override {}   // the engine lives until the process's _Exit()
+    void joinWorker() override {}   // the engine lives as long as the process
     void wake() override { xSemaphoreGive(wake_); }
     void waitWake(uint32_t ms) override {
         xSemaphoreTake(wake_, ms == UINT32_MAX ? portMAX_DELAY : pdMS_TO_TICKS(ms));
@@ -119,8 +110,8 @@ namespace crosspad_pc {
 
 void song_engine_init(AudioMixerEngine& mixer, uint8_t audibleOutputs, uint8_t captureBus)
 {
-    /* For the life of the process, which ends with _Exit(): the audio thread
-     * may call rtCapture() until the very end. */
+    /* For the life of the process, which ends without destructors: the audio
+     * thread may call rtCapture() until the very end. */
     static PcSongPlatform platform(mixer, captureBus);
     s_platform = &platform;
     static crosspad::SongEngine engine(platform, getMetronome(), getSequencer());

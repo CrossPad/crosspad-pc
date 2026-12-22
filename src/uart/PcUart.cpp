@@ -1,7 +1,7 @@
 /**
  * @file PcUart.cpp
  * @brief Serial port backends for the CrossPad virtual USB/UART: Windows COM
- *        ports and Linux ttys (termios).
+ *        ports, and Linux and macOS ttys (termios).
  */
 
 #include "PcUart.hpp"
@@ -11,6 +11,7 @@
 #ifdef _WIN32
 #include <setupapi.h>
 #include <devguid.h>
+#include <devpropdef.h>
 #pragma comment(lib, "setupapi.lib")
 
 /* ── Enumerate COM ports ─────────────────────────────────────────────── */
@@ -103,6 +104,50 @@ std::vector<std::string> PcUart::findPortsByVidPid(uint16_t vid, uint16_t pid)
 
     SetupDiDestroyDeviceInfoList(devInfo);
     return result;
+}
+
+/* ── The device's own name ───────────────────────────────────────────── */
+
+std::string PcUart::describePort(const std::string& portName)
+{
+    // DEVPKEY_Device_BusReportedDeviceDesc: the string the USB device gives,
+    // where the friendly name says "USB Serial Device (COM3)" for every one
+    static const DEVPROPKEY kBusName = {
+        {0x540b947e, 0x8b40, 0x45bc, {0xa8, 0xa2, 0x6a, 0x0b, 0x89, 0x4c, 0xbd, 0xa2}}, 4};
+
+    HDEVINFO devInfo = SetupDiGetClassDevsA(&GUID_DEVCLASS_PORTS, nullptr, nullptr, DIGCF_PRESENT);
+    if (devInfo == INVALID_HANDLE_VALUE) return {};
+
+    std::string name;
+    SP_DEVINFO_DATA dev = {};
+    dev.cbSize = sizeof(SP_DEVINFO_DATA);
+    for (DWORD i = 0; SetupDiEnumDeviceInfo(devInfo, i, &dev); i++) {
+        HKEY devKey = SetupDiOpenDevRegKey(devInfo, &dev, DICS_FLAG_GLOBAL, 0, DIREG_DEV, KEY_READ);
+        if (devKey == INVALID_HANDLE_VALUE) continue;
+        char port[64] = {};
+        DWORD size = sizeof(port) - 1, type = 0;
+        const bool here = RegQueryValueExA(devKey, "PortName", nullptr, &type, (LPBYTE)port, &size)
+                              == ERROR_SUCCESS && portName == port;
+        RegCloseKey(devKey);
+        if (!here) continue;
+
+        wchar_t wide[256] = {};
+        DEVPROPTYPE propType = 0;
+        char text[768] = {};
+        if (SetupDiGetDevicePropertyW(devInfo, &dev, &kBusName, &propType, (PBYTE)wide,
+                                      sizeof(wide) - sizeof(wchar_t), nullptr, 0) && wide[0]) {
+            WideCharToMultiByte(CP_UTF8, 0, wide, -1, text, sizeof(text) - 1, nullptr, nullptr);
+            name = text;
+        } else if (SetupDiGetDeviceRegistryPropertyA(devInfo, &dev, SPDRP_FRIENDLYNAME, nullptr,
+                                                     (PBYTE)text, sizeof(text) - 1, nullptr)) {
+            name = text;
+            const size_t com = name.rfind(" (" + portName + ")");
+            if (com != std::string::npos) name.erase(com);
+        }
+        break;
+    }
+    SetupDiDestroyDeviceInfoList(devInfo);
+    return name;
 }
 
 /* ── Open / Close ────────────────────────────────────────────────────── */
@@ -286,39 +331,95 @@ std::vector<std::string> PcUart::readLines()
     return result;
 }
 
-#elif defined(__linux__)
-/* ── Linux: ttys through termios ─────────────────────────────────────── */
+#elif defined(__linux__) || defined(__APPLE__)
+/* ── Linux and macOS: ttys through termios ───────────────────────────── */
 
 #include <dirent.h>
 #include <fcntl.h>
 #include <poll.h>
+#include <sys/ioctl.h>
 #include <termios.h>
 #include <unistd.h>
 
 #include <algorithm>
 #include <cerrno>
-#include <climits>
 #include <cstdlib>
+#ifdef __APPLE__
+#include <CoreFoundation/CoreFoundation.h>
+#include <IOKit/IOKitLib.h>
+#include <IOKit/serial/IOSerialKeys.h>
+#include <IOKit/serial/ioss.h>
+#else
+#include <climits>
 #include <fstream>
+#endif
 
-/// USB serial adapters and CDC-ACM devices (a CrossPad, its STM bridge).
-std::vector<std::string> PcUart::enumeratePorts()
+namespace {
+
+/// What the USB device behind a serial port says about itself.
+struct UsbInfo {
+    uint16_t vid = 0, pid = 0;
+    std::string product;
+};
+
+#ifdef __APPLE__
+
+/* The call-out (cu.*) nodes: a tty.* one waits for carrier detect. */
+constexpr const char* kPortPrefixes[] = {"cu.usbmodem", "cu.usbserial", "cu.wchusbserial", "cu.SLAB_USBtoUART"};
+
+/// A property of @p service or of the nearest device above it that has it.
+CFTypeRef findProperty(io_service_t service, CFStringRef key)
 {
-    std::vector<std::string> ports;
-    DIR* dir = opendir("/dev");
-    if (!dir) return ports;
-    while (dirent* e = readdir(dir)) {
-        if (strncmp(e->d_name, "ttyACM", 6) == 0 || strncmp(e->d_name, "ttyUSB", 6) == 0) {
-            ports.push_back(std::string("/dev/") + e->d_name);
-        }
-    }
-    closedir(dir);
-    std::sort(ports.begin(), ports.end());
-    return ports;
+    return IORegistryEntrySearchCFProperty(service, kIOServicePlane, key, kCFAllocatorDefault,
+                                           kIORegistryIterateRecursively | kIORegistryIterateParents);
 }
 
+std::string toString(CFTypeRef value)
+{
+    char text[256] = {};
+    if (value && CFGetTypeID(value) == CFStringGetTypeID())
+        CFStringGetCString(static_cast<CFStringRef>(value), text, sizeof(text), kCFStringEncodingUTF8);
+    if (value) CFRelease(value);
+    return text;
+}
+
+uint16_t toId(CFTypeRef value)
+{
+    int id = 0;
+    if (value && CFGetTypeID(value) == CFNumberGetTypeID())
+        CFNumberGetValue(static_cast<CFNumberRef>(value), kCFNumberIntType, &id);
+    if (value) CFRelease(value);
+    return static_cast<uint16_t>(id);
+}
+
+bool usbInfo(const std::string& port, UsbInfo& out)
+{
+    io_iterator_t it = 0;
+    // 0: the default main port, under its old name and its new one
+    if (IOServiceGetMatchingServices(0, IOServiceMatching(kIOSerialBSDServiceValue), &it) != KERN_SUCCESS)
+        return false;
+    bool found = false;
+    while (io_service_t service = IOIteratorNext(it)) {
+        if (toString(IORegistryEntryCreateCFProperty(service, CFSTR(kIOCalloutDeviceKey),
+                                                     kCFAllocatorDefault, 0)) == port) {
+            out.vid = toId(findProperty(service, CFSTR("idVendor")));
+            out.pid = toId(findProperty(service, CFSTR("idProduct")));
+            out.product = toString(findProperty(service, CFSTR("USB Product Name")));
+            found = out.vid != 0;
+        }
+        IOObjectRelease(service);
+        if (found) break;
+    }
+    IOObjectRelease(it);
+    return found;
+}
+
+#else
+
+constexpr const char* kPortPrefixes[] = {"ttyACM", "ttyUSB"};
+
 /// A hex id file (idVendor/idProduct) of the USB device above a tty.
-static bool readHexId(const std::string& path, uint16_t& out)
+bool readHexId(const std::string& path, uint16_t& out)
 {
     std::ifstream f(path);
     std::string text;
@@ -327,24 +428,62 @@ static bool readHexId(const std::string& path, uint16_t& out)
     return true;
 }
 
+bool usbInfo(const std::string& port, UsbInfo& out)
+{
+    // /sys/class/tty/<tty>/device is the USB interface; its USB device, the
+    // one with idVendor/idProduct, is a directory or two above.
+    const std::string link = "/sys/class/tty/" + port.substr(port.find_last_of('/') + 1) + "/device";
+    char real[PATH_MAX];
+    if (!realpath(link.c_str(), real)) return false;
+    std::string dir = real;
+    for (int up = 0; up < 3 && !dir.empty(); up++) {
+        if (readHexId(dir + "/idVendor", out.vid)) {
+            readHexId(dir + "/idProduct", out.pid);
+            std::ifstream f(dir + "/product");
+            std::getline(f, out.product);
+            return true;
+        }
+        dir = dir.substr(0, dir.find_last_of('/'));
+    }
+    return false;
+}
+
+#endif
+
+} // namespace
+
+/// USB serial adapters and CDC-ACM devices (a CrossPad, its STM bridge).
+std::vector<std::string> PcUart::enumeratePorts()
+{
+    std::vector<std::string> ports;
+    DIR* dir = opendir("/dev");
+    if (!dir) return ports;
+    while (dirent* e = readdir(dir)) {
+        for (const char* prefix : kPortPrefixes) {
+            if (strncmp(e->d_name, prefix, strlen(prefix)) == 0) {
+                ports.push_back(std::string("/dev/") + e->d_name);
+                break;
+            }
+        }
+    }
+    closedir(dir);
+    std::sort(ports.begin(), ports.end());
+    return ports;
+}
+
+std::string PcUart::describePort(const std::string& portName)
+{
+    UsbInfo usb;
+    usbInfo(portName, usb);
+    return usb.product;
+}
+
 std::vector<std::string> PcUart::findPortsByVidPid(uint16_t vid, uint16_t pid)
 {
     std::vector<std::string> result;
     for (const auto& port : enumeratePorts()) {
-        // /sys/class/tty/<tty>/device is the USB interface; its USB device,
-        // the one with idVendor/idProduct, is a directory or two above.
-        const std::string link = "/sys/class/tty/" + port.substr(5) + "/device";
-        char real[PATH_MAX];
-        if (!realpath(link.c_str(), real)) continue;
-        std::string dir = real;
-        for (int up = 0; up < 3 && !dir.empty(); up++) {
-            uint16_t v = 0, p = 0;
-            if (readHexId(dir + "/idVendor", v) && readHexId(dir + "/idProduct", p)) {
-                if (v == vid && p == pid) result.push_back(port);
-                break;
-            }
-            dir = dir.substr(0, dir.find_last_of('/'));
-        }
+        UsbInfo usb;
+        if (usbInfo(port, usb) && usb.vid == vid && usb.pid == pid) result.push_back(port);
     }
     return result;
 }
@@ -352,6 +491,11 @@ std::vector<std::string> PcUart::findPortsByVidPid(uint16_t vid, uint16_t pid)
 /// By value: termios' B9600... macros shadow the BaudRate names in this file.
 static speed_t toSpeed(PcUart::BaudRate baud)
 {
+#ifdef __APPLE__
+    // speed_t is the rate itself here; what termios refuses, IOSSIOSPEED sets
+    const uint32_t rate = static_cast<uint32_t>(baud);
+    return rate > 230400 ? 230400 : rate;
+#else
     switch (static_cast<uint32_t>(baud)) {
         case 9600:   return B9600;
         case 19200:  return B19200;
@@ -362,17 +506,22 @@ static speed_t toSpeed(PcUart::BaudRate baud)
         case 921600: return B921600;
         default:     return B115200;
     }
+#endif
 }
 
 bool PcUart::open(const std::string& portName, BaudRate baud)
 {
     close();
 
-    fd_ = ::open(portName.c_str(), O_RDWR | O_NOCTTY | O_CLOEXEC);
+    // Non-blocking, so that the open does not wait for a carrier; blocking
+    // from then on. Exclusive, as a COM port is on Windows.
+    fd_ = ::open(portName.c_str(), O_RDWR | O_NOCTTY | O_NONBLOCK | O_CLOEXEC);
     if (fd_ < 0) {
         printf("[UART] Failed to open %s (%s)\n", portName.c_str(), strerror(errno));
         return false;
     }
+    fcntl(fd_, F_SETFL, fcntl(fd_, F_GETFL) & ~O_NONBLOCK);
+    ioctl(fd_, TIOCEXCL);
 
     // Raw 8N1, no flow control; the reader polls, so VMIN/VTIME stay 0.
     termios tio = {};
@@ -395,6 +544,10 @@ bool PcUart::open(const std::string& portName, BaudRate baud)
         fd_ = -1;
         return false;
     }
+#ifdef __APPLE__
+    speed_t rate = static_cast<speed_t>(baud);
+    if (rate > 230400) ioctl(fd_, IOSSIOSPEED, &rate);
+#endif
     tcflush(fd_, TCIFLUSH);
 
     portName_ = portName;
@@ -531,6 +684,7 @@ std::vector<std::string> PcUart::readLines()
 
 std::vector<std::string> PcUart::enumeratePorts() { return {}; }
 std::vector<std::string> PcUart::findPortsByVidPid(uint16_t, uint16_t) { return {}; }
+std::string PcUart::describePort(const std::string&) { return {}; }
 bool PcUart::open(const std::string&, BaudRate) { return false; }
 void PcUart::close() {}
 PcUart::~PcUart() {}

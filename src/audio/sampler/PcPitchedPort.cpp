@@ -12,6 +12,7 @@
 #include <crosspad/kit/KitPathUtils.hpp>
 #include <crosspad/platform/PlatformServices.hpp>
 
+#include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -23,7 +24,8 @@ namespace crosspad_pc {
 namespace {
 
 crosspad::PitchedInstrument s_instrument;
-crosspad::SampleBank*       s_bank = nullptr;
+crosspad::NoteQueue s_notes;
+std::atomic<crosspad::SampleBank*> s_bank{nullptr};
 crosspad::PitchedLoadReport s_report;
 uint32_t                    s_engineRate = 44100;
 
@@ -74,10 +76,9 @@ crosspad::IFft& fft() {
 
 /// Publish @p bank and retire whatever it replaces. `nullptr` unloads.
 void install(crosspad::SampleBank* bank, const crosspad::KitInfo* kit) {
-    // Default-constructed already carries InstrumentParams' own maxVoices
-    // default, so a kit that leaves it unset (0) keeps that instead of
-    // repeating the number here.
+    // A kit that leaves maxVoices unset (0) gets every voice there is.
     crosspad::InstrumentParams params;
+    params.maxVoices = crosspad::PitchedInstrument::kMaxSounding;
     if (kit) {
         if (kit->instrument.maxVoices) params.maxVoices = kit->instrument.maxVoices;
         params.attackMs  = static_cast<float>(kit->instrument.attackMs);
@@ -108,6 +109,7 @@ void install(crosspad::SampleBank* bank, const crosspad::KitInfo* kit) {
 
 crosspad::IAudioNode* pitched_port_init(uint32_t engineRate) {
     if (engineRate) s_engineRate = engineRate;
+    s_instrument.setNoteQueue(&s_notes);
     crosspad::getPlatformServices().setPitchedInstrument(&s_instrument);
     return &s_instrument;
 }
@@ -144,10 +146,9 @@ bool pitched_port_load(const crosspad::KitInfo& kit, const PitchedPortOptions& o
     }
 
     install(bank, &kit);
-    // Same fallback install() applies: an unset kit value reports the
-    // instrument's own default rather than a misleading 0.
+    // The fallback install() applies, rather than a misleading 0.
     const uint8_t effectiveMaxVoices =
-        kit.instrument.maxVoices ? kit.instrument.maxVoices : crosspad::InstrumentParams{}.maxVoices;
+        kit.instrument.maxVoices ? kit.instrument.maxVoices : crosspad::PitchedInstrument::kMaxSounding;
     std::printf("[pitched] kit '%s': %u zones, %u kB, maxVoices %u\n",
                 kit.name.c_str(), static_cast<unsigned>(bank->zoneCount()),
                 static_cast<unsigned>(bank->bytes() / 1024),

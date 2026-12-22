@@ -68,7 +68,13 @@
 
 #if LV_USE_STDLIB_MALLOC == LV_STDLIB_BUILTIN
     /** Size of memory available for `lv_malloc()` in bytes (>= 2kB) */
-    #define LV_MEM_SIZE (1024 * 1024)
+    /* A layer as large as a 1920x1080 display is 8 MB (src/hires/); in the
+     * browser the device front's picture alone is 2.7 MB (src/stm32_emu/). */
+    #ifdef __EMSCRIPTEN__
+        #define LV_MEM_SIZE (8 * 1024 * 1024)
+    #else
+        #define LV_MEM_SIZE (64 * 1024 * 1024)
+    #endif
 
     /** Size of the memory expand for `lv_malloc()` in bytes */
     #define LV_MEM_POOL_EXPAND_SIZE 0
@@ -87,7 +93,7 @@
  *====================*/
 
 /** Default display refresh, input device read and animation step period. */
-#define LV_DEF_REFR_PERIOD  33      /**< [ms] */
+#define LV_DEF_REFR_PERIOD  16      /**< [ms] 60 FPS; the board refreshes at its own rate */
 
 /** Default Dots Per Inch. Used to initialize default sizes such as widgets sized, style paddings.
  * (Not so important, you can adjust it to modify default sizes and spaces.) */
@@ -504,9 +510,17 @@
  * If LV_USE_LOG is enabled, an error message will be printed on failure. */
 #define LV_USE_ASSERT_NULL          1   /**< Check if the parameter is NULL. (Very fast, recommended) */
 #define LV_USE_ASSERT_MALLOC        1   /**< Checks is the memory is successfully allocated or no. (Very fast, recommended) */
+/* Every call on an object looks it up in the whole tree, and every style change
+ * walks the heap: a third of what the UI costs. */
+#ifdef NDEBUG
+#define LV_USE_ASSERT_STYLE         0
+#define LV_USE_ASSERT_MEM_INTEGRITY 0
+#define LV_USE_ASSERT_OBJ           0
+#else
 #define LV_USE_ASSERT_STYLE         1
 #define LV_USE_ASSERT_MEM_INTEGRITY 1
 #define LV_USE_ASSERT_OBJ           1
+#endif
 
 /** Add a custom handler when assert happens e.g. to restart MCU. */
 #define LV_ASSERT_HANDLER_INCLUDE "lv_assert_crosspad.h"
@@ -652,6 +666,9 @@
 /* Montserrat fonts with ASCII range and some symbols using bpp = 4
  * https://fonts.google.com/specimen/Montserrat */
 #define LV_FONT_MONTSERRAT_8  0
+/* src/hires/PcHiresFonts.cpp defines these fonts itself and declares none of
+ * them, so it says CP_HIRES_FONT_DEFS before it includes LVGL. */
+#ifndef CP_HIRES_FONT_DEFS
 #define LV_FONT_MONTSERRAT_10 1
 #define LV_FONT_MONTSERRAT_12 1
 #define LV_FONT_MONTSERRAT_14 1
@@ -672,6 +689,7 @@
 #define LV_FONT_MONTSERRAT_44 1
 #define LV_FONT_MONTSERRAT_46 1
 #define LV_FONT_MONTSERRAT_48 1
+#endif
 
 /* Demonstrate special features */
 #define LV_FONT_MONTSERRAT_28_COMPRESSED    1
@@ -823,7 +841,7 @@
 
 #define LV_USE_LIST       1
 
-#define LV_USE_LOTTIE     1
+#define LV_USE_LOTTIE     0
 
 #define LV_USE_MENU       1
 
@@ -1070,11 +1088,11 @@
  *  Requires `LV_USE_MATRIX = 1`
  *  and a rendering engine supporting vector graphics, e.g.
  *  (LV_USE_DRAW_SW and LV_USE_THORVG) or LV_USE_DRAW_VG_LITE or LV_USE_NEMA_VG. */
-#define LV_USE_VECTOR_GRAPHIC  1
+#define LV_USE_VECTOR_GRAPHIC  0
 
 /** Enable ThorVG (vector graphics library) from the src/libs folder.
  *  Requires LV_USE_VECTOR_GRAPHIC */
-#define LV_USE_THORVG_INTERNAL 1 
+#define LV_USE_THORVG_INTERNAL 0
 
 /** Enable ThorVG by assuming that its installed and linked to the project
  *  Requires LV_USE_VECTOR_GRAPHIC */
@@ -1469,10 +1487,10 @@
 *======================*/
 
 /** Enable examples to be built with the library. */
-#define LV_BUILD_EXAMPLES 1
+#define LV_BUILD_EXAMPLES 0
 
 /** Build the demos */
-#define LV_BUILD_DEMOS 1
+#define LV_BUILD_DEMOS 0
 
 /*===================
  * DEMO USAGE
@@ -1556,12 +1574,6 @@
     #define LV_USE_FLOAT 0
     #undef  LV_USE_MATRIX
     #define LV_USE_MATRIX 0
-    #undef  LV_USE_VECTOR_GRAPHIC
-    #define LV_USE_VECTOR_GRAPHIC 0
-    #undef  LV_USE_THORVG_INTERNAL
-    #define LV_USE_THORVG_INTERNAL 0
-    #undef  LV_USE_LOTTIE
-    #define LV_USE_LOTTIE 0
     #undef  LV_OBJ_STYLE_CACHE
     #define LV_OBJ_STYLE_CACHE 0
     #undef  LV_FONT_FMT_TXT_LARGE

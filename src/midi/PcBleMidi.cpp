@@ -66,14 +66,10 @@ static bool uuidMatch(const std::string& a, const std::string& b) {
 
 /* ── Constructor / Destructor ────────────────────────────────────────── */
 
-PcBleMidi::PcBleMidi() {
-    try {
-        midiOut_ = std::make_unique<RtMidiOut>();
-        midiIn_  = std::make_unique<RtMidiIn>();
-    } catch (const RtMidiError& e) {
-        printf("[BLE MIDI] RtMidi init error: %s\n", e.what());
-    }
-}
+// No RtMidi object yet: this one is a global, and making one before main() is a
+// MIDI client (and on a computer with no MIDI input a warning) of every run,
+// `--versions` included.
+PcBleMidi::PcBleMidi() = default;
 
 PcBleMidi::~PcBleMidi() {
     end();
@@ -334,7 +330,13 @@ bool PcBleMidi::connectToDevice(const std::string& address) {
 /* ── RtMidi port management ──────────────────────────────────────────── */
 
 bool PcBleMidi::openMidiPorts(const std::string& deviceName) {
-    if (!midiOut_ || !midiIn_) return false;
+    try {
+        if (!midiOut_) midiOut_ = std::make_unique<RtMidiOut>();
+        if (!midiIn_) midiIn_ = std::make_unique<RtMidiIn>();
+    } catch (const RtMidiError& e) {
+        printf("[BLE MIDI] RtMidi init error: %s\n", e.what());
+        return false;
+    }
 
     // Search for ALSA port matching the BLE device name
     unsigned int outCount = midiOut_->getPortCount();

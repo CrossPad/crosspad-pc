@@ -1,19 +1,18 @@
 #include <catch2/catch_test_macros.hpp>
 #include "test_helpers.hpp"
-#include "pc_stubs/FreeRtosEventBus.hpp"
+#include "pc_stubs/PcEventBus.hpp"
 #include "crosspad/event/EventTypes.hpp"
 #include "crosspad/event/EventData.hpp"
 
-#include "FreeRTOS.h"
-#include "semphr.h"
-#include "task.h"
+#include "freertos/semphr.h"
+#include "freertos/task.h"
 
 #include <atomic>
 
 using namespace crosspad;
 
-TEST_CASE("FreeRtosEventBus: init and subscribe", "[eventbus]") {
-    FreeRtosEventBus bus;
+TEST_CASE("PcEventBus: init and subscribe", "[eventbus]") {
+    PcEventBus bus;
     REQUIRE(bus.init());
 
     SECTION("subscribe returns valid handle") {
@@ -24,8 +23,8 @@ TEST_CASE("FreeRtosEventBus: init and subscribe", "[eventbus]") {
     }
 }
 
-TEST_CASE("FreeRtosEventBus: sync send delivers immediately", "[eventbus]") {
-    FreeRtosEventBus bus;
+TEST_CASE("PcEventBus: sync send delivers immediately", "[eventbus]") {
+    PcEventBus bus;
     REQUIRE(bus.init());
 
     std::atomic<int> callCount{0};
@@ -46,8 +45,8 @@ TEST_CASE("FreeRtosEventBus: sync send delivers immediately", "[eventbus]") {
     bus.unsubscribe(handle);
 }
 
-TEST_CASE("FreeRtosEventBus: async post delivers via queue", "[eventbus]") {
-    FreeRtosEventBus bus;
+TEST_CASE("PcEventBus: async post delivers via queue", "[eventbus]") {
+    PcEventBus bus;
     REQUIRE(bus.init());
 
     std::atomic<int> callCount{0};
@@ -69,8 +68,8 @@ TEST_CASE("FreeRtosEventBus: async post delivers via queue", "[eventbus]") {
     bus.unsubscribe(handle);
 }
 
-TEST_CASE("FreeRtosEventBus: unsubscribe stops delivery", "[eventbus]") {
-    FreeRtosEventBus bus;
+TEST_CASE("PcEventBus: unsubscribe stops delivery", "[eventbus]") {
+    PcEventBus bus;
     REQUIRE(bus.init());
 
     std::atomic<int> callCount{0};
@@ -98,7 +97,7 @@ struct BlockingHandlerCtx {
     SemaphoreHandle_t entered = xSemaphoreCreateBinary();
     SemaphoreHandle_t release = xSemaphoreCreateBinary();
     SemaphoreHandle_t unsubscribeReturned = xSemaphoreCreateBinary();
-    FreeRtosEventBus* bus = nullptr;
+    PcEventBus* bus = nullptr;
     SubscriptionHandle blocked = nullptr;
     std::atomic<int> calls{0};
     std::atomic<bool> unsubscribed{false};
@@ -124,11 +123,10 @@ void unsubscriberTask(void* param) {
     c->bus->unsubscribe(c->blocked);
     c->unsubscribed = true;
     xSemaphoreGive(c->unsubscribeReturned);
-    vTaskDelete(nullptr);
 }
 
 struct Reentrant {
-    FreeRtosEventBus* bus = nullptr;
+    PcEventBus* bus = nullptr;
     SubscriptionHandle other = nullptr;
     SubscriptionHandle added = nullptr;
     int otherCalls = 0;
@@ -137,11 +135,11 @@ struct Reentrant {
 
 } // namespace
 
-TEST_CASE("FreeRtosEventBus: unsubscribe from another task waits for the running handler", "[eventbus]") {
-    FreeRtosEventBus bus;
+TEST_CASE("PcEventBus: unsubscribe from another task waits for the running handler", "[eventbus]") {
+    BlockingHandlerCtx ctx;
+    PcEventBus bus;   // gone first, and its handlers with it
     REQUIRE(bus.init());
 
-    BlockingHandlerCtx ctx;
     ctx.bus = &bus;
     ctx.blocked = bus.subscribe(EventType::NoteOn, blockingHandler, &ctx);
 
@@ -162,8 +160,8 @@ TEST_CASE("FreeRtosEventBus: unsubscribe from another task waits for the running
     CHECK(ctx.calls.load() == 1);
 }
 
-TEST_CASE("FreeRtosEventBus: a handler unsubscribes another and subscribes a new one", "[eventbus]") {
-    FreeRtosEventBus bus;
+TEST_CASE("PcEventBus: a handler unsubscribes another and subscribes a new one", "[eventbus]") {
+    PcEventBus bus;
     REQUIRE(bus.init());
 
     Reentrant r;
@@ -191,11 +189,11 @@ TEST_CASE("FreeRtosEventBus: a handler unsubscribes another and subscribes a new
     bus.unsubscribe(r.added);
 }
 
-TEST_CASE("FreeRtosEventBus: unsubscribe from inside a handler does not wait for another task", "[eventbus]") {
-    FreeRtosEventBus bus;
+TEST_CASE("PcEventBus: unsubscribe from inside a handler does not wait for another task", "[eventbus]") {
+    BlockingHandlerCtx ctx;
+    PcEventBus bus;   // gone first, and its handlers with it
     REQUIRE(bus.init());
 
-    BlockingHandlerCtx ctx;
     ctx.bus = &bus;
     ctx.blocked = bus.subscribe(EventType::NoteOn, blockingHandler, &ctx);
     auto remover = bus.subscribe(EventType::NoteOff,

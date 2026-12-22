@@ -8,7 +8,7 @@
 #include "crosspad/platform/CrosspadPlatformInit.hpp"
 #include "crosspad/platform/PlatformCapabilities.hpp"
 #include "crosspad/platform/PlatformServices.hpp"
-#include "pc_stubs/FreeRtosEventBus.hpp"
+#include "pc_stubs/PcEventBus.hpp"
 #include "crosspad/pad/PadManager.hpp"
 #include "crosspad/pad/PadLedController.hpp"
 #include "crosspad/pad/PadAnimator.hpp"
@@ -93,7 +93,7 @@ private:
 // ── Full platform fixture ──
 
 struct TestPlatform {
-    crosspad::FreeRtosEventBus eventBus;
+    crosspad::PcEventBus eventBus;
     TestClock clock;
     TestLedStrip ledStrip;
     crosspad::NullMidiOutput midiOutput;

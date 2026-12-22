@@ -290,6 +290,16 @@ bool platform_wf_getWaveformSamples(const char* path, int16_t* outBuf, uint32_t 
     return native_sampler_waveform(path, outBuf, outSamples, startSample, endSample);
 }
 
+crosspad_sampler::WaveColumnsStatus platform_wf_getWaveformColumns(
+    const char* path, uint32_t start, uint32_t end, uint32_t cols, int16_t* lo, int16_t* hi) {
+    using R = crosspad_sampler::WaveColumnsStatus;
+    switch (native_sampler_waveform_columns(path, start, end, cols, lo, hi)) {
+    case WaveColumnsState::Ok:      return R::Ok;
+    case WaveColumnsState::Pending: return R::Pending;
+    default:                        return R::Failed;
+    }
+}
+
 bool platform_wf_writeFile(const char* path, const uint8_t* data, uint32_t size) {
     if (!path) return false;
     FILE* f = fopen(fsPath(path).c_str(), "wb");
@@ -394,15 +404,21 @@ bool platform_padPlayable(uint8_t padIdx) {
 
 // ── Kit discovery ────────────────────────────────────────────────────────
 
+/* The list goes away with the pads of its kits, which a note from MIDI reads
+ * on its own thread: the pads wait for the new one. */
 void rescanKits() {
-    if (s_sdRoot.empty()) {
-        s_kitLoader.kits().clear();
-        s_kitLoader.setCurrentKitId(-1);
-        return;
-    }
-    s_kitLoader.listKits(crosspad_sampler::DEFAULT_KIT_PATH);
-    std::printf("[KitLoader] Discovered %d kits under %s\n",
-                s_kitLoader.getKitCount(), s_sdRoot.c_str());
+    auto& pads = crosspad::getPadManager();
+    pads.loadPadConfig(nullptr, 0);
+    pads.withPadsHeld([] {
+        if (s_sdRoot.empty()) {
+            s_kitLoader.kits().clear();
+            s_kitLoader.setCurrentKitId(-1);
+            return;
+        }
+        s_kitLoader.listKits(crosspad_sampler::DEFAULT_KIT_PATH);
+        std::printf("[KitLoader] Discovered %d kits under %s\n",
+                    s_kitLoader.getKitCount(), s_sdRoot.c_str());
+    });
 }
 
 } // namespace
@@ -452,6 +468,7 @@ crosspad::IAudioNode* sampler_port_init(const crosspad_sampler::KitGateHost& gat
     cb.waveform.readFile           = platform_wf_readFile;
     cb.waveform.allocWaveformMem   = platform_wf_alloc;
     cb.waveform.freeWaveformMem    = platform_wf_free;
+    cb.waveform.getWaveformColumns = platform_wf_getWaveformColumns;
 
     crosspad_sampler::sampler_set_platform_callbacks(cb);
 

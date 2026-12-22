@@ -1,9 +1,6 @@
 [submodule "lvgl"]
 	path = lvgl
 	url = https://github.com/lvgl/lvgl.git
-[submodule "FreeRTOS"]
-	path = FreeRTOS
-	url = https://github.com/FreeRTOS/FreeRTOS-Kernel.git
 [submodule "crosspad-core"]
 	path = lib/crosspad-core
 	url = https://github.com/CrossPad/crosspad-core.git
@@ -40,9 +37,6 @@
 [submodule "src/apps/crosspad-sequencer"]
 	path = src/apps/crosspad-sequencer
 	url = https://github.com/CrossPad/crosspad-pattern-seq.git
-[submodule "src/apps/crosspad-song"]
-	path = src/apps/crosspad-song
-	url = https://github.com/CrossPad/crosspad-song.git
 [submodule "src/apps/crosspad-recorder"]
 	path = src/apps/crosspad-recorder
 	url = https://github.com/CrossPad/crosspad-recorder.git
@@ -61,3 +55,6 @@
 [submodule "src/apps/crosspad-fxpad"]
 	path = src/apps/crosspad-fxpad
 	url = https://github.com/CrossPad/crosspad-fxpad.git
+[submodule "src/apps/crosspad-reps"]
+	path = src/apps/crosspad-reps
+	url = https://github.com/CrossPad/crosspad-reps.git

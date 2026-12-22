@@ -53,6 +53,8 @@ void FmSynth_Init(float sample_rate_in);
 void FmSynth_Process(const float *in, float *out, int bufLen);
 void FmSynth_NoteOn(uint8_t ch, uint8_t note, float vel);
 void FmSynth_NoteOff(uint8_t ch, uint8_t note);
+/// Voices heard in the last block rendered; from any thread.
+int FmSynth_SoundingVoices();
 void FmSynth_PitchBend(uint8_t ch, float bend);
 void FmSynth_ModulationWheel(uint8_t ch, float value);
 void FmSynth_MegaFM_CtrlChange(uint8_t ctrl, uint8_t value);

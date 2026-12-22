@@ -36,9 +36,6 @@
     "sequencer": {
       "track": "registry"
     },
-    "song": {
-      "track": "registry"
-    },
     "dawcontrol": {
       "track": "branch",
       "ref": "main"

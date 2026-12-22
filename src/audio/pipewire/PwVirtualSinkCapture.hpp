@@ -15,7 +15,9 @@
 #ifdef __linux__
 
 #include <crosspad/synth/IAudioInput.hpp>
-#include <crosspad/audio/AudioRingBuffer.hpp>
+#include <crosspad/audio/AsyncResampler.hpp>
+
+#include "../RtGate.hpp"
 
 #include <pipewire/stream.h>
 
@@ -40,6 +42,8 @@ public:
     bool start(const char* nodeName, const char* description,
                uint32_t sampleRate, uint32_t bufferFrames = 256);
 
+    crosspad::AsyncResampler::Stats getBridgeStats() const { return bridge_.stats(); }
+
     /// Disconnects + destroys the stream. Idempotent.
     void stop();
 
@@ -52,7 +56,7 @@ public:
     void getInputLevel(int16_t& left, int16_t& right) const override;
 
 private:
-    // pw_stream_events callbacks — RT thread. Ring buffer + atomics only:
+    // pw_stream_events callbacks — RT thread. Lock-free ring + atomics only:
     // no allocation, no locking, no logging from onProcess().
     static void onProcess(void* userdata);
     static void onStateChanged(void* userdata, enum pw_stream_state old,
@@ -66,7 +70,8 @@ private:
     struct spa_hook   listener_{};
     struct pw_stream_events events_{};
 
-    crosspad::AudioRingBuffer<int16_t> ring_;
+    crosspad::AsyncResampler bridge_;   ///< graph clock -> engine clock
+    RtGate gate_;
     std::atomic<bool> open_{false};
 
     uint32_t    sampleRate_   = 48000;
@@ -78,8 +83,8 @@ private:
 
 public:
     // Diagnostic counters (RT thread increments; non-RT readers report).
-    std::atomic<uint32_t> diagRingOverflows_{0};  // onProcess couldn't write all samples
     std::atomic<uint32_t> diagProcessCalls_{0};
+    std::atomic<uint32_t> diagRingOverflows_{0};  // onProcess couldn't write all samples
 };
 
 } // namespace crosspad_pc

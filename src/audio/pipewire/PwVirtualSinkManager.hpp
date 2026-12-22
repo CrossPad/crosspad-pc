@@ -22,7 +22,7 @@ class PwVirtualSinkManager : public IVirtualSinkManager {
 public:
     static constexpr uint32_t kMaxSinks = 2;
 
-    bool setup(uint32_t sinkCount) override;
+    bool setup(uint32_t sinkCount, uint32_t sampleRate) override;
     void teardown() override;
     std::vector<VirtualSink> list() const override;
     crosspad::IAudioInput* input(uint32_t index) override;

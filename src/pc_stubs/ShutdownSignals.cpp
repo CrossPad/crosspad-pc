@@ -2,42 +2,56 @@
  * @file ShutdownSignals.cpp
  * @brief See ShutdownSignals.hpp.
  *
- * crosspad_app_shutdown() talks to PipeWire, runs pactl, takes locks and
- * allocates; the signal handler used to call it. A handler runs on whichever
- * thread the kernel picks, in the middle of whatever that thread was doing --
- * inside malloc, or holding the PipeWire loop lock -- and the shutdown then
- * waited for that lock forever: Ctrl-C or a SIGTERM hung the simulator with
- * the desktop's default sink still on CrossPad's input. The handler now only
- * writes the signal number to a pipe; a thread of its own reads it and runs
- * the shutdown as ordinary code.
+ * A POSIX handler runs on whichever thread the kernel picks, in the middle of
+ * whatever that thread was doing -- inside malloc, or holding a lock. So it
+ * only writes the signal's number to a pipe, and a thread of its own goes on
+ * from there as ordinary code. (Windows' C runtime calls it on such a thread.)
  */
 
 #include "pc_stubs/ShutdownSignals.hpp"
 #include "crosspad_app.hpp"
 
+#include <atomic>
 #include <csignal>
 #include <cstdio>
+#include <cstdlib>
+#include <thread>
+
+namespace {
+
+std::atomic<int> s_signal{0};
+
+void quit_by(int sig)
+{
+    s_signal = sig;
+    printf("[PC] %s — shutting down\n", sig == SIGINT ? "SIGINT" : "SIGTERM");
+    crosspad_app_quit();
+}
+
+} // namespace
+
+void pc_end_process(int code)
+{
+    std::fflush(nullptr);
+    if (const int sig = s_signal) {
+        std::signal(sig, SIG_DFL);
+        std::raise(sig);
+    }
+    std::_Exit(code);
+}
 
 #ifdef _MSC_VER
 
-/* The CRT runs a SIGINT/SIGTERM handler on a thread of its own, not inside
- * another thread's code, so the shutdown can run there. */
 void pc_install_shutdown_signals()
 {
-    auto handler = [](int sig) {
-        crosspad_app_shutdown();
-        std::signal(sig, SIG_DFL);
-        std::raise(sig);
-    };
-    std::signal(SIGINT, handler);
-    std::signal(SIGTERM, handler);
+    std::signal(SIGINT, quit_by);
+    std::signal(SIGTERM, quit_by);
 }
 
 #else
 
 #include <cerrno>
 #include <fcntl.h>
-#include <thread>
 #include <unistd.h>
 
 #include <SDL.h>
@@ -57,29 +71,6 @@ void on_signal(int sig)
     errno = saved;
 }
 
-void shutdown_thread()
-{
-    unsigned char b = 0;
-    for (;;) {
-        const ssize_t n = read(s_pipe[0], &b, 1);
-        if (n == 1) break;
-        if (n < 0 && errno == EINTR) continue;
-        return;   // the pipe is gone: nothing will ever arrive
-    }
-    const int sig = b;
-    printf("[PC] %s — shutting down\n", sig == SIGINT ? "SIGINT" : "SIGTERM");
-    fflush(stdout);
-    crosspad_app_shutdown();
-    /* Ended by the signal, as the shell and a supervisor expect: default
-     * action back, and the signal again to the whole process. */
-    struct sigaction dfl = {};
-    dfl.sa_handler = SIG_DFL;
-    sigemptyset(&dfl.sa_mask);
-    sigaction(sig, &dfl, nullptr);
-    kill(getpid(), sig);
-    _exit(128 + sig);   // only if every thread has it blocked
-}
-
 } // namespace
 
 void pc_install_shutdown_signals()
@@ -88,16 +79,19 @@ void pc_install_shutdown_signals()
      * turn the signal into an SDL_QUIT that only a running LVGL loop sees. */
     SDL_SetHint(SDL_HINT_NO_SIGNAL_HANDLERS, "1");
 
-    struct sigaction ign = {};
-    ign.sa_handler = SIG_IGN;
-    sigemptyset(&ign.sa_mask);
-    sigaction(SIGPIPE, &ign, nullptr);
+    std::signal(SIGPIPE, SIG_IGN);
 
-    if (pipe2(s_pipe, O_CLOEXEC) != 0) {
+    if (pipe(s_pipe) != 0) {   // not pipe2(): macOS has none
         perror("[PC] shutdown signal pipe");
         return;
     }
-    std::thread(shutdown_thread).detach();
+    fcntl(s_pipe[0], F_SETFD, FD_CLOEXEC);
+    fcntl(s_pipe[1], F_SETFD, FD_CLOEXEC);
+    std::thread([] {
+        unsigned char sig = 0;
+        while (read(s_pipe[0], &sig, 1) < 0 && errno == EINTR) {}
+        if (sig) quit_by(sig);
+    }).detach();
 
     struct sigaction sa = {};
     sa.sa_handler = on_signal;

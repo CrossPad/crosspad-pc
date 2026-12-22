@@ -2,7 +2,8 @@
  * @file EmuSdCardSlot.cpp
  * @brief Virtual micro SD card slot for the CrossPad PC emulator.
  *
- * Renders a clickable SD card slot on the right edge of the device body.
+ * Renders a clickable card slot under the device, where it is on the bottom
+ * wall.
  * Clicking it opens a native Win32 folder picker dialog to select a
  * working directory that simulates the physical SD card.
  */
@@ -20,23 +21,21 @@
 
 /* ── Layout constants ────────────────────────────────────────────────── */
 
-// SD card slot — bottom-left corner, positioned relative to window bottom.
-// Sits between bottom-left screw and PAD 1 row.
+// Under the bottom wall, where the socket is: the tab, and under it one line
+// with the card's folder
 #include "Stm32EmuWindow.hpp"
 
-static constexpr int32_t SLOT_X = 36;
-static constexpr int32_t SLOT_Y = Stm32EmuWindow::WIN_H - 40;
-static constexpr int32_t SLOT_W = 50;
-static constexpr int32_t SLOT_H = 10;
+static constexpr int32_t SLOT_W = 76;
+static constexpr int32_t SLOT_H = 14;
+static constexpr int32_t SLOT_X = emu_front::SDCARD_X - SLOT_W / 2;
+static constexpr int32_t SLOT_Y = emu_front::BODY_Y + emu_front::BODY_H + 6;
 
-// "SD" label — above slot bar
-static constexpr int32_t ICON_LBL_X = 38;
-static constexpr int32_t ICON_LBL_Y = SLOT_Y - 12;
+static constexpr int32_t ICON_LBL_X = SLOT_X - 34;
+static constexpr int32_t ICON_LBL_Y = SLOT_Y + 1;
 
-// Path label — to the right of slot bar
-static constexpr int32_t PATH_LBL_X = 36;
-static constexpr int32_t PATH_LBL_Y = SLOT_Y + SLOT_H + 2;
-static constexpr int32_t PATH_LBL_W = 55;
+static constexpr int32_t PATH_LBL_W = 200;
+static constexpr int32_t PATH_LBL_X = emu_front::SDCARD_X - PATH_LBL_W / 2;
+static constexpr int32_t PATH_LBL_Y = SLOT_Y + SLOT_H + 4;
 
 // Colors (matching EmuJackPanel style)
 static constexpr uint32_t COLOR_UNMOUNTED = 0x555555;
@@ -80,7 +79,7 @@ void EmuSdCardSlot::create(lv_obj_t* parent)
     lv_obj_set_style_text_font(pathLabel_, &lv_font_montserrat_10, 0);
     lv_obj_set_style_text_color(pathLabel_, lv_color_hex(COLOR_LBL_OFF), 0);
     lv_obj_set_style_text_opa(pathLabel_, LV_OPA_COVER, 0);
-    lv_obj_set_style_text_align(pathLabel_, LV_TEXT_ALIGN_LEFT, 0);
+    lv_obj_set_style_text_align(pathLabel_, LV_TEXT_ALIGN_CENTER, 0);
     lv_label_set_long_mode(pathLabel_, LV_LABEL_LONG_SCROLL_CIRCULAR);
     lv_obj_remove_flag(pathLabel_, (lv_obj_flag_t)(LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE));
 
@@ -219,18 +218,17 @@ std::string EmuSdCardSlot::openFolderDialog()
 
     return result;
 }
-#elif defined(__linux__)
+#elif defined(__linux__) || defined(__APPLE__)
 #include <cstdlib>
 #include "pc_stubs/PcSubprocess.hpp"
-/* ── Linux folder picker: zenity → kdialog fallback ─────────────────────
+/* ── Folder picker: osascript on macOS, zenity → kdialog on Linux ───────
  * Blocking, same modality as the Win32 IFileDialog path. Both tools are
  * spawned with stderr silenced (GTK/Qt warnings) and their trailing newline
- * stripped. Empty result = cancelled or neither tool installed. pc_proc
- * reads the pipe retrying on EINTR: the FreeRTOS POSIX port ticks this
- * process with SIGALRM at 1 kHz without SA_RESTART, and an fgets() that the
- * first tick interrupted closed the stream under the picker (SIGPIPE, status
- * 141) -- every selection looked cancelled. */
+ * stripped. Empty result = cancelled or neither tool installed. */
 
+#ifdef __APPLE__
+static pc_proc::Options pickerOptions() { return {}; }
+#else
 /* A simulator started from a snap-packaged IDE (VS Code) inherits the snap's
  * LD_LIBRARY_PATH, GTK_* and glib schema/pixbuf paths; the host's zenity then
  * dies with "symbol lookup error ... GLIBC_PRIVATE" (status 127) before any
@@ -256,6 +254,7 @@ static pc_proc::Options pickerOptions()
     };
     return opt;
 }
+#endif
 
 static std::string runPicker(const std::vector<std::string>& argv)
 {
@@ -270,6 +269,13 @@ static std::string runPicker(const std::vector<std::string>& argv)
 std::string EmuSdCardSlot::openFolderDialog()
 {
     static const char* kTitle = "Select SD Card Working Directory";
+#ifdef __APPLE__
+    std::string dir = runPicker({"osascript", "-e", "activate", "-e",
+                                 std::string("POSIX path of (choose folder with prompt \"") + kTitle + "\")"});
+    if (dir.size() > 1 && dir.back() == '/') dir.pop_back();
+    if (dir.empty()) printf("[SDCard] Folder picker: cancelled\n");
+    return dir;
+#else
     std::string dir = runPicker({"zenity", "--file-selection", "--directory",
                                  std::string("--title=") + kTitle});
     if (!dir.empty()) return dir;
@@ -282,6 +288,7 @@ std::string EmuSdCardSlot::openFolderDialog()
     printf("[SDCard] Folder picker: cancelled, or neither 'zenity' nor 'kdialog' "
            "runs here; set sdcard_path in device_preferences.json\n");
     return "";
+#endif
 }
 #else
 std::string EmuSdCardSlot::openFolderDialog()

@@ -5,8 +5,10 @@
  * @file PcAudioModule.hpp
  * @brief PC IAudioModule built on AbstractAudioModule.
  *
- * Wraps RtAudio output devices (PcAudioOutput) as IAudioStream instances
- * and runs the audio pipeline on a dedicated std::thread. DSP is done in
+ * Wraps the output devices (PcAudioOutput) as IAudioStream instances. The
+ * first one that is playing has the pipeline render each time it asks for
+ * sound, on its own thread: nothing waits in a ring on the way to it. With no
+ * device playing a thread renders at the clock's pace. DSP is done in
  * float by the node chain inherited from AbstractAudioModule; conversion
  * to the stream's native format happens only at push boundary.
  *
@@ -22,9 +24,11 @@
 #include <atomic>
 #include <thread>
 #include <memory>
+#include <mutex>
 #include <vector>
 
-class PcAudioOutput;
+#include "PcAudio.hpp"
+
 class PcAudioInput;
 class AudioMixerEngine;
 
@@ -57,10 +61,9 @@ private:
  * @brief PC audio processing pipeline.
  *
  * Inherits the float bus + node chain default pipeline from
- * AbstractAudioModule. Owns two output streams (OUT1/OUT2). Runs
- * process() on a dedicated thread paced to frame duration.
+ * AbstractAudioModule. Owns two output streams (OUT1/OUT2).
  */
-class PcAudioModule : public crosspad::AbstractAudioModule {
+class PcAudioModule : public crosspad::AbstractAudioModule, public IRenderOnDemand {
 public:
     static constexpr uint8_t NUM_OUTPUTS = 2;
     /// A third mixer bus nothing plays: the pads alone, what a song bounce
@@ -114,6 +117,12 @@ public:
 
     bool isRunning() const { return running_.load(); }
 
+    bool renderFor(PcAudioOutput& out, uint32_t frames) override;
+
+    /// Blocks the open outputs did not get in time so far. What was heard: a
+    /// late pass alone their rings cover.
+    unsigned missedBlocks() const;
+
 private:
     PcRtAudioOutputStream outputs_[NUM_OUTPUTS];
     AudioMixerEngine* mixer_ = nullptr;
@@ -126,8 +135,8 @@ private:
     std::unique_ptr<std::thread> thread_;
 
 public:
-    // Diagnostic counters for the paced loop (crackle hunt): written on the
-    // module thread, read from the GUI diag reporter.
+    // Diagnostic counters: written by who renders, read from the GUI diag
+    // reporter. The period is the paced loop's alone.
     std::atomic<uint32_t> diagCycles_{0};
     std::atomic<uint64_t> diagPeriodUsSum_{0};   // sum of loop periods (us)
     std::atomic<uint32_t> diagPeriodUsMax_{0};
@@ -146,6 +155,15 @@ private:
     std::chrono::steady_clock::time_point overflowLastLog_{};
     static constexpr std::chrono::seconds overflowLogPeriod{10};
 
+    /// An output that asked for nothing for this long renders no more.
+    static constexpr int64_t kSilentNs = 200000000;
+    std::atomic<int64_t> askedAt_[NUM_OUTPUTS] = {};
+    std::mutex render_;   ///< held by who renders; two only meet when they change over
+    std::atomic<uint32_t> late_{0};
+
+    /// The output that has the pipeline render, NUM_OUTPUTS for none.
+    uint8_t driver(int64_t now) const;
+    void timedProcess();
     void audioThreadFunc();
     void processMixer();
 };

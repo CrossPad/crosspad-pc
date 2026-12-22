@@ -11,11 +11,11 @@ namespace crosspad_pc {
 
 namespace {
 const char* kDescriptions[PwVirtualSinkManager::kMaxSinks] = {
-    "CrossPad IN#1", "CrossPad IN#2",
+    "CrossPad IN 1/2", "CrossPad IN 3/4",
 };
 } // namespace
 
-bool PwVirtualSinkManager::setup(uint32_t sinkCount)
+bool PwVirtualSinkManager::setup(uint32_t sinkCount, uint32_t sampleRate)
 {
     if (!PwContext::instance().init()) return false;
 
@@ -25,7 +25,7 @@ bool PwVirtualSinkManager::setup(uint32_t sinkCount)
     uint32_t started = 0;
     for (uint32_t i = 0; i < sinkCount; ++i) {
         std::string nodeName = instance::nodeName("crosspad_vin" + std::to_string(i + 1));
-        if (caps_[i].start(nodeName.c_str(), instance::description(kDescriptions[i]).c_str(), 48000))
+        if (caps_[i].start(nodeName.c_str(), instance::description(kDescriptions[i]).c_str(), sampleRate))
             ++started;
         else
             printf("[PwVirtualSinkManager] failed to start '%s'\n", nodeName.c_str());
