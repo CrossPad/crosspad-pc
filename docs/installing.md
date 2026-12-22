@@ -46,6 +46,13 @@ Debian package, with a menu entry; update it by installing the newer one:
 
     sudo apt install ./CrossPad-Linux-x86_64.deb
 
+## Adding apps
+
+[Runtime apps](runtime-apps.md) install into any of the packages with
+`CrossPad --install-app <folder or zip>` (on macOS the program is
+`/Applications/CrossPad.app/Contents/MacOS/CrossPad`). Apps written in Python
+need Python 3 on the computer.
+
 ## Making the packages
 
 A release build, then CPack (the AppImage has its own script):

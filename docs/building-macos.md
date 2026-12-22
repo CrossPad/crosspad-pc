@@ -24,8 +24,8 @@ ctest --preset macos-debug
 After `git pull`: `git submodule update --init --recursive`, then build.
 `scripts/run.sh` builds when a source is newer than the binary, and runs.
 
-The device window is 800x942 points, taller than a laptop's screen may be:
-`bin/CrossPad --lcd` (the panel alone) or `bin/CrossPad --fullscreen` then.
+The device window is 800x942 points and is drawn smaller, as a whole, where
+the screen has less room.
 
 ## Permissions macOS asks for
 
@@ -73,15 +73,17 @@ Virtual audio devices, self-update (pull and build), GLOBAL keyboard capture.
 ## What is checked by whom
 
 CI builds it, runs the tests and starts the packaged app headless on a hosted
-macOS runner (arm64); one such runner has also run it with a real window,
-received a MIDI note and opened BlackHole as output and input. It has no Retina
-screen, no USB and no Bluetooth, so these are checked by hand on a Mac:
+macOS runner (arm64). One such runner has also run it with a real window, played
+its synth into BlackHole and recorded it back, sent MIDI both ways over a virtual
+port, restarted it with `F11` and quit it with `Cmd+Q` and `Cmd+W`. It has no
+Retina screen, no USB and no Bluetooth, so these are checked by hand on a Mac:
 
 - [ ] Window draws, mouse and keys work, `Cmd+Q` and `Cmd+W` quit
 - [ ] RST (bottom edge) restarts the simulator
 - [ ] Audio out: play pads, hear it; change the output in the jack panel
 - [ ] Audio in: pick the microphone, see the level
-- [ ] MIDI with a real CrossPad, both directions (pads play, its LEDs follow)
+- [ ] MIDI with a real CrossPad, both directions (pads play; the DAW Control app
+      sends what the pads send)
 - [ ] USB serial: the serial monitor shows a CrossPad's log
 - [ ] BLE MIDI: scan and connect
 - [ ] Retina: the window is sharp; `bin/CrossPad --hires` uses real pixels

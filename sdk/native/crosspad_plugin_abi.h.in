@@ -1,0 +1,10 @@
+#pragma once
+/* What a native app and the CrossPad that loads it have to agree on; made when
+ * CrossPad's build is configured (cmake/plugin_sdk.cmake). */
+#include <cstddef>
+#ifdef _LIBCPP_VERSION
+#define CROSSPAD_PLUGIN_STDLIB "libc++"
+#else
+#define CROSSPAD_PLUGIN_STDLIB "libstdc++"
+#endif
+#define CROSSPAD_PLUGIN_ABI "@CROSSPAD_PLUGIN_ABI@ " CROSSPAD_PLUGIN_STDLIB

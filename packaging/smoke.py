@@ -5,8 +5,10 @@
 
 PACKAGE is the .zip, -Setup.exe, .dmg, .deb or .AppImage CI built; PACKAGE may
 also be a directory `cmake --install --component app` filled. Fails when the
-program does not answer on its control port or its screen is blank. OUTDIR gets
-home.png, instructions.png and log.txt. No sound, no MIDI.
+program does not answer on its control port, its screen is blank or (where there
+is a Python 3) the runtime app sdk/examples/hello does not install and draw.
+OUTDIR gets home.png, instructions.png, hello.png and log.txt. No sound, no
+MIDI.
 """
 import base64, contextlib, json, os, shutil, socket, struct, subprocess, sys
 import tempfile, time, zipfile, zlib
@@ -114,6 +116,22 @@ def shot(out: Path):
     assert n > 16, f"{out.name} is blank"
 
 
+HELLO = Path(__file__).resolve().parent.parent / "sdk" / "examples" / "hello"
+
+
+def hello(out: Path):
+    """The installed example app is up: its Python SDK came with the package."""
+    assert request({"cmd": "app_start", "name": "Hello"}).get("ok")
+    for _ in range(40):
+        time.sleep(0.5)
+        if request({"cmd": "ui_find", "text": "Press a pad"}).get("count"):
+            break
+    else:
+        sys.exit(f"the Hello app drew nothing: {request({'cmd': 'runtime_apps'})}")
+    shot(out / "hello.png")
+    assert (out / "hello.png").read_bytes() != (out / "home.png").read_bytes()
+
+
 def main():
     package, outdir = Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve()
     outdir.mkdir(parents=True, exist_ok=True)
@@ -126,6 +144,13 @@ def main():
                        CROSSPAD_REMOTE_PORT=str(PORT), CROSSPAD_REMOTE_REQUIRED="1",
                        CROSSPAD_PROFILE_DIR=str(tmp / "profile"))
             env.pop("CROSSPAD_ASSETS", None)
+            python = any(shutil.which(p) for p in ("python3", "python", "py"))
+            if python:
+                print("+", program, "--install-app", HELLO, flush=True)
+                subprocess.run([str(program), "--install-app", str(HELLO)], cwd=tmp, env=env, check=True,
+                               timeout=60)
+            else:
+                print("No Python 3 on this machine: the runtime app is not tried")
             log = outdir / "log.txt"
             with log.open("wb") as f:
                 # cwd outside the checkout: the assets have to come from the package.
@@ -144,6 +169,8 @@ def main():
                 assert request({"cmd": "app_start", "name": "Instructions"}).get("ok")
                 time.sleep(2)
                 shot(outdir / "instructions.png")
+                if python:
+                    hello(outdir)
             finally:
                 proc.kill()
                 proc.wait()

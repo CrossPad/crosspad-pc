@@ -1,0 +1,7 @@
+{
+  "id": "hello",
+  "name": "Hello",
+  "version": "1.0",
+  "type": "process",
+  "entry": "main.py"
+}
