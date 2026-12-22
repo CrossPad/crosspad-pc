@@ -31,9 +31,19 @@ jobs:
       - name: Run headless
         if: success() || failure()
         run: python3 .github/workflows/mac_probe.py dummy
+      - name: A sound device and MIDI for the runner
+        if: success() || failure()
+        run: |
+          brew install blackhole-2ch
+          sudo killall coreaudiod || true
+          python3 -m venv venv && venv/bin/pip install -q python-rtmidi
+          system_profiler SPAudioDataType
       - name: Run with Cocoa
         if: success() || failure()
-        run: python3 .github/workflows/mac_probe.py cocoa
+        run: venv/bin/python .github/workflows/mac_probe.py cocoa
+      - name: Restart itself (F11 in --lcd)
+        if: success() || failure()
+        run: python3 .github/workflows/mac_probe.py lcd
       - uses: actions/upload-artifact@v4
         if: success() || failure()
         with:
