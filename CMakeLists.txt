@@ -802,6 +802,8 @@ endforeach()
 foreach(_asset ${_crosspad_gui_assets} ${_crosspad_app_assets})
     file(COPY "${_asset}" DESTINATION "${_crosspad_asset_stage}")
 endforeach()
+# The Instructions app's text.
+file(COPY "${CMAKE_SOURCE_DIR}/docs/instructions.md" DESTINATION "${_crosspad_asset_stage}/docs")
 # Kit icons (config/fw_kits/icons/<kit>.png) as the board draws them, for a
 # slot whose package is not on the card: the Firmware views ask for the icon
 # of its kit (src/fw/PcFwViewService.cpp).
