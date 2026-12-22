@@ -299,6 +299,11 @@ add_compile_definitions($<$<BOOL:${LV_USE_FFMPEG}>:LV_USE_FFMPEG=1>)
 # when built as a separate DLL)
 set(BUILD_SHARED_LIBS OFF)
 
+# A quarter of a first build, and nothing here uses them.
+foreach(_part BUILD_DEMOS BUILD_EXAMPLES USE_THORVG_INTERNAL)
+    set(CONFIG_LV_${_part} OFF CACHE BOOL "" FORCE)
+endforeach()
+
 # Code includes "lvgl/lvgl.h": with an LVGL other than the submodule, that name
 # has to reach it before the project root (where the submodule sits) does.
 if(NOT CP_LVGL_DIR STREQUAL "${CMAKE_SOURCE_DIR}/lvgl")
@@ -447,7 +452,7 @@ set(CROSSPAD_EXTRA_SOURCES "" CACHE STRING "Extra source files to build into the
 if(CROSSPAD_EXTRA_SOURCES)
     list(APPEND MAIN_SOURCES ${CROSSPAD_EXTRA_SOURCES})
 endif()
-set(MAIN_LIBS lvgl lvgl::examples lvgl::demos lvgl::thorvg ${SDL2_LIBRARIES} ArduinoJson)
+set(MAIN_LIBS lvgl ${SDL2_LIBRARIES} ArduinoJson)
 
 # FreeRTOS entry point + platform port
 if(EMSCRIPTEN)

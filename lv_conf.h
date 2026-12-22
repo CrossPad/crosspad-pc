@@ -841,7 +841,7 @@
 
 #define LV_USE_LIST       1
 
-#define LV_USE_LOTTIE     1
+#define LV_USE_LOTTIE     0
 
 #define LV_USE_MENU       1
 
@@ -1088,11 +1088,11 @@
  *  Requires `LV_USE_MATRIX = 1`
  *  and a rendering engine supporting vector graphics, e.g.
  *  (LV_USE_DRAW_SW and LV_USE_THORVG) or LV_USE_DRAW_VG_LITE or LV_USE_NEMA_VG. */
-#define LV_USE_VECTOR_GRAPHIC  1
+#define LV_USE_VECTOR_GRAPHIC  0
 
 /** Enable ThorVG (vector graphics library) from the src/libs folder.
  *  Requires LV_USE_VECTOR_GRAPHIC */
-#define LV_USE_THORVG_INTERNAL 1 
+#define LV_USE_THORVG_INTERNAL 0
 
 /** Enable ThorVG by assuming that its installed and linked to the project
  *  Requires LV_USE_VECTOR_GRAPHIC */
@@ -1487,10 +1487,10 @@
 *======================*/
 
 /** Enable examples to be built with the library. */
-#define LV_BUILD_EXAMPLES 1
+#define LV_BUILD_EXAMPLES 0
 
 /** Build the demos */
-#define LV_BUILD_DEMOS 1
+#define LV_BUILD_DEMOS 0
 
 /*===================
  * DEMO USAGE
@@ -1574,12 +1574,6 @@
     #define LV_USE_FLOAT 0
     #undef  LV_USE_MATRIX
     #define LV_USE_MATRIX 0
-    #undef  LV_USE_VECTOR_GRAPHIC
-    #define LV_USE_VECTOR_GRAPHIC 0
-    #undef  LV_USE_THORVG_INTERNAL
-    #define LV_USE_THORVG_INTERNAL 0
-    #undef  LV_USE_LOTTIE
-    #define LV_USE_LOTTIE 0
     #undef  LV_OBJ_STYLE_CACHE
     #define LV_OBJ_STYLE_CACHE 0
     #undef  LV_FONT_FMT_TXT_LARGE
