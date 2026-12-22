@@ -11,6 +11,7 @@
 
 #include <fstream>
 #include <thread>
+#include <vector>
 
 namespace fs = std::filesystem;
 using namespace pc_apps;
@@ -94,6 +95,61 @@ TEST_CASE("runtime apps: installed whole, replaced, removed", "[runtime]")
     CHECK(listPackages().size() == 1);
     error.clear();
     CHECK_FALSE(removePackage("the-app", error));
+}
+
+/// A .zip of stored entries, any name: what a hostile archive can hold.
+static void makeZip(const fs::path& to, const std::vector<std::pair<std::string, std::string>>& entries)
+{
+    std::string data, index;
+    const auto put = [](std::string& out, uint32_t v, int bytes) {
+        for (int i = 0; i < bytes; i++) out += static_cast<char>(v >> (8 * i));
+    };
+    for (const auto& [name, body] : entries) {
+        uint32_t crc = 0xffffffffu;
+        for (unsigned char c : body) {
+            crc ^= c;
+            for (int k = 0; k < 8; k++) crc = crc >> 1 ^ (0xedb88320u & (0u - (crc & 1)));
+        }
+        crc = ~crc;
+        // version, flags, method, time, date, crc, sizes, name and extra lengths
+        std::string common;
+        put(common, 20, 2); put(common, 0, 2); put(common, 0, 2); put(common, 0, 4); put(common, crc, 4);
+        put(common, static_cast<uint32_t>(body.size()), 4); put(common, static_cast<uint32_t>(body.size()), 4);
+        put(common, static_cast<uint32_t>(name.size()), 2); put(common, 0, 2);
+        const uint32_t at = static_cast<uint32_t>(data.size());
+        put(data, 0x04034b50, 4); data += common + name + body;
+        put(index, 0x02014b50, 4); put(index, 20, 2); index += common;
+        put(index, 0, 2); put(index, 0, 2); put(index, 0, 2); put(index, 0, 4); put(index, at, 4); index += name;
+    }
+    const uint32_t at = static_cast<uint32_t>(data.size()), n = static_cast<uint32_t>(entries.size());
+    std::string end;
+    put(end, 0x06054b50, 4); put(end, 0, 4); put(end, n, 2); put(end, n, 2);
+    put(end, static_cast<uint32_t>(index.size()), 4); put(end, at, 4); put(end, 0, 2);
+    std::ofstream(to, std::ios::binary) << data << index << end;
+}
+
+TEST_CASE("runtime apps: a .zip runs nothing and writes nowhere else", "[runtime]")
+{
+    const std::string manifest = R"({"id":"zipped","name":"Z","entry":"main.py"})";
+    // Modules `python -m zipfile` imports, were the archive's folder on its path.
+    const fs::path marker = workDir() / "marker";
+    const std::string plant = "open(r'" + marker.generic_string() + "', 'w').close()\n";
+    makeZip(workDir() / "planted.zip", {{"manifest.json", manifest}, {"main.py", "pass\n"},
+                                        {"zlib.py", plant}, {"struct.py", plant}, {"zipfile.py", plant}});
+    std::string error;
+    const std::string id = installPackage(workDir() / "planted.zip", error);
+    INFO(error);
+    CHECK(id == "zipped");
+    CHECK_FALSE(fs::exists(marker));
+
+    const fs::path outside = workDir() / "absolute-evil";
+    makeZip(workDir() / "evil.zip", {{"manifest.json", manifest}, {"main.py", "pass\n"}, {"../evil", "x"},
+                                     {"../../evil", "x"}, {outside.generic_string(), "x"}});
+    installPackage(workDir() / "evil.zip", error);
+    CHECK_FALSE(fs::exists(outside));
+    CHECK_FALSE(fs::exists(appsDir() / "evil"));
+    CHECK_FALSE(fs::exists(appsDir().parent_path() / "evil"));
+    CHECK_FALSE(fs::exists(workDir() / "evil"));
 }
 
 TEST_CASE("runtime apps: a line is a message or goes to the log", "[runtime]")
