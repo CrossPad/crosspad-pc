@@ -64,6 +64,36 @@ int encoder_watch(void*, SDL_Event* e)
 
 } // namespace
 
+int sdl_encoder_key_filter(SDL_Event* e)
+{
+    if (e->type != SDL_KEYDOWN && e->type != SDL_KEYUP) return 1;
+    if (e->key.keysym.mod & (KMOD_GUI | KMOD_CTRL | KMOD_ALT)) return 1;   // the system's shortcuts
+    const SDL_Keycode k = e->key.keysym.sym;
+    const bool down = e->type == SDL_KEYDOWN;
+    int turn = 0;
+    if (k == SDLK_UP || k == SDLK_LEFT) turn = -1;
+    else if (k == SDLK_DOWN || k == SDLK_RIGHT) turn = 1;
+    else if (k != SDLK_RETURN && k != SDLK_KP_ENTER) return 1;
+    SDL_Event out = {};
+    out.common.timestamp = e->common.timestamp;
+    if (turn) {
+        if (!down) return 0;                       // held, it repeats: one step a repeat
+        out.type = SDL_MOUSEWHEEL;
+        out.wheel.windowID = e->key.windowID;
+        out.wheel.y = -turn;                       // the wheel's sense: down is the next one
+        out.wheel.which = CROSSPAD_REMOTE_MOUSE_ID;   // exact: a key is not sped up
+    } else {
+        if (e->key.repeat) return 0;
+        out.type = down ? SDL_MOUSEBUTTONDOWN : SDL_MOUSEBUTTONUP;
+        out.button.windowID = e->key.windowID;
+        out.button.which = CROSSPAD_REMOTE_MOUSE_ID;
+        out.button.button = SDL_BUTTON_MIDDLE;
+        out.button.state = down ? SDL_PRESSED : SDL_RELEASED;
+    }
+    *e = out;
+    return 1;
+}
+
 int sdl_encoder_pending(void) { return (int)s_steps.size(); }
 
 lv_indev_t* sdl_encoder_create(lv_display_t* disp)
