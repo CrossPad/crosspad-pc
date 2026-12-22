@@ -141,8 +141,9 @@ read-only, silent, no serial port, no BLE, its settings (the board's) in
   change there. A CrossPad's request opens one view at a time, one request in
   5 s counts, and only the CrossPad on the simulator's MIDI input is heard.
 - What inputs do not carry is not followed: the files on the board's card
-  (kits, songs, the tempo of a loaded scene), audio meters, the Settings pages
-  only the board or only the simulator has.
+  (kits, songs, the tempo of a loaded scene), audio meters. Settings has the
+  CrossPad's rows (`twin::realBoard()`); what is on the pages only the board
+  has is not shown.
 - On Windows a MIDI port serves one program: a simulator that holds the
   CrossPad's lets go of it within 3 s while a view is open, and takes it back
   after (a named event, `twin_view::needsMidiPort()`). Another program that

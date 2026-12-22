@@ -515,8 +515,20 @@ class Walk:
                 if s.focus != i:
                     break
                 self.check(s)
+        self.spin()
         self.one_mark()
         return Screen(self.sim)
+
+    def spin(self):
+        """Quick turns, several steps in one read: only a text to scroll may hold the encoder unpressed."""
+        for n in (3, 5, -4, 7, -9):
+            self.sim.rotate(n)
+            s = Screen(self.sim)
+            if s.editing and s.focus is not None and (
+                    s.on_bar(s.focus) or s.node.get(s.focus, {}).get("cls") == "button"):
+                self.note("trapped", f"a quick turn leaves the encoder on {s.label(s.focus)}")
+                self.leave_edit(s)
+                return
 
     def look(self, s, n):
         """The display with the focus on @p n, kept for one_mark()."""

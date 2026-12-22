@@ -303,6 +303,11 @@ lv_obj_t* lcd_root() { lv_obj_t* a = crosspad_app_container(); return a ? lv_obj
 bool s_heapKnown = false;
 uint8_t s_ramPct = 0, s_psramPct = 0;
 bool s_arKnown = false, s_stmConfig = false;
+#ifdef __EMSCRIPTEN__
+bool s_realBoard = true;
+#else
+bool s_realBoard = false;
+#endif
 crosspad_gui::AudioRouteState s_ar{};
 std::string s_boardSong;                // the project open on the board's card ("" unknown)
 bool s_songPending = false;             // asked the twin's engine to open it
@@ -714,5 +719,7 @@ bool audioRoute(crosspad_gui::AudioRouteState* out) {
     return true;
 }
 bool stmConfig() { return s_stmConfig; }
+bool realBoard() { return s_realBoard; }
+void setRealBoard(bool real) { s_realBoard = real; }
 
 } // namespace twin

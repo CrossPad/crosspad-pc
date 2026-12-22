@@ -280,15 +280,13 @@ public:
         initAssetPath();
     }
 
-#ifdef __EMSCRIPTEN__
-    /* The board's platform, as TWIN_STATE reports it: the apps show the rows
-     * and states the board would. The twin never drives them. */
-    bool usbAudioSupported() override { return true; }
-    bool usbTransferSupported() override { return true; }
-    bool audioRouteSupported() override { return true; }
+    /* While a CrossPad is followed, its platform as TWIN_STATE reports it: the
+     * apps show the rows and states it would. The twin never drives them. */
+    bool usbAudioSupported() override { return twin::realBoard(); }
+    bool usbTransferSupported() override { return twin::realBoard(); }
+    bool audioRouteSupported() override { return twin::realBoard(); }
     bool getAudioRoute(crosspad_gui::AudioRouteState& out) override { return twin::audioRoute(&out); }
     bool hasStmConfigWrite() override { return twin::stmConfig(); }
-#endif
     crosspad_gui::HeapStats getHeapStats() override {
         uint8_t r = 0, p = 0;   // the board's, while following one
         if (twin::heap(&r, &p)) return {100u - r, 100u, 100u - p, 100u};

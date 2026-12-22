@@ -121,20 +121,24 @@ void BoardLink::poll(double nowMs) {
         text(kNotify, "TWIN 1");
     }
     if (isLocked && !wasLocked_) {                            // a (new) lock: the board may have changed under us
-        request("TWIN_HELLO", [this](const std::string& r) {
-            version_ = value(r, " ver=").substr(0, 40);
-            // Never the board's own build here (LVGL 9.5): the tree's hash is no measure.
-            setSameSources(false);
-            printf("[twin] the board: %s\n", r.empty() ? "no answer to TWIN_HELLO" : r.substr(0, r.find_first_of("\r\n")).c_str());
-            const std::string proto = value(r, " proto=");
-            if (!proto.empty() && atoi(proto.c_str()) != twin_state::kProtocol)
-                printf("[twin] it speaks protocol %s, this is %d: update the older one\n", proto.c_str(), twin_state::kProtocol);
-        });
+        version_.clear();
         checkAt_ = -1e9;
     }
     wasLocked_ = isLocked;
     if (isLocked && queue_.empty() && (askNow || nowMs - checkAt_ >= kCheckMs)) {
         checkAt_ = nowMs;
+        // Asked until it says: a board that has just started answers "not_ready".
+        if (version_.empty()) request("TWIN_HELLO", [this](const std::string& r) {
+            version_ = value(r, " ver=").substr(0, 40);
+            if (version_.empty()) return;
+            // Never the board's own build here (LVGL 9.5): the tree's hash is no measure.
+            setSameSources(false);
+            setRealBoard(value(r, " src=") != "simulator");
+            printf("[twin] the board: %s\n", r.substr(0, r.find_first_of("\r\n")).c_str());
+            const std::string proto = value(r, " proto=");
+            if (!proto.empty() && atoi(proto.c_str()) != twin_state::kProtocol)
+                printf("[twin] it speaks protocol %s, this is %d: update the older one\n", proto.c_str(), twin_state::kProtocol);
+        });
         request("TWIN_STATE", [this](const std::string& r) {
             if (r.rfind("TWIN_STATE", 0) == 0) check(r);
             if (wantSettings()) { settings_.clear(); fetchSettings(); }

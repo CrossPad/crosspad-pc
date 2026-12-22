@@ -11,6 +11,7 @@
 #include "pc_stubs/pc_platform.h"
 #include "crosspad_app.hpp"
 #include "twin/Follow.hpp"
+#include "twin/Lockstep.hpp"
 #include <cstdio>
 
 #ifdef USE_BLE
@@ -269,6 +270,10 @@ static void register_ble_category() {
 
 #endif // USE_BLE
 
+static void cat_build_on_board(lv_obj_t* parent, lv_group_t*) {
+    crosspad_gui::settings_section_header(parent, "Shown on the CrossPad only");
+}
+
 /* ── App create / destroy ────────────────────────────────────────────── */
 
 lv_obj_t * lv_CreateSettings(lv_obj_t * parent, App * a) {
@@ -278,6 +283,18 @@ lv_obj_t * lv_CreateSettings(lv_obj_t * parent, App * a) {
 
     // Register PC-specific settings categories
     crosspad_gui::settings_ui_clear_extra_categories();
+    if (twin::realBoard()) {
+        /* The CrossPad's own pages (platform-idf's settings_app.cpp), so that a
+         * touch on a row finds the same one here. */
+        for (const crosspad_gui::SettingsCategory& c : std::initializer_list<crosspad_gui::SettingsCategory>{
+                 {"Motion MIDI", LV_SYMBOL_GPS, cat_build_on_board},
+                 {"BLE MIDI", LV_SYMBOL_BLUETOOTH, cat_build_on_board},
+                 {"WiFi", LV_SYMBOL_WIFI, cat_build_on_board},
+                 {"USB host", LV_SYMBOL_USB, cat_build_on_board},
+                 {"Updates", LV_SYMBOL_DOWNLOAD, cat_build_on_board}})
+            crosspad_gui::settings_ui_add_category(c);
+        return crosspad_gui::settings_app_create(parent, a);
+    }
     crosspad_gui::settings_ui_add_category({"Window", LV_SYMBOL_IMAGE, cat_build_window});
     crosspad_gui::settings_ui_add_category({"USB / UART", LV_SYMBOL_USB, cat_build_usb});
 #ifdef USE_BLE

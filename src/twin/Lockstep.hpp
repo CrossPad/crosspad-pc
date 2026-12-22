@@ -81,4 +81,9 @@ bool heap(uint8_t* ramPct, uint8_t* psramPct);
 bool audioRoute(crosspad_gui::AudioRouteState* out);
 bool stmConfig();
 
+/** What is followed is a CrossPad, not a simulator playing one: Settings has the
+ *  CrossPad's pages then, row for row. Always so in the browser. */
+bool realBoard();
+void setRealBoard(bool real);
+
 } // namespace twin
