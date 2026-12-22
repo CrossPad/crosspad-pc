@@ -27,6 +27,8 @@ static int sdlEventWatcher(void* userdata, SDL_Event* event)
     if (event->type == SDL_KEYDOWN || event->type == SDL_KEYUP) {
         bool pressed = (event->type == SDL_KEYDOWN);
         bool isRepeat = (event->key.repeat != 0);
+        // Cmd+Q, Cmd+W: the system's shortcuts, not pads
+        if (pressed && (event->key.keysym.mod & KMOD_GUI)) return 0;
         if (self->getKeyboardCapture().handleKey(event->key.keysym.sym, pressed, isRepeat))
             return 0;  // consumed — don't pass to LVGL
     }
