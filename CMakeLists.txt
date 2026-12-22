@@ -495,7 +495,7 @@ endif()
 # Audio sources and libraries
 if(USE_AUDIO)
     list(APPEND MAIN_SOURCES src/audio/PcAudio.cpp src/audio/PcAudioInput.cpp src/audio/PcAudioModule.cpp)
-    list(APPEND MAIN_SOURCES src/audio/audio_platform.cpp)
+    list(APPEND MAIN_SOURCES src/audio/AudioDevices.cpp src/audio/audio_platform.cpp)
     if(NOT EMSCRIPTEN)
         list(APPEND MAIN_LIBS rtaudio)
     endif()
