@@ -774,7 +774,15 @@ std::string PcUpdater::getCurrentExePath()
     ssize_t len = readlink("/proc/self/exe", buf, sizeof(buf) - 1);
     if (len < 0) return "";
     buf[len] = '\0';
-    return std::string(buf);
+    std::string path(buf);
+    // Built anew or updated while this one runs: the kernel marks the old
+    // file, and the path is the new one's.
+    static const std::string kGone = " (deleted)";
+    if (path.size() > kGone.size() && path.compare(path.size() - kGone.size(), kGone.size(), kGone) == 0
+        && !fs::exists(path)) {
+        path.erase(path.size() - kGone.size());
+    }
+    return path;
 }
 
 std::string PcUpdater::getCacheDir()

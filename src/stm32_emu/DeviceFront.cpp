@@ -12,6 +12,7 @@
 
 #include <crosspad/pad/PadManager.hpp>
 #include "crosspad-gui/components/power_gesture.h"
+#include "crosspad-gui/components/ui_toast.h"
 #ifndef __EMSCRIPTEN__
 #include "fw/PcFirmware.hpp"
 #endif
@@ -199,7 +200,10 @@ void DeviceFront::createResetButton(lv_obj_t* parent)
         lv_obj_set_style_bg_color(static_cast<lv_obj_t*>(lv_event_get_user_data(e)),
                                   lv_color_hex(code == LV_EVENT_PRESSED ? 0x2A2A30 : 0x6A6A72), 0);
     }, LV_EVENT_ALL, pin);
-    lv_obj_add_event_cb(hole, [](lv_event_t*) { pc_fw::restartSelf(); }, LV_EVENT_CLICKED, nullptr);
+    lv_obj_add_event_cb(hole, [](lv_event_t*) {
+        // does not come back when it works
+        if (!pc_fw::restartSelf()) ui_toast_show("Could not restart", 3000, UI_TOAST_ERROR);
+    }, LV_EVENT_CLICKED, nullptr);
 
     lv_obj_t* label = lv_label_create(parent);
     lv_label_set_text(label, "RST");

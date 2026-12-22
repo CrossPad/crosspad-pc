@@ -27,8 +27,10 @@ KNOB_MM, KNOB_X_MM, KNOB_Y_MM = 13.0, 30.5, 31.0
 SCREWS = ((-35, 51, 8), (35, 51, -21), (-35, 11, 33), (35, 11, 3), (-35, -51, -14), (35, -51, 27))
 PAD_SCREWS = ((-15, -8.5, 19), (15, -8.5, -9), (-15, -38.5, -31), (15, -38.5, 12))
 
-# The walls' own screws, two in each: how far from the middle
+# The walls' own screws, two in each: how far from the middle, and how thick
+# the head is
 WALL_SCREW_X_MM, WALL_SCREW_Y_MM = 28.5, 44.5
+WALL_SCREW_HEAD_MM = 0.6
 
 # Connectors, on the side walls: (x, y) in the model frame
 JACK_TOP_X_MM = {'in1': -22.5, 'in2': -11.0, 'usb': 0.0, 'midi_in': 11.0, 'midi_out': 22.5}

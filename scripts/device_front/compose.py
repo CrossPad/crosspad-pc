@@ -132,7 +132,7 @@ def sunk_screw(cx, cy, turn):
 # The walls' screws, seen from the side: heads hardly thicker than a sheet.
 def wall_screw(cx, cy, dx, dy):
     """At the wall's edge point (cx, cy), standing out towards (dx, dy)."""
-    half, out, size = 13, 2.6, 40
+    half, out, size = 13, g.WALL_SCREW_HEAD_MM * P, 40
     x0, y0 = math.floor(cx) - size // 2, math.floor(cy) - size // 2
     img = Image.new('RGBA', (size * SS, size * SS), (0, 0, 0, 0))
     px = img.load()
