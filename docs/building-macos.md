@@ -1,6 +1,6 @@
 # The CrossPad simulator on macOS
 
-Status: **builds and runs on macOS** (owner report, 2026-10); not in CI. MIDI
+Status: **builds and runs on macOS** (owner report, 2026-10); CI builds, tests and packages it (docs/installing.md). MIDI
 (CoreMIDI) and audio (CoreAudio) are not well tested. Not available on macOS:
 serial ports (USB/UART), virtual audio devices, the SD-card folder picker,
 self-update and GLOBAL keyboard capture. BLE is unverified.
@@ -46,8 +46,6 @@ Build steps: https://crosspad.app/docs/start-here/pc-simulator/ (macOS tab).
   CoreBluetooth), but this project enables only `C CXX`, so it may need
   `enable_language(OBJCXX)`. Until someone checks, build with `-DUSE_BLE=OFF`
   (the site's macOS command does).
-- **No macOS build entry or CI job.** `build.py` / `build.bat` are Windows;
-  use the plain `cmake -G Ninja` lines from the site.
 
 ## Verify (on a Mac)
 

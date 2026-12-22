@@ -188,13 +188,12 @@ bool slotBootable(int slot) {
  * was told itself passes it on through the environment. */
 void shareAssets() {
     if (std::getenv("CROSSPAD_ASSETS")) return;
-    const fs::path dir = fs::path(PcUpdater::getCurrentExePath()).parent_path() / "assets";
-    std::error_code ec;
-    if (!fs::is_directory(dir, ec)) return;
+    const std::string dir = pc_platform_find_assets();
+    if (dir.empty()) return;
 #ifdef _WIN32
-    _putenv_s("CROSSPAD_ASSETS", dir.string().c_str());
+    _putenv_s("CROSSPAD_ASSETS", dir.c_str());
 #else
-    setenv("CROSSPAD_ASSETS", dir.string().c_str(), 1);
+    setenv("CROSSPAD_ASSETS", dir.c_str(), 1);
 #endif
 }
 

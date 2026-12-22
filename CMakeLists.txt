@@ -162,8 +162,6 @@ if(EMSCRIPTEN)
     set(SDL2_LIBRARIES "")
     # Web MIDI / WebAudio stand in for RtMidi / RtAudio (src/wasm/web_io.cpp).
     include_directories(${SDL2_INCLUDE_DIRS} ${PROJECT_SOURCE_DIR}/src/wasm/shim)
-else()
-    find_package(SDL2 REQUIRED)
 endif()
 
 include(FetchContent)
@@ -174,6 +172,22 @@ if(MSVC)
     set(_SAVED_CXX_FLAGS "${CMAKE_CXX_FLAGS}")
     string(REGEX REPLACE "/W[0-4]" "/w" CMAKE_C_FLAGS "${CMAKE_C_FLAGS}")
     string(REGEX REPLACE "/W[0-4]" "/w" CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS}")
+endif()
+
+# SDL2: Linux takes the distribution's (its Wayland, PipeWire and libdecor
+# support, a dependency of the .deb and bundled into the AppImage); Windows and
+# macOS build the pinned release static, so nothing has to be installed for it.
+if(NOT EMSCRIPTEN)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        option(CROSSPAD_SYSTEM_SDL2 "Use the system's SDL2 instead of the pinned release" ON)
+    else()
+        option(CROSSPAD_SYSTEM_SDL2 "Use the system's SDL2 instead of the pinned release" OFF)
+    endif()
+    if(CROSSPAD_SYSTEM_SDL2)
+        find_package(SDL2 REQUIRED)
+    else()
+        include(packaging/sdl2.cmake)
+    endif()
 endif()
 
 # ArduinoJson (header-only, required by crosspad-core settings)
@@ -209,8 +223,11 @@ if(USE_AUDIO AND NOT EMSCRIPTEN)
     set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
     # Rename RtAudio's "uninstall" target to avoid collision with RtMidi's
     set(RTAUDIO_TARGETNAME_UNINSTALL "rtaudio-uninstall" CACHE STRING "" FORCE)
-    # Keep dynamic CRT (/MDd) — don't let RtAudio switch to static /MT
-    set(RTAUDIO_STATIC_MSVCRT OFF)
+    # RtAudio follows the runtime the rest is built with: static only in the
+    # Windows release preset.
+    if(NOT CMAKE_MSVC_RUNTIME_LIBRARY STREQUAL "MultiThreaded")
+        set(RTAUDIO_STATIC_MSVCRT OFF)
+    endif()
     # On Linux, enable PulseAudio backend so virtual-sink monitor sources are
     # discoverable by name. Requires libpulse-dev on the build host.
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
@@ -960,6 +977,9 @@ if(TARGET twin_source_id)
     target_compile_definitions(CrossPad PRIVATE TWIN_HELLO=1)   # else a firmware from before it
 endif()
 set_target_properties(CrossPad PROPERTIES OUTPUT_NAME "${CROSSPAD_EXE_NAME}")
+# A Windows release starts without a console window; a redirected stdout still
+# gets the output.
+set_target_properties(CrossPad PROPERTIES WIN32_EXECUTABLE $<CONFIG:Release>)
 target_compile_definitions(CrossPad PRIVATE
     CROSSPAD_FW_KIT_ID="${CROSSPAD_FW_KIT}"
     CROSSPAD_FW_KIT_NAME="${CROSSPAD_FW_KIT_NAME}"
@@ -1222,4 +1242,8 @@ if (ASAN)
 else()
     message(STATUS "AddressSanitizer disabled")
 endif()
+endif()
+
+if(NOT EMSCRIPTEN)
+    include(packaging/package.cmake)
 endif()

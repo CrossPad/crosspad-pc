@@ -750,6 +750,7 @@ std::string PcUpdater::getCachedMetadataJson(const std::string& version)
 
 #elif defined(__linux__) // ── Linux implementation (AppImage) ────────── */
 
+#include <cerrno>
 #include <chrono>
 #include <climits>
 #include <filesystem>
@@ -783,6 +784,16 @@ std::string PcUpdater::getCurrentExePath()
         path.erase(path.size() - kGone.size());
     }
     return path;
+}
+
+/* The file an update replaces: the AppImage itself (the program inside it runs
+ * from a read-only mount), else the binary. Empty when it cannot be written, as
+ * an installed .deb's: that one is updated through the package. */
+static std::string updateTarget()
+{
+    const char* appImage = getenv("APPIMAGE");
+    const std::string path = appImage ? appImage : PcUpdater::getCurrentExePath();
+    return access(path.c_str(), W_OK) == 0 || errno == ETXTBSY ? path : std::string();
 }
 
 std::string PcUpdater::getCacheDir()
@@ -948,9 +959,8 @@ bool PcUpdater::downloadAndCache(const ReleaseInfo& release, UpdateProgressCallb
 
 std::string PcUpdater::prepareInstall()
 {
-    if (extractDir_.empty()) return "";
-
-    std::string exePath = getCurrentExePath();
+    std::string exePath = updateTarget();
+    if (extractDir_.empty() || exePath.empty()) return "";
     std::string tempDir = getTempUpdateDir();
     fs::create_directories(tempDir);
     std::string scriptPath = tempDir + "/update.sh";
@@ -983,7 +993,8 @@ std::string PcUpdater::prepareInstallFromCache(const std::string& version)
         return "";
     }
 
-    std::string exePath = getCurrentExePath();
+    std::string exePath = updateTarget();
+    if (exePath.empty()) return "";
     std::string tempDir = getTempUpdateDir();
     fs::create_directories(tempDir);
     std::string scriptPath = tempDir + "/update.sh";
@@ -1019,7 +1030,7 @@ static void cacheCurrentExe()
 
     if (fs::exists(cachedPath)) return;
 
-    std::string curExe = PcUpdater::getCurrentExePath();
+    std::string curExe = updateTarget();
     std::error_code ec;
     fs::copy_file(curExe, cachedPath, fs::copy_options::none, ec);
     if (!ec) {

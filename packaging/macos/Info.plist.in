@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleIdentifier</key>
+    <string>app.crosspad.pc</string>
+    <key>CFBundleName</key>
+    <string>CrossPad</string>
+    <key>CFBundleExecutable</key>
+    <string>CrossPad</string>
+    <key>CFBundleIconFile</key>
+    <string>CrossPad</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleShortVersionString</key>
+    <string>@CP_BUNDLE_VERSION@</string>
+    <key>CFBundleVersion</key>
+    <string>@CP_BUNDLE_VERSION@</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>@CMAKE_OSX_DEPLOYMENT_TARGET@</string>
+    <key>LSApplicationCategoryType</key>
+    <string>public.app-category.music</string>
+    <key>NSHighResolutionCapable</key>
+    <true/>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>CrossPad records and samples from the audio input you choose.</string>
+    <key>NSBluetoothAlwaysUsageDescription</key>
+    <string>CrossPad connects to Bluetooth MIDI devices.</string>
+</dict>
+</plist>
