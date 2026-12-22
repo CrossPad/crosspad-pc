@@ -710,7 +710,9 @@ static std::string handle_enc_group() {
         items += std::string(i ? "," : "") + "{" + json_int("i", (int)i) + "," + json_int("x", a.x1) + "," +
                  json_int("y", a.y1) + "," + json_int("w", a.x2 - a.x1 + 1) + "," +
                  json_int("h", a.y2 - a.y1 + 1) + "," + json_bool("skipped", skipped) + "," +
+#if __has_include("crosspad-gui/components/nav_group.h")   // a board's checkout may be older
                  json_bool("bar", crosspad_gui::transportbar_owns(o)) + "," +
+#endif
                  json_string("label", t ? t : "") + "}";
     }
     return "{" + json_bool("ok", true) + "," + json_int("count", (int)n) + "," + json_int("focus", focus) + "," +

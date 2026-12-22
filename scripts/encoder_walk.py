@@ -49,11 +49,11 @@ NEVER = re.compile(r"power off|quit|restart|reboot|recovery|factory|update|insta
                    r"boot |start this|run tests|check now|flash|full ?screen|remove|refresh|\b(dis)?connect\b|scan", re.I)
 # A field of pads is played with the pads; an item of it stands for all.
 PAD_FIELD = 12
-# Not in the encoder's group on purpose, with its own way to the same thing.
+# Not in the encoder's group on purpose, with its own way to the same thing (places and sizes in 320x240 pixels).
 OTHER_WAY = [
     ("Sequencer", r"^obj 0,\d+ \d+x\d+$"),          # the bar strip: POS, held, opens the scene window
     ("Sampler", r"^(obj|button) .*\d{3}x\d+"),       # the wave: FILE beside it; the editor's: START and END
-    ("Arrange|Song", r"^obj \d+,\d+ \d+x(14|26)$"),   # the ruler: POS; the song's strip: the rows under it
+    ("Arrange|Song", r"^obj \d+,\d+ \d+x(14|26)$|press a pad"),   # the ruler: POS; the strip: the rows under it
     ("Recorder|Slicer", r"^obj \d+,\d+ 3\d\dx"),     # the wave: START and END, SEL and MOVE
     (".*", r"^list_(button|text)"),                 # the explorer's other pane: into a folder and back
 ]# What opens when the encoder is held on an item instead of clicked.
@@ -222,7 +222,7 @@ class Screen:
         text = self.words(n)
         if text:
             return f"{n['cls']} '{text[:32]}'"
-        place = f"{n['cls']} {n['x']},{n['y']} {n['w']}x{n['h']}"
+        place = "{} {},{} {}x{}".format(n["cls"], *(round(n[k] / self.scale) for k in "xywh"))
         if not n["text"]:                  # a slider, a switch: what the row beside it says
             for a in self.ancestors(n):
                 if a["h"] <= self.lcd[3] / 3 and self.words(a):
@@ -256,8 +256,8 @@ class Screen:
                 continue                   # part of something the encoder presses as a whole
             if any(a is n for m in self.node.values() for a in self.ancestors(m)):
                 continue                   # a box round things the encoder reaches
-            if n["w"] * n["h"] > 0.5 * self.lcd[2] * self.lcd[3]:
-                continue                   # the ground of a window, tapped to close it
+            if n["w"] * n["h"] > 0.5 * self.lcd[2] * self.lcd[3] or n["w"] * n["h"] <= 16 * self.scale ** 2:
+                continue                   # the ground of a window, tapped to close it; a knob object, not to be seen
             if any(re.search(app, self.app) and re.search(what, self.name(n)) for app, what in OTHER_WAY):
                 continue
             if self.visible(n) >= 0.5 and not self.field(n):
