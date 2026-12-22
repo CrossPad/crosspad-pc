@@ -496,6 +496,7 @@ static std::string handle_click(const std::string& json) {
     SDL_Window* window = sdl_hal_window(s_disp);
     Uint32 windowId = SDL_GetWindowID(window);
 
+    sdl_hal_remote_point(lx, ly);
     SDL_Event ev = {};
     ev.type = SDL_MOUSEMOTION;
     ev.motion.windowID = windowId;
@@ -576,9 +577,10 @@ static void drag_push(Uint32 type, Uint32 windowId, int x, int y) {
         ev.button.y = y;
         ev.button.clicks = 1;
     }
-    SDL_PushEvent(&ev);
     int lx, ly;
     window_to_display(x, y, lx, ly);
+    sdl_hal_remote_point(lx, ly);
+    SDL_PushEvent(&ev);
     if (type == SDL_MOUSEBUTTONDOWN) remote::cursor_press(lx, ly);
     else if (type == SDL_MOUSEBUTTONUP) remote::cursor_release();
     else remote::cursor_move(lx, ly);

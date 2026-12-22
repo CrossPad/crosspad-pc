@@ -22,6 +22,10 @@ extern "C" {
 /* The `which` of the mouse events the control port pushes, so that they are
  * told from the person's own (remote/RemoteCursor.hpp). */
 #define CROSSPAD_REMOTE_MOUSE_ID 0x43505243u
+/** The display point its next press or motion is at. Said here as well as in
+ * the event: SDL2 brings a pushed event's window coordinates into the
+ * renderer's logical ones, sdl2-compat (SDL3 underneath) does not. */
+void sdl_hal_remote_point(int32_t x, int32_t y);
 
 /**********************
  *      TYPEDEFS

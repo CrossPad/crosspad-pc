@@ -46,6 +46,16 @@ static void touch_read(lv_indev_t * indev, lv_indev_data_t * data)
   data->state = s_touch.down ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
 }
 
+static struct {
+  int32_t x, y;
+} s_remote;
+
+void sdl_hal_remote_point(int32_t x, int32_t y)
+{
+  s_remote.x = x;
+  s_remote.y = y;
+}
+
 static int touch_watch(void * user, SDL_Event * e)
 {
   (void)user;
@@ -87,6 +97,11 @@ static int touch_watch(void * user, SDL_Event * e)
       break;
     default:
       return 0;
+  }
+  if ((e->type == SDL_MOUSEBUTTONDOWN && e->button.which == CROSSPAD_REMOTE_MOUSE_ID) ||
+      (e->type == SDL_MOUSEMOTION && e->motion.which == CROSSPAD_REMOTE_MOUSE_ID)) {
+    s_touch.x = s_remote.x;
+    s_touch.y = s_remote.y;
   }
   lv_indev_read(s_mouse);
   return 0;
