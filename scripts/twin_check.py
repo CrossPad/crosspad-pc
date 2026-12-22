@@ -15,17 +15,24 @@ CrossPad has vouched for time beyond the moment. Exits 1 when a step fails; pict
 """
 import argparse, base64, json, os, shutil, socket, statistics, subprocess, sys, tempfile, time
 
+from pathlib import Path
+
 from PIL import Image, ImageChops, ImageFilter
+
+from encoder_walk import make_card
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
 class Sim:
-    def __init__(self, name, binary, port, args, out, **env):
+    def __init__(self, name, binary, port, args, out, card=False, **env):
         self.port, self.log = port, open(os.path.join(out, name + ".log"), "w")
         profile = os.path.join(out, "profile_" + name)
         shutil.rmtree(profile, ignore_errors=True)
         os.makedirs(profile)
+        if card:
+            make_card(Path(profile, "card"))
+            Path(profile, "device_preferences.json").write_text(json.dumps({"sdcard_path": os.path.join(profile, "card")}))
         env = dict(os.environ, CROSSPAD_REMOTE_PORT=str(port), CROSSPAD_PROFILE_DIR=profile, CROSSPAD_AUDIO="off",
                    CROSSPAD_NO_MIDI="1", CROSSPAD_NO_SPLASH="1", SDL_VIDEODRIVER="dummy", SDL_RENDER_DRIVER="software",
                    CROSSPAD_ASSETS=os.path.join(ROOT, "bin", "assets"), CROSSPAD_FAKE_BATTERY="57", **env)
@@ -94,6 +101,23 @@ def studio(device, tap, compare):
     tap(200, 130, 1.2); compare("mixer")
     device("drag", x1=60, y1=120, x2=60, y2=90, ms=400, rest_ms=200); time.sleep(1.5); compare("mixer_fader")
     back()
+
+
+def kit_apps(device, view, failed):
+    """Apps that need a kit, with one loaded on the CrossPad and none here: the view is in the app too,
+    not in a list of kits."""
+    if not device("kit_load", kit=0)["ok"]:
+        raise SystemExit("no kit on the card")
+    Sim.wait(lambda: device("kit_status")["current"] == 0, 10, "the kit")
+    in_app = lambda sim: sim("twin")["state"].split("app=")[1].split()[0]
+    for app in ("Sampler", "Sequencer"):
+        device("app_start", name=app)
+        time.sleep(4)
+        there, here = in_app(device), in_app(view)
+        ok = there == here == app
+        print(f"{'ok  ' if ok else 'FAIL'} {app:14} the CrossPad is in {there}, the view in {here}")
+        if not ok:
+            failed.append(app)
 
 
 def save(reply, file):
@@ -201,6 +225,13 @@ def main():
             device("app_start", name="Reps")
         time.sleep(4)
         compare("back_again")
+
+        if not reps_kit:
+            device.stop()
+            device = Sim("device", os.path.abspath(a.device), a.port, ["--lcd"], out, card=True,
+                         CROSSPAD_TWIN_LISTEN=str(link))
+            Sim.wait(lambda: view("twin")["stats"]["lock"], 15, "the view to lock on to a CrossPad with a card")
+            kit_apps(device, view, failed)
     finally:
         stats = view("twin") if view.proc.poll() is None else {}
         view.stop()

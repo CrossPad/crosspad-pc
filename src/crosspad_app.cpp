@@ -180,7 +180,9 @@ static const char* pc_icon_resolver(size_t /*index*/, const char* icon) {
 static crosspad_sampler::KitGateHost kit_gate_host() {
     crosspad_sampler::KitGateHost host;
     host.appContainer = []() { return app_c; };
-    host.cardPresent  = []() { return !pc_platform_get_sdcard_path().empty(); };
+    // A view has neither the card nor the kit of the CrossPad it shows.
+    host.cardPresent  = []() { return twin_view::active() || !pc_platform_get_sdcard_path().empty(); };
+    host.kitElsewhere = twin_view::active;
     host.log          = [](const char* line) { printf("[sampler] %s\n", line); };
     host.selectorIcon = "notepick.png";
     return host;
