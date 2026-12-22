@@ -14,6 +14,13 @@
 #include <algorithm>
 #include <cctype>
 
+static bool containsIgnoreCase(std::string h, std::string n)
+{
+    std::transform(h.begin(), h.end(), h.begin(), ::tolower);
+    std::transform(n.begin(), n.end(), n.begin(), ::tolower);
+    return h.find(n) != std::string::npos;
+}
+
 // ── Construction / Destruction ───────────────────────────────────────────
 
 PcMidi::PcMidi() = default;
@@ -39,6 +46,7 @@ bool PcMidi::begin(unsigned int outPort, unsigned int inPort)
     }
     std::lock_guard<std::recursive_mutex> life(lifeMutex_);
     bool anyOpen = false;
+    holdsCrossPad_ = false;
 
     // --- Output ---
     std::unique_lock<std::mutex> out(outMutex_);
@@ -66,6 +74,7 @@ bool PcMidi::begin(unsigned int outPort, unsigned int inPort)
             try {
                 midiOut_->openPort(outPort);
                 outputOpen_ = true;
+                if (containsIgnoreCase(midiOut_->getPortName(outPort), "crosspad")) holdsCrossPad_ = true;
                 anyOpen = true;
                 printf("[MIDI] Output opened: [%u] %s\n", outPort, midiOut_->getPortName(outPort).c_str());
             } catch (RtMidiError& e) {
@@ -105,6 +114,7 @@ bool PcMidi::begin(unsigned int outPort, unsigned int inPort)
                 // Ignore SysEx by default (can be changed by user via setHandleSystemExclusive)
                 midiIn_->ignoreTypes(true, true, true);
                 inputOpen_ = true;
+                if (containsIgnoreCase(midiIn_->getPortName(inPort), "crosspad")) holdsCrossPad_ = true;
                 anyOpen = true;
                 printf("[MIDI] Input opened: [%u] %s\n", inPort, midiIn_->getPortName(inPort).c_str());
             } catch (RtMidiError& e) {
@@ -149,16 +159,6 @@ bool PcMidi::beginAutoConnect(const std::string& keyword)
     std::lock_guard<std::recursive_mutex> life(lifeMutex_);
     autoConnectKeyword_ = keyword;
     autoConnectFound_   = false;
-
-    // Case-insensitive substring search helper
-    auto containsIgnoreCase = [](const std::string& haystack, const std::string& needle) -> bool {
-        if (needle.empty()) return true;
-        std::string h = haystack;
-        std::string n = needle;
-        std::transform(h.begin(), h.end(), h.begin(), ::tolower);
-        std::transform(n.begin(), n.end(), n.begin(), ::tolower);
-        return h.find(n) != std::string::npos;
-    };
 
     // Find best matching output port
     unsigned int outPort = 0;
@@ -255,6 +255,7 @@ bool PcMidi::reconnect()
 void PcMidi::end()
 {
     std::lock_guard<std::recursive_mutex> life(lifeMutex_);
+    holdsCrossPad_ = false;
     if (midiIn_) {
         if (inputOpen_) {
             midiIn_->cancelCallback();

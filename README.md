@@ -24,6 +24,7 @@ bin/CrossPad
 | `bin/CrossPad` | the device: pads, knob, power button, reset, a cable in every connected socket |
 | `bin/CrossPad --lcd --hires` | the screen alone in a window of any size, drawn at the window's own pixels |
 | `bin/CrossPad --fullscreen --hires` | the same over the whole monitor; F11 switches between the two |
+| `bin/CrossPad --follow` | what the CrossPad on USB shows, live; with `--fullscreen` on the whole monitor |
 
 | On the CrossPad | On the computer |
 |---|---|
@@ -32,6 +33,9 @@ bin/CrossPad
 | Power button | right mouse button, Space or Ctrl: tap = back, hold = quick settings |
 | Volume | U |
 | Sockets, SD card | click one to pick the audio device, MIDI port, serial port or folder |
+
+The view of a connected CrossPad opens from Settings > Window too, and from REPS on the CrossPad (SHOW ON PC). It
+needs firmware v1.1.1 or newer; REPS itself is shown from its version 0.2.0.
 
 ## What works where
 

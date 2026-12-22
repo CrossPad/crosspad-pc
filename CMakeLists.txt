@@ -422,6 +422,7 @@ set(MAIN_SOURCES ${WIN_RESOURCES} src/hal/hal.c src/hal/encoder.cpp
     src/stm32_emu/EmuSdCardSlot.cpp
     src/stm32_emu/KeyboardCapture.cpp
     src/crosspad_app.cpp
+    src/twin/Lockstep.cpp
     ${CROSSPAD_CORE_SOURCES}
     ${CROSSPAD_GUI_SOURCES}
     ${PC_STUB_SOURCES}
@@ -433,7 +434,9 @@ if(EMSCRIPTEN)
     list(APPEND MAIN_SOURCES src/wasm/wasm_bridge.cpp src/wasm/web_io.cpp src/wasm/web_uart.cpp)
 else()
     # The simulator's own firmware slots and kit packages (a twin's are the board's, TWIN_FW).
-    list(APPEND MAIN_SOURCES src/uart/PcUart.cpp src/remote/RemoteControl.cpp src/remote/ControlJson.cpp
+    list(APPEND MAIN_SOURCES src/twin/Follow.cpp src/twin/BoardLink.cpp src/twin/MidiPort.cpp src/twin/TcpPort.cpp
+         src/twin/SimBoard.cpp
+         src/uart/PcUart.cpp src/remote/RemoteControl.cpp src/remote/ControlJson.cpp
          src/remote/RemoteCursor.cpp
          src/fw/PcFirmware.cpp src/fw/PcFwDesc.cpp src/fw/PcFwViewService.cpp)
     # Apps installed while CrossPad runs (docs/runtime-apps.md)
@@ -618,6 +621,7 @@ function(_crosspad_kit_list json key out)
 endfunction()
 _crosspad_kit_list("${_kit_json}" apps _kit_apps)
 _crosspad_kit_list("${_kit_json}" exclude _kit_excluded)
+_crosspad_kit_list("${_kit_json}" include _kit_included)
 if(CROSSPAD_FW_KIT STREQUAL "full")
     set(CROSSPAD_EXE_NAME "CrossPad")
 else()
@@ -723,7 +727,8 @@ endforeach()
 
 # An app whose crosspad-app.json names "kits" belongs to those kits only (a
 # game is a firmware of its own): any other kit neither compiles nor
-# registers it -- the board's rule too (platform-idf main/app/CMakeLists.txt).
+# registers it -- the board's rule too (platform-idf main/app/CMakeLists.txt) --
+# unless its own file asks for it ("include").
 foreach(_app_dir ${_app_submodule_dirs})
     get_filename_component(_app_name "${_app_dir}" NAME)
     if(NOT EXISTS "${_app_dir}/crosspad-app.json")
@@ -731,7 +736,7 @@ foreach(_app_dir ${_app_submodule_dirs})
     endif()
     file(READ "${_app_dir}/crosspad-app.json" _app_json)
     _crosspad_kit_list("${_app_json}" kits _app_kits)
-    if(_app_kits AND NOT CROSSPAD_FW_KIT IN_LIST _app_kits)
+    if(_app_kits AND NOT CROSSPAD_FW_KIT IN_LIST _app_kits AND NOT _app_name IN_LIST _kit_included)
         list(APPEND _kit_excluded "${_app_name}")
     endif()
 endforeach()
@@ -1119,14 +1124,9 @@ if(EMSCRIPTEN)
         "-sEXPORTED_RUNTIME_METHODS=['HEAPU8','HEAPF32','FS','IDBFS','callMain','addRunDependency','removeRunDependency','stringToNewUTF8','UTF8ToString']"
         --preload-file "${_web_assets}@/assets"
     )
-    # What the board and its twin both describe their screens with (TWIN_STATE):
-    # the firmware's, so both sides agree.
-    set(_twin_state_h "${CROSSPAD_FIRMWARE_DIR}/main/include/twin_state.h")
-    if(NOT EXISTS "${_twin_state_h}")
-        message(FATAL_ERROR "The twin needs ${_twin_state_h}: this firmware has no board side of the twin.")
+    if(NOT EXISTS "${CP_GUI_DIR}/include/crosspad-gui/twin/twin_state.h")
+        message(FATAL_ERROR "The twin needs a firmware whose crosspad-gui has twin/ (2.25 or newer).")
     endif()
-    message(STATUS "twin_state.h: ${_twin_state_h}")
-    configure_file("${_twin_state_h}" "${CMAKE_BINARY_DIR}/generated/twin_state.h" COPYONLY)
 endif()
 
 # Winsock + COM (folder picker dialog) for Windows

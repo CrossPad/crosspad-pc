@@ -66,7 +66,7 @@ emulator), board-data and test tools, the build wrapper and the docs live in
 [CrossPad/crosspad-web-twin](https://github.com/CrossPad/crosspad-web-twin),
 which has this repository as a submodule; it sets `CROSSPAD_WEB_OUT` (where the
 build goes) and `CROSSPAD_WEB_ASSETS` (a board's mirrored assets partition).
-Browser-only code here is `src/wasm/` (bridge, Web MIDI/Audio/Serial, the
+Browser-only code here is `src/wasm/` (bridge over `src/twin/Lockstep.cpp`, Web MIDI/Audio/Serial, the
 board's data and `src/wasm/board/` headers for its Settings/Firmware apps) and
 `src/freertos/wasm/` (tasks as fibers). `--lcd` (any build) makes the display
 the LCD alone.
@@ -115,6 +115,37 @@ MEM / FPS columns): C1 is the LVGL thread and C0 the process's other threads
 (100 % = one core), DSP the longest render pass and XR the blocks an output
 missed, RAM / MIN the computer's free memory and its lowest, PS / BLK LVGL's
 pool (what PSRAM is to the board's UI), FPS the frames drawn.
+
+### A view of a connected CrossPad (`--follow`)
+
+`bin/CrossPad --follow [port]` shows live what the CrossPad on USB shows: a
+window in the panel's 4:3 (`--fullscreen`: the monitor), sharp at any size;
+F11 switches, Escape closes. Settings -> Window -> *Show the connected
+CrossPad* opens it, and so does the CrossPad itself (REPS: SHOW ON PC) when a
+simulator is running. `port` is a part of the MIDI port's name, or
+`tcp:<host>:<port>`. The view is a process of its own (`src/twin/Follow.cpp`):
+read-only, silent, no serial port, no BLE, its settings (the board's) in
+`<profile>/follow`, a control port only when `CROSSPAD_REMOTE_PORT` names one.
+
+- Nothing of the screen is sent. The board mirrors what its LVGL read
+  (crosspad-gui `twin/twin_mirror.h`, firmware v1.1.1 and later) and
+  `src/twin/Lockstep.cpp` replays it at the board's ticks; the browser twin
+  runs on the same file. `BoardLink.cpp` is the conversation (keepalive,
+  `TWIN_STATE` as the safety net), `Port.hpp` what carries it (MIDI, or a
+  socket). Protocol: platform-idf `docs/subsystems/twin-protocol.md`.
+- An app that is more than its inputs sends its state too (crosspad-gui
+  `twin/app_feed.h`): REPS from 0.2.0. An older REPS is not shown; it says so.
+- What inputs do not carry is not followed: the files on the board's card
+  (kits, songs, the tempo of a loaded scene), audio meters, the Settings pages
+  only the board or only the simulator has.
+- On Windows a MIDI port serves one program: a simulator that holds the
+  CrossPad's lets go of it within 3 s while a view is open, and takes it back
+  after (a named event, `twin_view::needsMidiPort()`). Another program that
+  holds it is named as the reason on the picture.
+- Without a board: `CROSSPAD_TWIN_LISTEN=19912 bin/CrossPad --lcd` plays the
+  CrossPad with the firmware's own mirror, `bin/CrossPad --follow
+  tcp:127.0.0.1:19912` is its view. `python3 scripts/twin_check.py` does both
+  headless and compares them picture by picture.
 
 ### Runtime apps
 
@@ -175,6 +206,7 @@ src/
   fw/                           — firmware kits, the card's library and slots A/B (§ Firmware kits)
   runtime/                      — apps installed while it runs (§ Runtime apps)
   uart/, updater/               — PcUart (serial ports, Windows COM API; stub elsewhere) and the self-updater
+  twin/                         — the view of a connected CrossPad (§ A view of a connected CrossPad)
   remote/RemoteControl.cpp      — TCP server (localhost:19840, `CROSSPAD_REMOTE_PORT`) for MCP integration
   remote/ControlJson.cpp        — JSON of the verbs the board answers too (§ Remote Control Server)
   pc_stubs/
@@ -217,6 +249,7 @@ docs/                           — design notes; instructions.md is the in-app 
 - **crosspad-appstore**: the App Store (PC only). It hides itself from its own list, so it cannot remove itself, and release builds (`BUILD_TESTING=OFF`) leave it out
 - **crosspad-mixer**, **crosspad-piano**, **crosspad-instructions**, **crosspad-serial-monitor** (needs serial ports: Windows and Linux), **crosspad-sampler**: Installable via `python3 scripts/app_manager.py install <name>` or via the App Store UI
 - **crosspad-sequencer**, **crosspad-arrange** (it registers the Song app too; crosspad-song is not installed beside it), **crosspad-pad-mixer**, **crosspad-recorder**, **crosspad-slicer**, **crosspad-pitchplay**, **crosspad-dawcontrol**: the board's apps, with the platform services they need wired here -- the pattern sequencer and metronome (`src/sequencer/PcSequencer.cpp`, scenes in `<sdcard_path>/crosspad/sequences.json`), core's song engine (`src/song/PcSongEnginePort.cpp`, projects in `<sdcard_path>/SONGS`, bounces from the mixer's third "Rec (pads)" bus), the sample tools (`src/sampletools/`), per-pad levels (`PcPadMix` in `PcSamplerPort.cpp`) and `stm32MessageHandler` for DAW Control (no hub on PC, so no launch buttons)
+- **crosspad-reps**: finger-drumming lessons, the app of the `reps` kit and, by `include` in `config/fw_kits/full.json`, of the full one
 - **crosspad-doom**, **crosspad-pong**: games, each the app of its firmware kit (§ Firmware kits); a kit-only app is left out of the other kits' launchers
 
 ### App Management
@@ -371,6 +404,8 @@ This simulator must stay compatible with the ESP32-S3 firmware ([platform-idf](h
 ### Remote Control Server
 
 The simulator includes a built-in TCP server (`src/remote/RemoteControl.cpp`) on `localhost:19840` (`CROSSPAD_REMOTE_PORT` overrides) for external automation. Started automatically once the boot has built the launcher (the splash is up before it; a client connecting earlier gets refused, so poll `ping`). Protocol: newline-delimited JSON, one object with a `cmd` per line (anything else gets `malformed request`, and HTTP closes the connection: a web page must not get to post a command). It prints `[Remote] Listening on 127.0.0.1:<port>`. If the port cannot be bound (another simulator owns it) the window title reads `NO CONTROL PORT (<port> busy)` and stdout/stderr say `[Remote] !!! NO CONTROL PORT`; `CROSSPAD_REMOTE_REQUIRED=1` makes that exit code 3. Up to 8 clients at once, each on its own thread; the LVGL thread never waits on a socket (a command not answered in 10 s returns `timeout` and is skipped; `ping` and the `audio_*` list/set verbs run on the client's thread, never the LVGL one). `screenshot` reads LVGL's own framebuffer, not the SDL back buffer (which came back black now and then after a present).
+
+`twin` reports a view's lock, counters and port (§ A view of a connected CrossPad), and `shot_at` (`tick`, `file`) draws one moment of the CrossPad's clock on either side, for `scripts/twin_check.py`.
 
 Clicks and drags draw a pointer in the window for 1.5 s, so a person sees what the client does (`src/remote/RemoteCursor.cpp`); `screenshot` leaves it out unless `"cursor": true`. The person's own pointer is the system's, in every window mode.
 
