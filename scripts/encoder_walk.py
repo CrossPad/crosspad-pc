@@ -531,7 +531,7 @@ class Walk:
                 shown.update(map(id, [m, *s.ancestors(m)]))
         def said(m):                       # what tells it from another row of the list in the same place
             round_it = next((a for a in s.ancestors(m) if s.words(a) and a["w"] * a["h"] > m["w"] * m["h"]), m)
-            return re.sub(r"[\d.]+", "#", s.words(m) + "|" + s.words(round_it)[:40])
+            return s.words(m) + "|" + s.words(round_it)[:40]
         boxes = [(m["cls"], m["x"], m["y"], m["w"], m["h"], said(m)) for m in s.nodes
                  if id(m) in shown and m["w"] * m["h"] < 0.4 * s.lcd[2] * s.lcd[3] and s.visible(m) == 1]
         if n["w"] * n["h"] > 16 * s.scale ** 2:   # a hidden knob object has its cursor elsewhere
