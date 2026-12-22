@@ -524,12 +524,13 @@ class Walk:
         below = lambda s: [m for m in s.nodes if m["y"] > s.bar_h]   # the bar's figures never rest
         p = Picture(self.sim, s.lcd)
         for _ in range(6):                 # at rest, and the widgets those of the picture
+            self.sim.wait(0.02)            # a frame: two pictures of one say nothing
             now, q = Screen(self.sim), Picture(self.sim, s.lcd)
             rests = q.px == p.px and below(now) == below(s)
             s, p = now, q
             if rests:
                 break
-            self.sim.wait(0.04)
+            self.sim.wait(0.02)
         shown = set()                      # what a press reaches, what is in it and the boxes it is in
         for m in s.nodes:
             if m["hit"]:

@@ -12,6 +12,7 @@
 #include "hal/hal.h"
 #include "pc_stubs/GuiThread.hpp"
 #include "pc_stubs/PcApp.hpp"
+#include "pc_stubs/ShutdownSignals.hpp"
 #include "pc_stubs/pc_platform.h"
 #include "stm32_emu/JackWiring.hpp"
 #include "stm32_emu/Stm32EmuWindow.hpp"
@@ -60,11 +61,13 @@ void fw_view_service_install(void);   // the board's (platform-idf main/fw_view_
 #include "freertos/task.h"
 
 #include <atomic>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <string>
+#include <thread>
 #include <vector>
 
 /* ── Constants ────────────────────────────────────────────────────────── */
@@ -632,18 +635,24 @@ PcUart& pc_platform_get_uart() { return pcUart; }
 
 /* ── The end ──────────────────────────────────────────────────────────── */
 
-static std::atomic<bool> s_quitting{false};
-static std::atomic<int>  s_quitCode{0};
+static std::atomic<int> s_quit{-1};   ///< the exit code, once there is one
 
 void crosspad_app_quit(int code)
 {
-    s_quitCode = code;
-    s_quitting = true;
+    int none = -1;
+    if (!s_quit.compare_exchange_strong(none, code)) return;
     pc_gui::wake();
+#ifndef __EMSCRIPTEN__
+    std::thread([code] {   // the LVGL thread hangs, or a task in a dead device
+        std::this_thread::sleep_for(std::chrono::seconds(5));
+        crosspad_app_shutdown();
+        pc_end_process(code);
+    }).detach();
+#endif
 }
 
-bool crosspad_app_quitting() { return s_quitting; }
-int crosspad_app_quit_code() { return s_quitCode; }
+bool crosspad_app_quitting() { return s_quit >= 0; }
+int crosspad_app_quit_code() { return s_quit; }
 
 void crosspad_app_shutdown()
 {

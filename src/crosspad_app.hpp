@@ -73,7 +73,8 @@ void crosspad_app_toggle_fullscreen();
 lv_obj_t* crosspad_app_container();
 
 /// End the simulator: the LVGL loop stops, the tasks end, crosspad_app_shutdown()
-/// runs and the process exits with @p code. Returns at once. From any thread.
+/// runs and the process exits with @p code; without them after 5 s. Returns at
+/// once. From any thread.
 void crosspad_app_quit(int code = 0);
 bool crosspad_app_quitting();
 int crosspad_app_quit_code();

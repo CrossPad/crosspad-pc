@@ -12,7 +12,6 @@
 #include "crosspad_app.hpp"
 
 #include <atomic>
-#include <chrono>
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
@@ -27,9 +26,6 @@ void quit_by(int sig)
     s_signal = sig;
     printf("[PC] %s — shutting down\n", sig == SIGINT ? "SIGINT" : "SIGTERM");
     crosspad_app_quit();
-    std::this_thread::sleep_for(std::chrono::seconds(5));
-    crosspad_app_shutdown();   // the LVGL thread hangs
-    pc_end_process(1);
 }
 
 } // namespace
