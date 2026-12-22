@@ -390,7 +390,7 @@ endif()
 
 # Windows application icon
 if(WIN32)
-    set(WIN_RESOURCES crosspad.rc)
+    set(WIN_RESOURCES crosspad.rc crosspad.manifest)
 else()
     set(WIN_RESOURCES "")
 endif()
@@ -446,7 +446,7 @@ set(MAIN_LIBS lvgl lvgl::examples lvgl::demos lvgl::thorvg ${SDL2_LIBRARIES} Ard
 if(EMSCRIPTEN)
     list(APPEND MAIN_SOURCES src/freertos_main.cpp ${FREERTOS_SOURCES})
 elseif(MSVC OR MINGW)
-    list(APPEND MAIN_SOURCES src/freertos_main.cpp src/freertos/freertos_win32_port.c ${FREERTOS_SOURCES})
+    list(APPEND MAIN_SOURCES src/freertos_main.cpp ${FREERTOS_SOURCES})
 else()
     list(APPEND MAIN_SOURCES src/freertos_main.cpp ${FREERTOS_PORT_DIR}/utils/wait_for_event.c ${FREERTOS_SOURCES})
 endif()
@@ -959,7 +959,8 @@ if(TARGET twin_source_id)
     add_dependencies(CrossPad twin_source_id)
     target_compile_definitions(CrossPad PRIVATE TWIN_HELLO=1)   # else a firmware from before it
 endif()
-set_target_properties(CrossPad PROPERTIES OUTPUT_NAME "${CROSSPAD_EXE_NAME}")
+# WIN32_EXECUTABLE: no console window beside the program's own on Windows.
+set_target_properties(CrossPad PROPERTIES OUTPUT_NAME "${CROSSPAD_EXE_NAME}" WIN32_EXECUTABLE ON)
 target_compile_definitions(CrossPad PRIVATE
     CROSSPAD_FW_KIT_ID="${CROSSPAD_FW_KIT}"
     CROSSPAD_FW_KIT_NAME="${CROSSPAD_FW_KIT_NAME}"
@@ -1097,7 +1098,7 @@ endif()
 
 # Winsock + COM (folder picker dialog) for Windows
 if(WIN32)
-    target_link_libraries(CrossPad ws2_32 ole32 shell32 winhttp)
+    target_link_libraries(CrossPad ws2_32 ole32 shell32 winhttp dbghelp)
 
     # Copy SDL2.dll next to the exe so dev builds match release layout.
     # This ensures the auto-updater can swap exe+dll without PATH issues.
