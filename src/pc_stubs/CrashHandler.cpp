@@ -13,7 +13,97 @@
 #endif
 #endif
 
-#if !defined(__linux__) || defined(CP_NO_CRASH_HANDLER)
+#if defined(_WIN32) && !defined(CP_NO_CRASH_HANDLER)
+
+#include <windows.h>
+#include <dbghelp.h>
+#include <signal.h>
+
+#include <cstdio>
+#include <cstring>
+#include <ctime>
+
+namespace {
+
+char s_logPath[1024];   // UTF-8, as the process's code page is (crosspad.manifest)
+char s_dumpPath[1024];  // beside it, the last crash only
+
+struct Crash {
+    EXCEPTION_POINTERS* info;
+    DWORD tid;
+};
+
+/* On a thread of its own: after a stack overflow the crashing one has no room. */
+DWORD WINAPI write_report(void* arg)
+{
+    const Crash& crash = *static_cast<const Crash*>(arg);
+    const EXCEPTION_RECORD& rec = *crash.info->ExceptionRecord;
+
+    HMODULE mod = nullptr;
+    char name[MAX_PATH] = "?";
+    if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
+                               GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                           static_cast<LPCSTR>(rec.ExceptionAddress), &mod))
+        GetModuleFileNameA(mod, name, sizeof(name));
+    const char* base = strrchr(name, '\\');
+
+    char text[512];
+    snprintf(text, sizeof(text), "\n=== CRASH exception 0x%08lx at %s+0x%llx tid %lu pid %lu time %lld ===\n",
+             rec.ExceptionCode, base ? base + 1 : name,
+             static_cast<unsigned long long>(static_cast<char*>(rec.ExceptionAddress) -
+                                             reinterpret_cast<char*>(mod)),
+             crash.tid, GetCurrentProcessId(), static_cast<long long>(time(nullptr)));
+    fputs(text, stderr);
+    fflush(stderr);
+    if (FILE* log = fopen(s_logPath, "a")) {
+        fputs(text, log);
+        fclose(log);
+    }
+
+    const HANDLE file = CreateFileA(s_dumpPath, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
+                                    FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file != INVALID_HANDLE_VALUE) {
+        MINIDUMP_EXCEPTION_INFORMATION ex = {crash.tid, crash.info, FALSE};
+        MiniDumpWriteDump(GetCurrentProcess(), GetCurrentProcessId(), file, MiniDumpNormal, &ex,
+                          nullptr, nullptr);
+        CloseHandle(file);
+    }
+    return 0;
+}
+
+LONG WINAPI on_crash(EXCEPTION_POINTERS* info)
+{
+    static LONG once = 0;
+    if (InterlockedExchange(&once, 1) == 0) {
+        Crash crash = {info, GetCurrentThreadId()};
+        if (const HANDLE t = CreateThread(nullptr, 0, write_report, &crash, 0, nullptr)) {
+            WaitForSingleObject(t, 10000);
+            CloseHandle(t);
+        }
+    }
+    return EXCEPTION_EXECUTE_HANDLER;  // ends the process with the exception's code
+}
+
+/* abort() (an assert) ends the process without asking the filter. */
+void on_abort(int)
+{
+    RaiseException(0xE0000001, EXCEPTION_NONCONTINUABLE, 0, nullptr);
+}
+
+}  // namespace
+
+void pc_install_crash_handler(const char* logPath)
+{
+    if (!logPath || strlen(logPath) + 8 >= sizeof(s_dumpPath)) return;
+    strcpy(s_logPath, logPath);
+    strcpy(s_dumpPath, logPath);
+    char* sep = strrchr(s_dumpPath, '/');
+    strcpy(sep ? sep + 1 : s_dumpPath, "crash.dmp");
+    SetUnhandledExceptionFilter(on_crash);
+    signal(SIGABRT, on_abort);
+}
+
+#elif !defined(__linux__) || defined(CP_NO_CRASH_HANDLER)
 
 void pc_install_crash_handler(const char*) {}
 

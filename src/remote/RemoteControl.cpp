@@ -1838,8 +1838,12 @@ bool start(lv_display_t* disp) {
 #endif
     bool ok = s_listenSocket != SOCKET_INVALID;
     if (ok) {
+#ifndef _WIN32
+        /* To rebind a port in TIME_WAIT. On Windows the same option lets two
+         * programs listen on it at once, and the busy port goes unnoticed. */
         int reuse = 1;
         setsockopt(s_listenSocket, SOL_SOCKET, SO_REUSEADDR, (const char*)&reuse, sizeof(reuse));
+#endif
 
         struct sockaddr_in addr = {};
         addr.sin_family = AF_INET;

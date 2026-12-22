@@ -298,7 +298,9 @@ static std::string getTempUpdateDir()
 std::string PcUpdater::getCacheDir()
 {
     fs::path exeDir = fs::path(pc_exe_path()).parent_path();
-    return (exeDir / "versions").string();
+    // An install under Program Files cannot be written beside: the user's own.
+    const char* local = std::getenv("LOCALAPPDATA");
+    return ((local && *local ? fs::path(local) / "CrossPad" : exeDir) / "versions").string();
 }
 
 bool PcUpdater::isCached(const std::string& version) const
