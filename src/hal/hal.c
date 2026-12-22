@@ -7,8 +7,71 @@
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
+#ifdef __APPLE__
+#include <pthread.h>
+#include <signal.h>
+#endif
 
 #include "lvgl/src/display/lv_display_private.h"   /* flush_cb */
+#ifdef __APPLE__
+#include "lvgl/src/misc/lv_timer_private.h"       /* timer_cb */
+#endif
+
+/* macOS: the LVGL task is the main thread (Cocoa's), and the FreeRTOS port
+ * ticks by a SIGALRM to the running task's thread, 1000 a second, parking it
+ * inside the handler when another task is due. AppKit waits in libdispatch
+ * handshakes inside its event pump (an App Nap assertion as the window is
+ * shown, a Space's transition for fullscreen); a tick landing in one of them
+ * leaves the wait asleep for good: the window black or frozen at the splash,
+ * the LVGL task never back. Everything that pumps Cocoa runs with the tick
+ * held off; it is taken when the call returns. */
+#ifdef __APPLE__
+static sigset_t tick_hold(void)
+{
+  sigset_t tick, old;
+  sigemptyset(&tick);
+  sigaddset(&tick, SIGALRM);
+  pthread_sigmask(SIG_BLOCK, &tick, &old);
+  return old;
+}
+static void tick_release(sigset_t old) { pthread_sigmask(SIG_SETMASK, &old, NULL); }
+#endif
+
+static int set_fullscreen(SDL_Window * win, Uint32 flags)
+{
+#ifdef __APPLE__
+  const sigset_t old = tick_hold();
+  const int r = SDL_SetWindowFullscreen(win, flags);
+  tick_release(old);
+  return r;
+#else
+  return SDL_SetWindowFullscreen(win, flags);
+#endif
+}
+
+#ifdef __APPLE__
+/* LVGL's SDL driver pumps the events from a timer of its own. */
+static lv_timer_cb_t s_sdl_events;
+
+static void sdl_events_held(lv_timer_t * t)
+{
+  const sigset_t old = tick_hold();
+  s_sdl_events(t);
+  tick_release(old);
+}
+
+/* The driver's timer is the one lv_sdl_window_create() made that is not the
+ * display's refresh timer. */
+static void hold_tick_in_sdl_events(lv_display_t * disp, lv_timer_t * before)
+{
+  for (lv_timer_t * t = lv_timer_get_next(NULL); t && t != before; t = lv_timer_get_next(t)) {
+    if (t == disp->refr_timer) continue;
+    s_sdl_events = t->timer_cb;
+    lv_timer_set_cb(t, sdl_events_held);
+    return;
+  }
+}
+#endif
 
 static lv_indev_t * s_encoder = NULL;
 static lv_indev_t * s_mouse = NULL;
@@ -313,7 +376,7 @@ void sdl_hal_fullscreen(lv_display_t * disp)
                            lv_display_get_vertical_resolution(disp));
   /* Whole multiples only: every LCD pixel the same square, no smearing. */
   SDL_RenderSetIntegerScale(ren, SDL_TRUE);
-  SDL_SetWindowFullscreen(win, SDL_WINDOW_FULLSCREEN_DESKTOP);
+  set_fullscreen(win, SDL_WINDOW_FULLSCREEN_DESKTOP);
   cursor_auto_hide(disp);
 }
 
@@ -342,7 +405,7 @@ void sdl_hal_hires(lv_display_t * disp, bool fullscreen, bool force_4x3)
   int32_t w = mode.w, h = mode.h;
   if (force_4x3 && w * 3 > h * 4) w = h * 4 / 3;
   SDL_RenderSetLogicalSize(ren, w, h);   /* one to one; it adds the 4:3 bars */
-  SDL_SetWindowFullscreen(win, SDL_WINDOW_FULLSCREEN_DESKTOP);
+  set_fullscreen(win, SDL_WINDOW_FULLSCREEN_DESKTOP);
   lv_display_set_resolution(disp, w, h);
 }
 
@@ -350,7 +413,7 @@ void sdl_hal_hires_fullscreen(lv_display_t * disp, bool on)
 {
   SDL_Window * win = sdl_hal_window(disp);
   if (!win) return;
-  SDL_SetWindowFullscreen(win, on ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0);
+  set_fullscreen(win, on ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0);
   if (!on) SDL_ShowCursor(SDL_ENABLE);
 }
 
@@ -427,7 +490,15 @@ lv_display_t * sdl_hal_init(int32_t w, int32_t h)
   SDL_SetHint(SDL_HINT_VIDEO_MINIMIZE_ON_FOCUS_LOSS, "0");
 #endif
 
+#ifdef __APPLE__
+  lv_timer_t * const before = lv_timer_get_next(NULL);
+  const sigset_t held = tick_hold();   /* it shows the window and pumps once */
   lv_display_t * disp = lv_sdl_window_create(w, h);
+  tick_release(held);
+  if (disp) hold_tick_in_sdl_events(disp, before);
+#else
+  lv_display_t * disp = lv_sdl_window_create(w, h);
+#endif
   if (!disp) {
     fprintf(stderr, "CrossPad has no window: %s\n", SDL_GetError());
     exit(1);
