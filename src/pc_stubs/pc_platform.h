@@ -32,17 +32,14 @@ namespace crosspad { class RgbColor; }
 /// beside it, or where its package puts it; empty when there is none.
 std::string pc_platform_find_assets();
 
-/// Set the second audio output (OUT2) — PC mixer-specific
-void pc_platform_set_audio_output_2(crosspad::IAudioOutput* audio);
-
 /// Set an audio input (index 0 = IN1, index 1 = IN2)
 void pc_platform_set_audio_input(int index, crosspad::IAudioInput* input);
 
 /// Get an audio input by index
 crosspad::IAudioInput* pc_platform_get_audio_input(int index);
 
-/// Where the bars' voice count and render load come from: the audio lives in
-/// crosspad_app.cpp. Asked on the LVGL thread; unset, nothing is shown.
+/// Where the bars' voice count and render load come from: the
+/// audio engine. Asked on the LVGL thread; unset, nothing is shown.
 struct PcMeters {
     unsigned (*voices)() = nullptr;                               ///< voices sounding, all engines
     bool (*dspLoad)(unsigned* avgPct, unsigned* gaps) = nullptr;  ///< the render's average share of a block since the last call; blocks an output missed so far
@@ -85,15 +82,6 @@ const char* pc_platform_get_profile_dir();
 
 /// Set the go-home callback (used by ISettingsUI to navigate back to launcher)
 void pc_platform_set_go_home(void (*fn)());
-
-// Forward declarations for PC audio devices
-class PcAudioOutput;
-
-/// Get a PC audio output by index (0=OUT1, 1=OUT2). Returns nullptr if invalid.
-PcAudioOutput* pc_platform_get_audio_output(int index);
-
-/// Save the current mixer state to ~/.crosspad/mixer_state.json
-void pc_platform_save_mixer_state();
 
 #include <string>
 

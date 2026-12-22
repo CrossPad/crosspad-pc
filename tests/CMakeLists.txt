@@ -62,6 +62,7 @@ set(CORE_TEST_SOURCES
     ${PROJECT_SOURCE_DIR}/lib/crosspad-core/src/control/PitchedStatus.cpp
     ${PROJECT_SOURCE_DIR}/lib/crosspad-core/src/control/WaveStatus.cpp
     ${PROJECT_SOURCE_DIR}/src/remote/ControlJson.cpp
+    ${PROJECT_SOURCE_DIR}/src/DevicePrefs.cpp
 
     # Runtime apps: the parts without a screen
     ${PROJECT_SOURCE_DIR}/src/runtime/AppPackage.cpp
@@ -103,6 +104,8 @@ set(TEST_SOURCES
     test_settings.cpp
     test_e2e_scenarios.cpp
     test_control_json.cpp
+    test_device_choice.cpp
+    test_screenshot_file.cpp
     test_waveform_loader.cpp
     test_runtime_apps.cpp
 )

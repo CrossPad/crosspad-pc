@@ -366,13 +366,16 @@ void EmuJackPanel::setDeviceList(JackId id,
                                   const std::vector<std::string>& details)
 {
     if (id < 0 || id >= JACK_COUNT) return;
-    Jack& jack = jacks_[id];
-    jack.devices.clear();
+    std::vector<Device> list;
     for (size_t i = 0; i < devices.size(); i++) {
-        jack.devices.push_back(details.empty() ? split(id, devices[i])
-                                               : Device{devices[i], i < details.size() ? details[i] : ""});
+        list.push_back(details.empty() ? split(id, devices[i])
+                                       : Device{devices[i], i < details.size() ? details[i] : ""});
     }
+    Jack& jack = jacks_[id];
+    if (list == jack.devices && currentIndex == jack.current) return;
+    jack.devices = std::move(list);
     jack.current = currentIndex;
+    if (openJack_ == id) showList(id);   // it changed under the mouse
 }
 
 void EmuJackPanel::setOnListOpening(ListOpeningCb cb)
@@ -426,6 +429,12 @@ void EmuJackPanel::openList(int jackId)
 {
     closeList();
     if (listOpeningCb_) listOpeningCb_(jackId);
+    showList(jackId);
+}
+
+void EmuJackPanel::showList(int jackId)
+{
+    closeList();
     Jack& jack = jacks_[jackId];
     if (jack.devices.empty()) return;
     openJack_ = jackId;

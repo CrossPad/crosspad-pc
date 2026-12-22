@@ -179,7 +179,7 @@ The `CrossPad` target gets: `PLATFORM_PC=1`, `USE_LVGL=1`, `USE_FREERTOS=1`, `CP
 
 ### Entry Points & Init Flow
 
-`src/freertos_main.cpp` is the only entry point: `main()` handles `--versions`, then the firmware-slot arguments (`--fw-slot`, `--recovery`, and `--boot`, which starts the boot slot and ends there; § Firmware kits), installs the shutdown signal handlers, creates the LVGL task (priority 1) and starts the scheduler. The LVGL task opens the SDL window, calls `crosspad_app_init()` and runs the LVGL loop on `crosspad_app_tick()`; once that reports the boot finished (the launcher is built) it attaches the board's screen-wide swipes to the mouse and starts the remote control server (`remote::start`).
+`src/freertos_main.cpp` is the only entry point: `main()` handles `--versions`, then the firmware-slot arguments (`--fw-slot`, `--recovery`, and `--boot`, which starts the boot slot and ends there; § Firmware kits), installs the shutdown signal handlers, creates the LVGL task (priority 1) and starts the scheduler. The LVGL task opens the SDL window, calls `crosspad_app_init()` and runs the LVGL loop on `crosspad_app_tick()`, asleep between passes until LVGL's next timer (at most 5 ms, 10 ms at rest: the window's events are polled) or until `pc_gui::post()` or a control-port command wakes it; once that reports the boot finished (the launcher is built) it attaches the board's screen-wide swipes to the mouse and starts the remote control server (`remote::start`).
 
 `crosspad_app_init()` in `src/crosspad_app.cpp` runs on the LVGL thread and hands the slow part to a worker:
 1. `pc_fw::boot()` — which firmware slot this binary is, and that firmware's own settings in place before they are read
@@ -187,25 +187,28 @@ The `CrossPad` target gets: `PLATFORM_PC=1`, `USE_LVGL=1`, `USE_FREERTOS=1`, `CP
 3. `stm32Emu.init()` — builds emulator window, returns 320x240 LCD container; the saved SD card folder is mounted
 4. `boot_splash_begin()` — crosspad-gui's cold-boot splash, the first thing on the panel (~2 s, the emulated pads go along); `CROSSPAD_NO_SPLASH=1` in the environment skips it, as the GUI test harness does
 5. `MidiInputHandler` (registered as the `IMidiOutput`) and `Stm32MessageHandler`
-6. The `boot_dev` worker task brings the devices up behind the splash: MIDI (auto-connect to the saved ports, else the first whose name contains "CrossPad", port 0 if none; NoteOn/Off → PadManager, CC → Encoder, SysEx → Stm32MessageHandler; `CROSSPAD_NO_MIDI=1` touches no port), BLE MIDI, audio (RtAudio devices, virtual sinks, FM synth, mixer engine, `PcAudioModule`)
-7. Then `crosspad_app_tick()` on the LVGL thread runs `boot_finish()`: the MIDI reconnect timer, app registration (`AppRegistry_InitAll()`, generated at configure time, § App System), `initStyles()`, the orchestrator's app list, and `LoadMainScreen()` — the home screen `CrosspadSettings::launcherStyle` picks (Settings → Display: the pad map, the default; the icon grid; the list)
+6. The `boot_dev` worker task brings the devices up behind the splash: MIDI (`midi_devices::open()`: the saved ports, else the first whose name contains "CrossPad", else the first that is not ALSA's Midi Through; NoteOn/Off → PadManager, CC → Encoder, SysEx → Stm32MessageHandler; `CROSSPAD_NO_MIDI=1` touches no port), BLE MIDI, the audio slots (`audio_devices::open()`: RtAudio devices, virtual sinks) and the engine (`audio_engine::start()`: FM synth, sampler, mixer, song engine, `PcAudioModule`)
+7. Then `crosspad_app_tick()` on the LVGL thread runs `boot_finish()`: app registration (`AppRegistry_InitAll()`, generated at configure time, § App System), `initStyles()`, the orchestrator's app list, the sockets' wiring (`jack_wiring::start()`) and `LoadMainScreen()` — the home screen `CrosspadSettings::launcherStyle` picks (Settings → Display: the pad map, the default; the icon grid; the list)
 
 ### Source Layout
 
 ```
 src/
   freertos_main.cpp             — entry point (LVGL task + scheduler)
-  crosspad_app.cpp              — shared init (MIDI, audio, apps, launcher)
+  crosspad_app.cpp              — the boot, the launcher, the window's modes, the shutdown
+  DevicePrefs.cpp               — device_preferences.json: one table of keys
   crosspad_deps.hpp             — required crosspad-core / crosspad-gui versions
   hal/hal.c                     — SDL2 HAL (display, mouse as the touch panel -- its own driver, so crosspad-gui's touch_gesture can wrap it --, keyboard)
   hal/encoder.cpp               — the encoder (wheel, middle button, control port), read on LVGL's timer like the board's, with its speed-up
-  freertos/                     — FreeRTOS port glue (POSIX, Win32)
+  freertos/                     — FreeRTOS port glue; posix/port.c is the POSIX port without ticks while every task waits
   stm32_emu/                    — the default window: DeviceFront (a render of the device's front, `front/*.png`, with LEDs, pressed pads,
                                   knob and power button over it), jack panel (a cable per connected socket, an outline per
                                   empty one; click = device list; the second USB is in while on mains, I2C has nothing
-                                  behind it), SD slot, RST (restarts the simulator), keyboard capture
-  midi/                         — PcMidi (RtMidi, auto-connect), PcBleMidi (SimpleBLE)
-  audio/                        — RtAudio output/input, audio module, sampler/ (core's SamplerEngine: kits, pitched; its README),
+                                  behind it), SD slot, RST (restarts the simulator), keyboard capture;
+                                  JackWiring joins the sockets to audio slots, MIDI ports and the serial port
+  midi/                         — MidiDevices (which ports are open, where their messages go), PcMidi (RtMidi), PcBleMidi (SimpleBLE)
+  audio/                        — AudioEngine (the sound, no device and no window in it), AudioDevices (what OUT 1/2 .. IN 3/4 are open on,
+                                  the lists, the route watch), RtAudio output/input, audio module, sampler/ (core's SamplerEngine: kits, pitched; its README),
                                   pipewire/ (Linux virtual-audio backend, see docs/virtual-audio.md), virtual/
   synth/MlPianoSynth.cpp        — ISynthEngine impl wrapping ML_SynthTools FM engine
   sequencer/, song/             — PC ports of the pattern sequencer and core's song engine
@@ -215,6 +218,7 @@ src/
   uart/, updater/               — PcUart (serial ports, Windows COM API; stub elsewhere) and the self-updater
   twin/                         — the view of a connected CrossPad (§ A view of a connected CrossPad)
   remote/RemoteControl.cpp      — TCP server (localhost:19840, `CROSSPAD_REMOTE_PORT`) for MCP integration
+  remote/VerbsUi.cpp, VerbsEngine.cpp — its commands, a function and a table line each (Verbs.hpp)
   remote/ControlJson.cpp        — JSON of the verbs the board answers too (§ Remote Control Server)
   pc_stubs/
     PcPlatformStubs.cpp         — PC impls: PcClock, PcLedStrip, PcKeyValueStore, PcGuiPlatform, etc.
@@ -285,7 +289,7 @@ crosspad-core defines portable interfaces; this repo provides PC implementations
 | `IEventBus` | `FreeRtosEventBus` (src/pc_stubs) | `post*()` queued to a dispatch task, `send*()` synchronous |
 | `ILedStrip` | `PcLedStrip` | 16 virtual RGB pixels, readable via `pc_get_led_color()` |
 | `IMidiOutput` | core's `MidiInputHandler` → `PcMidi` / `PcBleMidi` | `MidiInputHandler` is what `setMidiOutput()` registers; it fans out to `PcMidi` (`setUsbOutput`) and `PcBleMidi` (`setBleOutput`) |
-| `IAudioOutput` | `PcAudioOutput` behind `PcAudioModule` | The module is registered with `getPlatformServices().setAudioModule()`; its output streams wrap `PcAudioOutput` (OUT1, OUT2). `setAudioOutput()` is not used on PC; OUT2 via `pc_platform_set_audio_output_2()` |
+| `IAudioOutput` | `PcAudioOutput` behind `PcAudioModule` | The module is registered with `getPlatformServices().setAudioModule()`; its output streams wrap `PcAudioOutput` (OUT1, OUT2). `setAudioOutput()` is not used on PC |
 | `ISynthEngine` | `MlPianoSynth` | FM synth, swappable via `getPlatformServices().setSynthEngine()` |
 | `IKeyValueStore` | `PcKeyValueStore` | `~/.crosspad/preferences.json` (`%USERPROFILE%\.crosspad\` on Windows) |
 | `IGuiPlatform` | `PcGuiPlatform` | Display dimensions, update notifications |
@@ -349,7 +353,9 @@ The engine runs at one rate, `audioEngine.sampleRate` (44100/48000/96000; a
 change needs a restart), whatever the devices run at. Every device and virtual
 sink is bridged to it by crosspad-core's `AsyncResampler`, which also takes up
 the drift between the clocks: never open the engine at a device's rate. A device
-that dies (unplugged, sink gone) is closed and tried again (`routeWatchTick()`).
+that dies (unplugged, sink gone) is closed and tried again (`watchTick()` in
+`AudioDevices.cpp`). A socket's list of devices is made anew, beside the UI,
+each time it opens.
 
 A generator put on the node chain with `IAudioModule::addNode()` (DOOM's
 sound effects) plays on OUT1 also when the mixer engine renders the buses.
@@ -416,7 +422,7 @@ The simulator includes a built-in TCP server (`src/remote/RemoteControl.cpp`) on
 
 Clicks and drags draw a pointer in the window for 1.5 s, so a person sees what the client does (`src/remote/RemoteCursor.cpp`); `screenshot` leaves it out unless `"cursor": true`. The person's own pointer is the system's, in every window mode.
 
-Commands include `ping`, `screenshot` (`"format":"raw"` with `x`,`y`,`w`,`h`: BGRA bytes), `click`, `drag` (`x1`,`y1`,`x2`,`y2` in `lcd` space by default, `ms`, optional `steps`, `rest_ms` held still before release -- longer than LVGL's momentum window lets go without a flick; the reply comes at once, the drag takes `ms`+`rest_ms`), `top_bar` (which of the transport/status bars is the page, the row's scroll, the drawer, the encoder's focus and where, the last screen-wide swipe), `pad_press`/`pad_release`, `pad_pressure` (`pad`, `pressure` 0-255, the board's `PAD_PRESSURE`), `pad_pan` (`pad`, `value` 0 left .. 64 centred .. 127 right, the board's `PAD_PAN`; the reply's `pan` is what `onPadPan()` got, -64..63), `app_start` (`name`, case-insensitive, the board's `APP_START`), `app_list`, `runtime_apps` (installed runtime apps, their error and last log lines; no verb installs one, § Runtime apps), `power_click`/`power_hold`/`power_press`/`power_release`, `encoder_rotate`/`encoder_press`/`encoder_release`, `key`, `stats`, `settings_get`/`settings_set`, `midi_note_on`/`midi_note_off`, `kit_list`/`kit_load`/`kit_status`, `audio_level`, `audio_out_list`/`audio_in_list`/`audio_out_set`/`audio_in_set`, `mix_lvl`, `led_state`, `pitched_status`, `wave_status`, `smpl_peak`, `smpl_loops`, `seq`, `enc_group` (the encoder's group in order, its focus, what LVGL's walk skips), `ui_tree` (every visible widget: place, text, what a press and what the encoder reaches; the board's `UI_TREE`, crosspad-gui `ui_probe.h`), `ui_find`, `citest_run`/`citest_status` — the dispatch in `RemoteControl.cpp` is the full list. The verbs the board answers too (kit_*, led_state, mix_lvl, pitched_status, wave_status, audio_level, pad_*, app_start) read their state through crosspad-core `crosspad/control/`, the same readers the board's CDC verbs use; their JSON is rendered in `src/remote/ControlJson.cpp` and pinned by `tests/test_control_json.cpp` — a reply change there is a protocol change for the MCP.
+Commands include `ping`, `screenshot` (`"format":"raw"` with `x`,`y`,`w`,`h`: BGRA bytes; the picture is in the reply, and no path a client names is written to), `click`, `drag` (`x1`,`y1`,`x2`,`y2` in `lcd` space by default, `ms`, optional `steps`, `rest_ms` held still before release -- longer than LVGL's momentum window lets go without a flick; the reply comes at once, the drag takes `ms`+`rest_ms`), `top_bar` (which of the transport/status bars is the page, the row's scroll, the drawer, the encoder's focus and where, the last screen-wide swipe), `pad_press`/`pad_release`, `pad_pressure` (`pad`, `pressure` 0-255, the board's `PAD_PRESSURE`), `pad_pan` (`pad`, `value` 0 left .. 64 centred .. 127 right, the board's `PAD_PAN`; the reply's `pan` is what `onPadPan()` got, -64..63), `app_start` (`name`, case-insensitive, the board's `APP_START`), `app_list`, `runtime_apps` (installed runtime apps, their error and last log lines; no verb installs one, § Runtime apps), `power_click`/`power_hold`/`power_press`/`power_release`, `encoder_rotate`/`encoder_press`/`encoder_release`, `key`, `stats`, `settings_get`/`settings_set`, `midi_note_on`/`midi_note_off`, `kit_list`/`kit_load`/`kit_status`, `audio_level`, `audio_out_list`/`audio_in_list`/`audio_out_set`/`audio_in_set`, `mix_lvl`, `led_state`, `pitched_status`, `wave_status`, `smpl_peak`, `smpl_loops`, `seq`, `enc_group` (the encoder's group in order, its focus, what LVGL's walk skips; like `ui_tree` in display pixels, with `lcd_origin` and `scale` as `screenshot` has them), `ui_tree` (every visible widget: place, text, what a press and what the encoder reaches; the board's `UI_TREE`, crosspad-gui `ui_probe.h`), `ui_find`, `citest_run`/`citest_status` — the tables at the end of `VerbsUi.cpp` and `VerbsEngine.cpp` are the full list. `stats` has the block's render time and each output's latency (`audio`). The verbs the board answers too (kit_*, led_state, mix_lvl, pitched_status, wave_status, audio_level, pad_*, app_start) read their state through crosspad-core `crosspad/control/`, the same readers the board's CDC verbs use; their JSON is rendered in `src/remote/ControlJson.cpp` and pinned by `tests/test_control_json.cpp` — a reply change there is a protocol change for the MCP.
 
 Used by the [crosspad-mcp](https://github.com/CrossPad/crosspad-mcp) simulator tools.
 
@@ -440,6 +446,9 @@ Used by the [crosspad-mcp](https://github.com/CrossPad/crosspad-mcp) simulator t
 - `LV_USE_FS_WIN32` is enabled with driver letter `'C'` for Windows file system access (`LV_USE_FS_POSIX` with `'C'` elsewhere).
 - Windows: a crash writes the exception and module+offset to `<profile>/crash.log` and a minidump `crash.dmp` beside it.
 - Linux: a crash prints the signal, the thread and a backtrace to stderr and appends it to `<profile>/crash.log` (`src/pc_stubs/CrashHandler.cpp`; off under ASan). LVGL's built-in heap hides use-after-free from ASan: for such a hunt set `LV_USE_STDLIB_MALLOC` to `LV_STDLIB_CLIB` locally.
+- A screen that paints its state on a timer sets styles and texts with crosspad-gui's `design/cp_style.h`: LVGL redraws on every set, the same value too, and an idle screen then costs as much as a moving one.
+- A Debug build has LVGL's object, style and heap checks (`lv_conf.h`), a third of what the UI costs; a Release build does not. LVGL's demos, examples and ThorVG are not built.
+- Docs for where this goes: `docs/plugin-and-daw.md`.
 - FreeRTOS heap is 32 MB (`config/FreeRTOSConfig.h`). The MSVC-MingW port uses Windows threads under the hood.
 - FetchContent pulls ArduinoJson 7.3.0 (required by crosspad-core settings), RtMidi 6.0.0, RtAudio 6.0.0, SimpleBLE v0.7.3 with fmt 11.0.2 (when `USE_BLE`), and Catch2 v3.5.0 (tests).
 - Platform repos stay thin: logic that could run on another platform goes to crosspad-core, UI to crosspad-gui (https://crosspad.app/docs/concepts/where-code-belongs/, https://crosspad.app/docs/concepts/manifesto/).

@@ -5,6 +5,10 @@
 
 #include <SDL.h>
 #include <stdbool.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+#include "lvgl/src/display/lv_display_private.h"   /* flush_cb */
 
 static lv_indev_t * s_encoder = NULL;
 static lv_indev_t * s_mouse = NULL;
@@ -306,6 +310,45 @@ static void set_window_icon(lv_display_t * disp)
 }
 #endif
 
+/* LVGL's SDL driver sends the whole window to the renderer for every frame,
+ * and blends it: in a virtual machine or on a computer without a GPU that is
+ * most of the simulator's CPU. This sends the areas that changed and copies.
+ * The driver still draws the first frame of every buffer (the display's size
+ * changed), which is how it learns what to show when the window is uncovered. */
+#if !defined(__EMSCRIPTEN__) && !LV_USE_DRAW_SDL && !LV_SDL_USE_EGL
+#define FLUSH_CHANGED_AREAS 1
+static lv_display_flush_cb_t s_driver_flush;
+static SDL_Texture * s_texture;
+static uint8_t * s_shown;   /* the buffer the driver knows of */
+
+static void flush(lv_display_t * disp, const lv_area_t * area, uint8_t * fb)
+{
+  SDL_Renderer * ren = (SDL_Renderer *)lv_sdl_window_get_renderer(disp);
+  if (fb != s_shown) {
+    if (s_texture) { SDL_DestroyTexture(s_texture); s_texture = NULL; }
+    if (lv_display_flush_is_last(disp)) s_shown = fb;
+    s_driver_flush(disp, area, fb);
+    return;
+  }
+  const int32_t w = lv_display_get_horizontal_resolution(disp);
+  const int32_t h = lv_display_get_vertical_resolution(disp);
+  const int stride = (int)lv_draw_buf_width_to_stride((uint32_t)w, lv_display_get_color_format(disp));
+  SDL_Rect r = { area->x1, area->y1, lv_area_get_width(area), lv_area_get_height(area) };
+  if (!s_texture) {
+    s_texture = SDL_CreateTexture(ren, SDL_PIXELFORMAT_RGB888, SDL_TEXTUREACCESS_STATIC, w, h);
+    SDL_SetTextureBlendMode(s_texture, SDL_BLENDMODE_NONE);
+    r = (SDL_Rect){ 0, 0, w, h };
+  }
+  SDL_UpdateTexture(s_texture, &r, fb + r.y * stride + r.x * 4, stride);
+  if (lv_display_flush_is_last(disp)) {
+    SDL_RenderClear(ren);
+    SDL_RenderCopy(ren, s_texture, NULL, NULL);
+    SDL_RenderPresent(ren);
+  }
+  lv_display_flush_ready(disp);
+}
+#endif
+
 lv_display_t * sdl_hal_init(int32_t w, int32_t h)
 {
 #ifdef _WIN32
@@ -329,8 +372,17 @@ lv_display_t * sdl_hal_init(int32_t w, int32_t h)
 #endif
 
   lv_display_t * disp = lv_sdl_window_create(w, h);
+  if (!disp) {
+    fprintf(stderr, "CrossPad has no window: %s\n", SDL_GetError());
+    exit(1);
+  }
 #ifndef __EMSCRIPTEN__
   set_window_icon(disp);
+#endif
+
+#ifdef FLUSH_CHANGED_AREAS
+  s_driver_flush = disp->flush_cb;
+  lv_display_set_flush_cb(disp, flush);
 #endif
 
   s_disp = disp;

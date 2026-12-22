@@ -441,7 +441,7 @@ class Walk:
             print(f"[{self.app}] {' > '.join(self.path) or 'first'}: {len(s.items())} items", flush=True)
         if self.shots:
             name = re.sub(r"[^\w-]+", "_", "-".join([self.app, *self.path]))[:120]
-            self.sim.cmd("screenshot", file=str(self.shots.resolve() / f"{name}.png"))
+            (self.shots / f"{name}.png").write_bytes(base64.b64decode(self.sim.cmd("screenshot")["data"]))
         self.sim.cmd("seq", action="stop")   # PLAY was pressed too: a running clock is a different picture each time
         for _ in range(12):                # a message over the screen goes first
             top = [k for k, n in enumerate(s.nodes) if n["parent"] == -1][1:]

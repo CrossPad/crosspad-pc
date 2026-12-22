@@ -11,8 +11,8 @@
  * Request:  {"cmd":"screenshot"}\n
  * Response: {"ok":true,"data":"base64..."}\n
  *
- * Commands:
- *   screenshot {file?,region?} — PNG of the window (or region "lcd"); the
+ * Commands (each a function in VerbsUi.cpp or VerbsEngine.cpp):
+ *   screenshot {region?} — PNG of the window (or region "lcd"); the
  *                             reply carries lcd_origin/lcd_size/scale so a
  *                             pixel in the image maps to an LCD coordinate
  *   click {x,y,space?,hold_ms?} — mouse click; space "lcd" (panel coords, as
@@ -40,7 +40,9 @@
  *   wave_status             — waveform loader counters (requested/loaded/…)
  *                             (parity with the board's WAVE_STATUS verb)
  *   enc_group               — every widget the encoder reaches on this screen:
- *                             index, box, first caption (parity with ENC_GROUP)
+ *                             index, box, first caption (parity with ENC_GROUP);
+ *                             here and in ui_tree a box is in display pixels,
+ *                             lcd_origin and scale say where the panel is
  *   ui_find {text}          — labels holding text (any case) on the screen and
  *                             the layers above, with the box of the clickable
  *                             widget around each: tap a button by its name
@@ -88,19 +90,5 @@ void process_pending();
 /// @param loader  runs on the LVGL thread; takes a kit index.
 /// @param busy    true while a load is in flight.
 void set_kit_loader(void (*loader)(int), bool (*busy)());
-
-/// Audio-device control the platform hands in — same reason as the kit loader:
-/// the device objects live in crosspad_app.cpp, not here. list() returns the
-/// dropdown labels ("(None)" at index 0); select(slot, index, &label) opens the
-/// device at that index and reports whether it connected, writing the shown
-/// label back. select() blocks (ALSA/PA open) and runs on the server thread.
-struct AudioDeviceCtl {
-    std::vector<std::string> (*outList)() = nullptr;
-    std::vector<std::string> (*inList)()  = nullptr;
-    bool (*outSelect)(int slot, int index, std::string& label) = nullptr;
-    bool (*inSelect)(int slot, int index, std::string& label)  = nullptr;
-};
-
-void set_audio_device_ctl(const AudioDeviceCtl& ctl);
 
 } // namespace remote

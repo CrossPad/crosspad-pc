@@ -68,7 +68,8 @@ public:
     /// Set callback for when user selects a device from a list.
     void setOnDeviceSelected(DeviceSelectedCb cb);
 
-    /// Called before a jack's list is shown: the time to set a fresh one.
+    /// Called before a jack's list is shown: the time to set a fresh one, now
+    /// or once it is known.
     void setOnListOpening(ListOpeningCb cb);
 
     /// Periodic update (called from Stm32EmuWindow timer).
@@ -78,6 +79,7 @@ private:
     struct Device {
         std::string name;
         std::string detail;
+        bool operator==(const Device& o) const { return name == o.name && detail == o.detail; }
     };
 
     struct Jack {
@@ -115,6 +117,7 @@ private:
     void updateVu(Jack& jack);
     void createHitArea(Jack& jack, lv_obj_t* parent, int32_t at);
     void openList(int jackId);
+    void showList(int jackId);
     void closeList();
     static Device split(JackId id, const std::string& name);
 

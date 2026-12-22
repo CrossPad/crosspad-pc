@@ -125,6 +125,11 @@ file(GLOB FREERTOS_SOURCES
     "${PROJECT_SOURCE_DIR}/FreeRTOS/portable/MemMang/heap_4.c"
     "${FREERTOS_PORT_DIR}/*.c"
 )
+if(FREERTOS_PORT STREQUAL "GCC_POSIX" AND NOT EMSCRIPTEN)
+    # The same port, asleep while every task waits.
+    list(REMOVE_ITEM FREERTOS_SOURCES "${FREERTOS_PORT_DIR}/port.c")
+    list(APPEND FREERTOS_SOURCES "${PROJECT_SOURCE_DIR}/src/freertos/posix/port.c")
+endif()
 
 # Main include files of the project
 include_directories(${PROJECT_SOURCE_DIR}/main/inc)
@@ -314,6 +319,11 @@ add_compile_definitions($<$<BOOL:${LV_USE_FFMPEG}>:LV_USE_FFMPEG=1>)
 # when built as a separate DLL)
 set(BUILD_SHARED_LIBS OFF)
 
+# A quarter of a first build, and nothing here uses them.
+foreach(_part BUILD_DEMOS BUILD_EXAMPLES USE_THORVG_INTERNAL)
+    set(CONFIG_LV_${_part} OFF CACHE BOOL "" FORCE)
+endforeach()
+
 # Code includes "lvgl/lvgl.h": with an LVGL other than the submodule, that name
 # has to reach it before the project root (where the submodule sits) does.
 if(NOT CP_LVGL_DIR STREQUAL "${CMAKE_SOURCE_DIR}/lvgl")
@@ -434,11 +444,13 @@ endforeach()
 set(MAIN_SOURCES ${WIN_RESOURCES} src/hal/hal.c src/hal/encoder.cpp
     src/stm32_emu/Stm32EmuWindow.cpp
     src/stm32_emu/EmuJackPanel.cpp
+    src/stm32_emu/JackWiring.cpp
     src/stm32_emu/DeviceFront.cpp
     src/stm32_emu/FrontPicture.cpp
     src/stm32_emu/EmuSdCardSlot.cpp
     src/stm32_emu/KeyboardCapture.cpp
     src/crosspad_app.cpp
+    src/DevicePrefs.cpp
     src/twin/Lockstep.cpp
     ${CROSSPAD_CORE_SOURCES}
     ${CROSSPAD_GUI_SOURCES}
@@ -453,8 +465,8 @@ else()
     # The simulator's own firmware slots and kit packages (a twin's are the board's, TWIN_FW).
     list(APPEND MAIN_SOURCES src/twin/Follow.cpp src/twin/BoardLink.cpp src/twin/MidiPort.cpp src/twin/TcpPort.cpp
          src/twin/SimBoard.cpp
-         src/uart/PcUart.cpp src/remote/RemoteControl.cpp src/remote/ControlJson.cpp
-         src/remote/RemoteCursor.cpp
+         src/uart/PcUart.cpp src/remote/RemoteControl.cpp src/remote/VerbsUi.cpp
+         src/remote/VerbsEngine.cpp src/remote/ControlJson.cpp src/remote/RemoteCursor.cpp
          src/fw/PcFirmware.cpp src/fw/PcFwDesc.cpp src/fw/PcFwViewService.cpp)
     # Apps installed while CrossPad runs (docs/runtime-apps.md)
     list(APPEND MAIN_SOURCES src/runtime/RuntimeApps.cpp src/runtime/AppPackage.cpp src/runtime/AppProtocol.cpp
@@ -467,7 +479,7 @@ set(CROSSPAD_EXTRA_SOURCES "" CACHE STRING "Extra source files to build into the
 if(CROSSPAD_EXTRA_SOURCES)
     list(APPEND MAIN_SOURCES ${CROSSPAD_EXTRA_SOURCES})
 endif()
-set(MAIN_LIBS lvgl lvgl::examples lvgl::demos lvgl::thorvg ${SDL2_LIBRARIES} ArduinoJson)
+set(MAIN_LIBS lvgl ${SDL2_LIBRARIES} ArduinoJson)
 
 # FreeRTOS entry point + platform port
 if(EMSCRIPTEN)
@@ -479,7 +491,7 @@ else()
     if(APPLE)
         # Cocoa: the window's task on the process's first thread (src/freertos/posix_main_thread.h)
         list(APPEND MAIN_SOURCES src/freertos/posix_main_thread.c)
-        set_source_files_properties(${FREERTOS_PORT_DIR}/port.c PROPERTIES
+        set_source_files_properties(src/freertos/posix/port.c PROPERTIES
             COMPILE_DEFINITIONS pthread_create=cp_port_pthread_create)
     endif()
 endif()
@@ -501,7 +513,7 @@ endif()
 
 # MIDI sources and libraries
 if(USE_MIDI)
-    list(APPEND MAIN_SOURCES src/midi/PcMidi.cpp)
+    list(APPEND MAIN_SOURCES src/midi/PcMidi.cpp src/midi/MidiDevices.cpp)
     if(NOT EMSCRIPTEN)
         list(APPEND MAIN_LIBS rtmidi)
     endif()
@@ -525,7 +537,7 @@ endif()
 # Audio sources and libraries
 if(USE_AUDIO)
     list(APPEND MAIN_SOURCES src/audio/PcAudio.cpp src/audio/PcAudioInput.cpp src/audio/PcAudioModule.cpp)
-    list(APPEND MAIN_SOURCES src/audio/audio_platform.cpp)
+    list(APPEND MAIN_SOURCES src/audio/AudioDevices.cpp src/audio/AudioEngine.cpp src/audio/audio_platform.cpp)
     if(NOT EMSCRIPTEN)
         list(APPEND MAIN_LIBS rtaudio)
     endif()

@@ -13,7 +13,7 @@ CrossPad has vouched for time beyond the moment. Exits 1 when a step fails; pict
   python3 scripts/twin_check.py                       # bin/CrossPad on both sides
   python3 scripts/twin_check.py --device bin/CrossPad-reps   # the kit's firmware as the CrossPad
 """
-import argparse, json, os, shutil, socket, statistics, subprocess, sys, tempfile, time
+import argparse, base64, json, os, shutil, socket, statistics, subprocess, sys, tempfile, time
 
 from PIL import Image, ImageChops, ImageFilter
 
@@ -96,6 +96,12 @@ def studio(device, tap, compare):
     back()
 
 
+def save(reply, file):
+    with open(file, "wb") as f:
+        f.write(base64.b64decode(reply["data"]))
+    return reply
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     binary = os.path.join(ROOT, "bin", "CrossPad" + (".exe" if os.name == "nt" else ""))
@@ -114,14 +120,12 @@ def main():
 
     def shoot(files):
         tick = device("twin")["tick"] + 250
-        for sim, file in zip((device, view), files):
-            if os.path.exists(file + ".json"):
-                os.remove(file + ".json")
-            sim("shot_at", tick=tick, file=file)
+        for sim in (device, view):
+            sim("shot_at", tick=tick)
         meta = []
-        for file in files:
-            Sim.wait(lambda: os.path.exists(file + ".json") and os.path.getsize(file + ".json"), 5, file)
-            meta.append(json.load(open(file + ".json")))
+        for sim, file in zip((device, view), files):
+            Sim.wait(lambda: sim("shot")["ready"], 5, file)
+            meta.append(save(sim("shot"), file))
         return meta
 
     def compare(name, moving=False, meters=True):
@@ -189,7 +193,7 @@ def main():
         # the CrossPad unplugged, restarted and back
         device.stop()
         Sim.wait(lambda: "gone" in view("twin")["said"], 5, "the view to say that the CrossPad is gone")
-        view("screenshot", file=os.path.join(out, "gone.png"))
+        save(view("screenshot"), os.path.join(out, "gone.png"))
         device = Sim("device", os.path.abspath(a.device), a.port, ["--lcd"], out, CROSSPAD_TWIN_LISTEN=str(link))
         Sim.wait(lambda: view("twin")["stats"]["lock"], 15, "the view to lock on again")
         time.sleep(2.5)

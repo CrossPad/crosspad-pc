@@ -19,6 +19,7 @@
 #include <catch2/catch_session.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <filesystem>
 #include <string>
 #include <vector>
 #include <thread>
@@ -47,6 +48,7 @@
 #  include <arpa/inet.h>
 #  include <unistd.h>
 #  include <signal.h>
+#  include <sys/wait.h>
 #  ifdef __linux__
 #    include <sys/prctl.h>
 #  endif
@@ -330,6 +332,8 @@ static bool launchSimulator() {
 static void killSimulator() {
     if (s_simPid > 0) {
         kill(s_simPid, SIGTERM);
+        // Until it has gone: the next run would connect to this one.
+        waitpid(s_simPid, nullptr, 0);
         s_simPid = 0;
         printf("[GUI Test] Simulator killed\n");
     }
@@ -416,6 +420,48 @@ TEST_CASE("GUI: Screenshot returns valid image data", "[gui]") {
     // base64 data should be non-empty
     std::string data = json_get_string(resp, "data");
     REQUIRE(data.size() > 1000); // PNG header + pixel data
+}
+
+TEST_CASE("GUI: A screenshot is written to the checkout's folder only", "[gui]") {
+    namespace fs = std::filesystem;
+    const fs::path outside = fs::temp_directory_path() / "crosspad_gui_shot.png";
+    fs::remove(outside);
+    auto ask = [](const fs::path& p) {
+        return g_client.sendCommand("{\"cmd\":\"screenshot\",\"file\":\"" + p.generic_u8string() + "\"}");
+    };
+    auto refused = ask(outside);
+    CHECK(json_get_bool(refused, "ok", true) == false);
+    CHECK(json_get_string(refused, "error").find("data") != std::string::npos);
+    CHECK_FALSE(fs::exists(outside));
+
+#ifdef CROSSPAD_SIM_BIN
+    // crosspad-mcp 12: <checkout>/screenshots/<name>.png, a folder it makes
+    const fs::path folder = fs::path(CROSSPAD_SIM_BIN).parent_path().parent_path() / "screenshots";
+    const bool made = fs::create_directory(folder);
+    const fs::path file = folder / "gui_test_shot.png";
+    auto written = ask(file);
+    CHECK(json_get_bool(written, "ok") == true);
+    CHECK((fs::exists(file) && (int)fs::file_size(file) == json_get_int(written, "size")));
+    fs::remove(file);
+    if (made) fs::remove(folder);
+#endif
+}
+
+TEST_CASE("GUI: The widgets' coordinates say where the panel is", "[gui]") {
+    // Display pixels, the body round the panel included: place = lcd_origin + scale * the panel's.
+    const std::string origin = "\"lcd_origin\":[" + std::to_string(emu_front::LCD_X) + "," +
+                               std::to_string(emu_front::LCD_Y) + "]";
+    for (const char* cmd : {"ui_tree", "enc_group"}) {
+        INFO(cmd);
+        auto resp = g_client.sendCommand(std::string("{\"cmd\":\"") + cmd + "\"}");
+        CHECK(json_get_bool(resp, "ok") == true);
+        CHECK(resp.find(origin) != std::string::npos);
+        CHECK(json_get_double(resp, "scale") == 1.0);
+        CHECK(json_get_int(resp, "count", -1) != 0);
+    }
+    auto shot = g_client.screenshot();
+    CHECK(shot.find("\"lcd_origin\":[") != std::string::npos);
+    CHECK(json_get_double(shot, "scale") > 0.0);
 }
 
 TEST_CASE("GUI: Stats show registered apps", "[gui]") {
