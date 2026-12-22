@@ -696,6 +696,16 @@ void pc_platform_set_sdcard_path(const std::string& path) {
         std::error_code ec;
         fs::create_directories(s_sdcardRoot + "/crosspad/kits", ec);
         fs::create_directories(s_sdcardRoot + "/crosspad/recordings", ec);
+#if !defined(_WIN32) && !defined(__EMSCRIPTEN__)
+        /* The computer's own files where the browsers can reach them: the
+         * home folder as /Computer in the card's root, a link, made once.
+         * A sample picked there is played from where it lies; one dropped on
+         * the window is copied onto the card instead (DropFiles.cpp). */
+        const char* home = std::getenv("HOME");
+        const std::string link = s_sdcardRoot + "/Computer";
+        if (home && *home && !fs::exists(fs::symlink_status(link, ec)))
+            fs::create_directory_symlink(home, link, ec);
+#endif
         printf("[SDCard] Mounted: %s\n", s_sdcardRoot.c_str());
     } else {
         printf("[SDCard] Unmounted\n");

@@ -56,6 +56,9 @@ int sdl_encoder_pending(void);
  * sees. An SDL event filter's verdict: 0 drops the event. */
 union SDL_Event;
 int sdl_encoder_key_filter(union SDL_Event * e);
+/* Files and folders dropped on the window: their samples copied onto the
+ * card (DropFiles.cpp; not in the browser build). The same verdict. */
+int sdl_drop_filter(union SDL_Event * e);
 
 /* The mouse, as the board's touch panel (see hal.c). */
 lv_indev_t * sdl_hal_get_mouse(void);

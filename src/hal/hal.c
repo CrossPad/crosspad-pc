@@ -292,7 +292,8 @@ static void center(SDL_Window * win)
  * the size is ours: it takes that as a new display resolution (window size /
  * zoom), but fullscreen keeps the LCD's and lets the renderer's logical size
  * scale it, and a hi-res window follows its size itself (hires/PcHires.cpp).
- * The arrow keys and Enter, which become the encoder's events (encoder.cpp). */
+ * Files dropped on the window (DropFiles.cpp), and the arrow keys and Enter,
+ * which become the encoder's events (encoder.cpp). */
 static void (*s_on_quit)(void) = NULL;
 static bool s_size_is_ours = false;
 
@@ -305,6 +306,9 @@ static int driver_filter(void * user, SDL_Event * e)
   }
   if (s_size_is_ours && e->type == SDL_WINDOWEVENT && e->window.event == SDL_WINDOWEVENT_RESIZED)
     return 0;
+#ifndef __EMSCRIPTEN__
+  if (!sdl_drop_filter(e)) return 0;
+#endif
   return sdl_encoder_key_filter(e);
 }
 

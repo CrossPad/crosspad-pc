@@ -431,7 +431,8 @@ else()
          src/twin/SimBoard.cpp
          src/uart/PcUart.cpp src/remote/RemoteControl.cpp src/remote/VerbsUi.cpp
          src/remote/VerbsEngine.cpp src/remote/ControlJson.cpp src/remote/RemoteCursor.cpp
-         src/fw/PcFirmware.cpp src/fw/PcFwDesc.cpp src/fw/PcFwViewService.cpp)
+         src/fw/PcFirmware.cpp src/fw/PcFwDesc.cpp src/fw/PcFwViewService.cpp
+         src/DropFiles.cpp)
     # Apps installed while CrossPad runs (docs/runtime-apps.md)
     list(APPEND MAIN_SOURCES src/runtime/RuntimeApps.cpp src/runtime/AppPackage.cpp src/runtime/AppProtocol.cpp
          src/runtime/AppLink.cpp src/runtime/Coprocess.cpp src/runtime/ProcessApp.cpp src/runtime/NativeApp.cpp)
