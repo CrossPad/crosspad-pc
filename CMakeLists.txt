@@ -989,7 +989,9 @@ endif()
 set_target_properties(CrossPad PROPERTIES OUTPUT_NAME "${CROSSPAD_EXE_NAME}")
 # A Windows release starts without a console window; a redirected stdout still
 # gets the output.
-set_target_properties(CrossPad PROPERTIES WIN32_EXECUTABLE $<CONFIG:Release>)
+if(CMAKE_BUILD_TYPE STREQUAL "Release")
+    set_target_properties(CrossPad PROPERTIES WIN32_EXECUTABLE TRUE)
+endif()
 target_compile_definitions(CrossPad PRIVATE
     CROSSPAD_FW_KIT_ID="${CROSSPAD_FW_KIT}"
     CROSSPAD_FW_KIT_NAME="${CROSSPAD_FW_KIT_NAME}"
