@@ -15,7 +15,13 @@
 #include <cstdio>
 #include <algorithm>
 
-#if !defined(_WIN32) && !defined(__EMSCRIPTEN__)
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <timeapi.h>
+#elif !defined(__EMSCRIPTEN__)
 #include <pthread.h>
 #include <sched.h>
 #endif
@@ -227,6 +233,9 @@ static void flushDenormalsToZero() {
 
 void PcAudioModule::audioThreadFunc() {
     flushDenormalsToZero();
+#ifdef _WIN32
+    timeBeginPeriod(1);   // its sleeps go by 15.6 ms otherwise
+#endif
 #if !defined(_WIN32) && !defined(__EMSCRIPTEN__)
     /* One below the device callback, so the callback that empties the ring is
      * never kept waiting by the thread that fills it. */
@@ -299,6 +308,9 @@ void PcAudioModule::audioThreadFunc() {
         // catches up by producing the next block right away.
         std::this_thread::sleep_until(next);
     }
+#ifdef _WIN32
+    timeEndPeriod(1);
+#endif
 }
 
 } // namespace crosspad_pc

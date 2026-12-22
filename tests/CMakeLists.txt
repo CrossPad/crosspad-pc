@@ -183,6 +183,9 @@ target_link_libraries(crosspad_tests PRIVATE
 if(USE_AUDIO AND TARGET rtaudio)
     target_link_libraries(crosspad_tests PRIVATE rtaudio)
 endif()
+if(WIN32)
+    target_link_libraries(crosspad_tests PRIVATE winmm)   # PcAudioModule.cpp's timer
+endif()
 
 # Native PipeWire backend (test_PwVirtualAudio.cpp + PwContext.cpp).
 # CROSSPAD_PW_INCLUDE_DIRS is already applied directory-wide via the

@@ -1096,7 +1096,7 @@ endif()
 
 # Winsock + COM (folder picker dialog) for Windows
 if(WIN32)
-    target_link_libraries(CrossPad ws2_32 ole32 shell32 winhttp dbghelp)
+    target_link_libraries(CrossPad ws2_32 ole32 shell32 winhttp dbghelp winmm)
 
     # Copy SDL2.dll next to the exe so dev builds match release layout.
     # This ensures the auto-updater can swap exe+dll without PATH issues.
