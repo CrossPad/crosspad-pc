@@ -31,7 +31,7 @@ Day to day: `cmake --preset linux-debug && cmake --build --preset linux-debug` (
 - SDL2: Linux uses the system's (`libsdl2-dev`); Windows and macOS fetch a pinned release and link it static (`packaging/sdl2.cmake`). `-DCROSSPAD_SYSTEM_SDL2=ON|OFF` overrides.
 - Linux: `libdbus-1-dev` is only needed for `USE_BLE` (SimpleBLE); without it configure with `-DUSE_BLE=OFF`. `libpipewire-0.3-dev` is optional: without it CMake prints "PipeWire dev headers not found" and the virtual sinks fall back to `pactl` at runtime.
 - Platforms: the simulator runs on Linux, Windows and macOS. Serial ports (`src/uart/PcUart.cpp`: the virtual USB/UART jack, the serial monitor app, `Capability::Usb`) work on Windows (COM ports) and Linux (`/dev/ttyACM*` and `/dev/ttyUSB*` through termios; any tty path saved as `uart_port` in `device_preferences.json`, a `socat` pty pair for instance, opens too) and macOS (`/dev/cu.usb*`, the same termios code). On macOS the window and its events run on the process's first thread (`src/freertos/posix_main_thread.h`); `docs/building-macos.md` lists what is checked in CI and what by hand.
-- `ctest -LE gui` skips the tests that need a display (`gui_integration`, and `gui_audio_citest`, which is also labelled `flaky`); `ctest -L gui -LE flaky` runs the stable GUI ones: `gui_integration` and `gui_encoder_walk` (a minute).
+- `ctest -LE gui` skips the tests that need a display (`gui_integration`, and `gui_audio_citest`, which is also labelled `flaky`); `ctest -L gui -LE flaky` runs the stable GUI ones (a minute with `-j7`; `gui_encoder_walk` is the longest, `gui_pad_edits` saves and discards edits in the Sampler).
 
 ### CMake Options
 
