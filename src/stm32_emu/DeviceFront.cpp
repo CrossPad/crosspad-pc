@@ -145,9 +145,9 @@ void DeviceFront::createPowerButton(lv_obj_t* parent)
 
     powerSunk_ = lv_obj_create(parent);
     lv_obj_remove_style_all(powerSunk_);
-    lv_obj_set_pos(powerSunk_, edge + 3, g::POWER_Y - 24);
-    lv_obj_set_size(powerSunk_, 6, 48);
-    lv_obj_set_style_bg_color(powerSunk_, lv_color_hex(0x17171A), 0);
+    lv_obj_set_pos(powerSunk_, edge + 2, g::POWER_Y - 21);
+    lv_obj_set_size(powerSunk_, 5, 41);
+    lv_obj_set_style_bg_color(powerSunk_, lv_color_hex(0x111113), 0);
     lv_obj_set_style_bg_opa(powerSunk_, LV_OPA_COVER, 0);
     lv_obj_remove_flag(powerSunk_, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_flag(powerSunk_, LV_OBJ_FLAG_HIDDEN);
@@ -156,17 +156,12 @@ void DeviceFront::createPowerButton(lv_obj_t* parent)
     lv_obj_add_event_cb(hit, onPowerEvent, LV_EVENT_PRESSED, nullptr);
     lv_obj_add_event_cb(hit, onPowerEvent, LV_EVENT_RELEASED, nullptr);
     lv_obj_add_event_cb(hit, onPowerEvent, LV_EVENT_PRESS_LOST, nullptr);
-    lv_obj_add_event_cb(hit, [](lv_event_t* e) {
-        auto* sunk = static_cast<lv_obj_t*>(lv_event_get_user_data(e));
-        if (lv_event_get_code(e) == LV_EVENT_PRESSED) lv_obj_remove_flag(sunk, LV_OBJ_FLAG_HIDDEN);
-        else lv_obj_add_flag(sunk, LV_OBJ_FLAG_HIDDEN);
-    }, LV_EVENT_ALL, powerSunk_);
 
-    lv_obj_t* label = lv_label_create(parent);
-    lv_label_set_text(label, LV_SYMBOL_POWER);
-    lv_obj_set_style_text_font(label, &lv_font_montserrat_12, 0);
-    lv_obj_set_style_text_color(label, lv_color_hex(0x77777F), 0);
-    lv_obj_set_pos(label, edge + 16, g::POWER_Y - 7);
+    powerIcon_ = lv_label_create(parent);
+    lv_label_set_text(powerIcon_, LV_SYMBOL_POWER);
+    lv_obj_set_style_text_font(powerIcon_, &lv_font_montserrat_12, 0);
+    lv_obj_set_style_text_color(powerIcon_, lv_color_hex(0x77777F), 0);
+    lv_obj_set_pos(powerIcon_, edge + 16, g::POWER_Y - 7);
 }
 
 #ifndef __EMSCRIPTEN__
@@ -277,6 +272,15 @@ void DeviceFront::update()
             lv_image_set_scale(o, down ? 244 : 256);
             lv_obj_set_style_image_recolor_opa(o, down ? 50 : 0, 0);
         }
+    }
+
+    /* The mouse on it, the right mouse button, Space, Ctrl, the control port. */
+    const bool power = crosspad_gui::powerButtonDown();
+    if (power != powerDown_) {
+        powerDown_ = power;
+        if (power) lv_obj_remove_flag(powerSunk_, LV_OBJ_FLAG_HIDDEN);
+        else       lv_obj_add_flag(powerSunk_, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_set_style_text_color(powerIcon_, lv_color_hex(power ? 0xFFFFFF : 0x77777F), 0);
     }
 }
 

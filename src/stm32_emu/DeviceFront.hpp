@@ -65,4 +65,6 @@ private:
     bool      knobDown_   = false;   ///< as drawn
 
     lv_obj_t* powerSunk_ = nullptr;  ///< covers the button's tip while pressed
+    lv_obj_t* powerIcon_ = nullptr;
+    bool      powerDown_ = false;    ///< as drawn
 };
