@@ -117,7 +117,7 @@ void EmuJackPanel::create(lv_obj_t* parent)
 
 #define CABLE(name) CP_FRONT_DECODE(cable_##name, LV_COLOR_FORMAT_ARGB8888)
     static const struct { JackId id; int32_t at; const char* name; const lv_draw_buf_t *cable, *ghost; } jacks[] = {
-        // left wall, from the top
+        // left wall (OUT 1/2 is the lower jack, as on the case)
         { AUDIO_OUT1, g::OUT1_Y,     "OUT 1/2",   CABLE(out1),     ghostSide },
         { AUDIO_OUT2, g::OUT2_Y,     "OUT 3/4",   CABLE(out2),     ghostSide },
         { I2C,        g::I2C_Y,      "I2C",      nullptr,         ghostI2c },
