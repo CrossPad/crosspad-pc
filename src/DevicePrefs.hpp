@@ -29,6 +29,7 @@ struct DevicePreferences {
     /// start: the run before died without restoring it.
     std::string pwPrevDefaultSink;
     bool        fullscreen4x3 = false;        ///< --fullscreen at 320x240 instead of 16:9
+    bool        hiresBoard = false;           ///< --hires laid out as the board's 320x240, scaled
     bool        fullscreenHintShown = false;  ///< the keys that leave the full screen have been shown
 };
 

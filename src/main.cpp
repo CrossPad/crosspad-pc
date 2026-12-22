@@ -97,8 +97,8 @@ static void run()
 #ifdef CROSSPAD_HIRES
     if (crosspad_app_hires()) {
         // The window's (or the monitor's) own pixels; 1280x720 to start with.
-        // A view of a CrossPad starts in its shape.
-        disp = sdl_hal_init(twin_view::active() ? 960 : 1280, 720);
+        // A view of a CrossPad, and the board's layout, start in its shape.
+        disp = sdl_hal_init(twin_view::active() || crosspad_app_hires_board() ? 960 : 1280, 720);
         sdl_hal_hires(disp, crosspad_app_fullscreen(), twin_view::active() || crosspad_app_fullscreen_4x3());
         pc_hires_attach(disp);
     } else

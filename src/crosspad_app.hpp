@@ -63,6 +63,12 @@ bool crosspad_app_fullscreen_4x3();
 /// Saves it. A fullscreen run applies it: at once with --hires, else by
 /// restarting the simulator.
 void crosspad_app_set_fullscreen_4x3(bool on);
+/// The saved "board layout" (device_preferences.json, hires_board): with
+/// --hires the display is the board's 320x240 times the UI scale, windowed
+/// and fullscreen, centred with bars round it -- every screen laid out as on
+/// the CrossPad, only larger. Applied at once (hires/PcHires.cpp).
+bool crosspad_app_hires_board();
+void crosspad_app_set_hires_board(bool on);
 
 /// F11, Settings > Window: between the whole monitor and a window (--lcd and
 /// --fullscreen; nothing with the device body). At once with --hires, else by
