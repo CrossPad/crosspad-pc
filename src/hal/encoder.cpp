@@ -64,6 +64,8 @@ int encoder_watch(void*, SDL_Event* e)
 
 } // namespace
 
+int sdl_encoder_pending(void) { return (int)s_steps.size(); }
+
 lv_indev_t* sdl_encoder_create(lv_display_t* disp)
 {
     lv_indev_t* indev = lv_indev_create();

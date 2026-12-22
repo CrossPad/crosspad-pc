@@ -43,6 +43,8 @@ lv_display_t * sdl_hal_init(int32_t w, int32_t h);
  */
 lv_indev_t * sdl_hal_get_encoder(void);
 lv_indev_t * sdl_encoder_create(lv_display_t * disp);
+/* Turns and presses LVGL has not read yet: 0 once the UI has had them all. */
+int sdl_encoder_pending(void);
 
 /* The mouse, as the board's touch panel (see hal.c). */
 lv_indev_t * sdl_hal_get_mouse(void);
