@@ -1033,12 +1033,20 @@ foreach(_app_dir ${_kit_app_dirs})
 endforeach()
 target_link_libraries(CrossPad ${MAIN_LIBS} ${CROSSPAD_PC_APP_LIBS})
 
+# macOS: what the permission prompts need (microphone, Bluetooth). Without the
+# keys the first use of either ends the process.
+if(APPLE)
+    target_link_options(CrossPad PRIVATE
+        "LINKER:-sectcreate,__TEXT,__info_plist,${CMAKE_SOURCE_DIR}/config/macos_info.plist")
+endif()
+
 # Every lv_async_call() -- crosspad-gui's and the apps' included -- through
 # pc_gui::post(), which queues a call made off the LVGL thread instead of
 # letting it into LVGL's timer list and allocator (src/pc_stubs/GuiThread.hpp).
-if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-    target_link_options(CrossPad PRIVATE "LINKER:--wrap=lv_async_call")
-    target_compile_definitions(CrossPad PRIVATE CROSSPAD_WRAP_LV_ASYNC=1)
+# LVGL's own definition is compiled under another name (no ld --wrap on macOS).
+if(CMAKE_SYSTEM_NAME MATCHES "^(Linux|Darwin)$")
+    target_compile_definitions(lvgl PRIVATE lv_async_call=lv_async_call_direct)
+    target_compile_definitions(CrossPad PRIVATE CROSSPAD_OWN_LV_ASYNC=1)
 endif()
 
 # Export the dynamic symbol table so the backtrace an LVGL assert prints
