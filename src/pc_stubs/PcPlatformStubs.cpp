@@ -394,6 +394,8 @@ public:
     }
 
     void delayMs(uint32_t ms) override {
+        // The power-off button waits between its tries; here the first one took.
+        if (crosspad_app_quitting()) return;
 #ifdef _MSC_VER
         Sleep(ms);
 #else
