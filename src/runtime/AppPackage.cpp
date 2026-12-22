@@ -76,7 +76,7 @@ std::vector<std::vector<std::string>> pythonCommands()
 {
     if (const char* own = std::getenv("CROSSPAD_PYTHON")) return {{own}};
 #if defined(_WIN32)
-    return {{"py", "-3"}, {"python"}};
+    return {{"py"}, {"python"}};
 #elif defined(__APPLE__)
     // A program started from the Finder has a short PATH, and /usr/bin/python3
     // asks for the developer tools when they are not installed.
