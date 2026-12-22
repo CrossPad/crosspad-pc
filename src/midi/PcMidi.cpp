@@ -127,6 +127,13 @@ bool PcMidi::begin(unsigned int outPort, unsigned int inPort)
     return anyOpen;
 }
 
+/* Windows' built-in synthesizer is an output port on every computer: taken as a
+ * fallback it would play every pad a second time, as a General MIDI piano. */
+static bool fallbackOutput(const std::string& name)
+{
+    return name.find("Microsoft GS Wavetable") == std::string::npos;
+}
+
 bool PcMidi::beginAutoConnect(const std::string& keyword)
 {
     /* A scripted run (Mucha, a HIL workflow) must not open any MIDI port:
@@ -170,8 +177,11 @@ bool PcMidi::beginAutoConnect(const std::string& keyword)
                 break;
             }
         }
-        if (!outFound && count > 0)
-            printf("[MIDI] Auto-connect: no '%s' output found, falling back to port 0\n", keyword.c_str());
+        if (!outFound) {
+            while (outPort < count && !fallbackOutput(probe.getPortName(outPort))) outPort++;
+            if (outPort < count)
+                printf("[MIDI] Auto-connect: no '%s' output found, falling back to port %u\n", keyword.c_str(), outPort);
+        }
     } catch (const RtMidiError& e) {
         printf("[MIDI] Auto-connect: cannot list output ports: %s\n", e.what());
     }
@@ -227,7 +237,7 @@ bool PcMidi::reconnect()
 
     std::lock_guard<std::recursive_mutex> life(lifeMutex_);
     bool portsChanged = (currentOut != lastOutputPorts_) || (currentIn != lastInputPorts_);
-    bool outputLost   = !outputOpen_ && !currentOut.empty();
+    bool outputLost   = !outputOpen_ && std::any_of(currentOut.begin(), currentOut.end(), fallbackOutput);
 
     // Nothing changed and output still works — skip reconnect
     if (!portsChanged && !outputLost)
