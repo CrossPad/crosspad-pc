@@ -79,9 +79,6 @@ public:
     /// Install a specific cached version and restart.
     void installCachedAndRestart(const std::string& version);
 
-    /// Get the current exe path
-    static std::string getCurrentExePath();
-
     /// Get the cache directory path (<exe_dir>/versions/)
     static std::string getCacheDir();
 
