@@ -11,7 +11,7 @@
  * Request:  {"cmd":"screenshot"}\n
  * Response: {"ok":true,"data":"base64..."}\n
  *
- * Commands:
+ * Commands (each a function in VerbsUi.cpp or VerbsEngine.cpp):
  *   screenshot {file?,region?} — PNG of the window (or region "lcd"); the
  *                             reply carries lcd_origin/lcd_size/scale so a
  *                             pixel in the image maps to an LCD coordinate
