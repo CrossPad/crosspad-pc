@@ -33,8 +33,6 @@ constexpr uint32_t kEndGraceMs = 2000;      // from the end of its stdin to the 
 constexpr size_t kMaxWidgets = 64;
 constexpr size_t kEndLogLines = 12;
 
-std::weak_ptr<AppLink> s_closing;           // the process of the app closed last
-
 lv_indev_t* encoder() { return crosspad_gui::getGuiPlatform().getNavigationEncoder(); }
 
 /// An invisible container: a flex flow, a width of all its parent has.
@@ -176,7 +174,6 @@ Screen::~Screen()
     releaseNotes();
     if (!link_) return;
     link_->close();
-    s_closing = link_;
     lv_timer_t* t = lv_timer_create([](lv_timer_t* timer) {
         std::unique_ptr<std::shared_ptr<AppLink>> link(
             static_cast<std::shared_ptr<AppLink>*>(lv_timer_get_user_data(timer)));
@@ -656,14 +653,6 @@ bool loadProcessApp(const InstalledApp&, crosspad::AppEntry& entry, std::string&
         if (root) lv_obj_delete_async(root);
     };
     return true;
-}
-
-void endClosedProcess()
-{
-    const auto link = s_closing.lock();
-    if (!link || link->waitEnded(500)) return;
-    link->kill();
-    link->waitEnded(500);
 }
 
 } // namespace pc_apps

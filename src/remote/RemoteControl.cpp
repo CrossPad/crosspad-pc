@@ -1613,8 +1613,8 @@ static std::string dispatch_command(const std::string& json) {
     if (cmd == "app_list") {
         return handle_app_list();
     }
-    if (cmd == "runtime_apps" || cmd == "app_install" || cmd == "app_remove") {
-        return pc_apps::control(json);
+    if (cmd == "runtime_apps") {
+        return pc_apps::statusJson();
     }
     if (cmd == "smpl_peak") {
         return handle_smpl_peak();
@@ -1762,7 +1762,7 @@ static void handle_client(socket_t client) {
             if (line.find_first_not_of(" \t\r") == std::string::npos) continue;
 
             /* A web page can POST to this port: its body must not get to be a
-             * command, app_install above all. */
+             * command. */
             if (line.find(" HTTP/1.") != std::string::npos && line[0] != '{') {
                 CLOSE_SOCKET(client);
                 s_clients--;

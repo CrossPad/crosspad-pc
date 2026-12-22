@@ -52,6 +52,20 @@ class Simulator:
     def run(self, *args):
         return subprocess.run([self.binary, *args], env=self.env, capture_output=True, text=True)
 
+    def install(self, path, name):
+        """By the command line, and waits for the launcher of the running one."""
+        self.command("--install-app", path)
+        self.wait("in the launcher: " + name, lambda: name in self.apps()["apps"])
+
+    def command(self, option, value, works=True):
+        done = self.run(option, str(value))
+        check("%s %s: %s" % (option, Path(value).name, (done.stdout or done.stderr).strip()[-120:]),
+              (done.returncode == 0) == works)
+
+    def leave(self):
+        self.do("power_click")
+        self.in_front("-")
+
     def wait(self, what, seen, seconds=10):
         end = time.monotonic() + seconds
         while not (got := seen()):
@@ -101,10 +115,10 @@ def hello(sim, work):
     main = folder / "main.py"
     main.write_text(main.read_text().replace("app = App()", "app = App()\nimport os\nprint('pid', os.getpid())"))
 
-    done = sim.run("--install-app", str(folder))
-    check("--install-app: " + done.stdout.strip() + done.stderr.strip(), done.returncode == 0)
+    sim.install(folder, "Hello")
     check("--list-apps", "Hello" in sim.run("--list-apps").stdout)
-    sim.wait("in the launcher of the running CrossPad", lambda: "Hello" in sim.apps()["apps"])
+    apps = sim.profile / "apps"
+    check("the apps are the owner's alone", os.name == "nt" or apps.stat().st_mode & 0o777 == 0o700)
 
     sim.do("app_start", name="hello")
     sim.wait_text("Press a pad")
@@ -126,14 +140,22 @@ def hello(sim, work):
 
     sim.do("app_start", name="Hello")
     sim.wait_text("Press a pad")
-    sim.do("power_click")
-    sim.in_front("-")
+    sim.leave()
 
     sim.do("app_start", name="Hello")
     sim.wait_text("Press a pad")
-    check("app_remove, while it runs", sim.do("app_remove", id="hello")["ok"])
-    check("it has gone", "Hello" not in sim.apps()["apps"] and not (sim.profile / "apps" / "hello").exists())
-    check("removing it again is an error", not sim.do("app_remove", id="hello")["ok"])
+    if os.name == "nt":     # its process is in the folder: refused, and nothing is lost
+        sim.command("--remove-app", "hello", works=False)
+        check("it is all there", (apps / "hello" / "main.py").exists())
+        sim.leave()
+        sim.wait("removed once it is closed", lambda: sim.run("--remove-app", "hello").returncode == 0)
+    else:
+        sim.command("--remove-app", "hello")
+        sim.leave()
+    sim.wait("it has gone", lambda: "Hello" not in sim.apps()["apps"])
+    check("its folder too", not (apps / "hello").exists())
+    sim.command("--remove-app", "hello", works=False)
+    check("the port installs nothing", not sim.do("app_install", path=str(folder))["ok"])
 
 
 def crash(sim, work):
@@ -141,27 +163,38 @@ def crash(sim, work):
     folder.mkdir()
     (folder / "manifest.json").write_text('{"id": "broken", "name": "Broken", "entry": "main.py"}')
     (folder / "main.py").write_text("print('no line end', end='')\nraise RuntimeError('on purpose')\n")
-    check("app_install", sim.do("app_install", path=str(folder))["ok"])
+    sim.install(folder, "Broken")
     sim.do("app_start", name="Broken")
     sim.wait_text("on purpose")
     sim.shot("broken")
-    sim.do("power_click")
-    sim.in_front("-")
+    sim.leave()
     (folder / "manifest.json").write_text('{"id": "broken", "name": "Mixer", "entry": "main.py"}')
-    reply = sim.do("app_install", path=str(folder))
-    check("a name that is taken: " + reply.get("error", ""), not reply["ok"])
+    sim.command("--install-app", folder)
+    sim.wait("a name that is taken", lambda: "Mixer already" in sim.state("broken")["error"])
     # An app that does not go when it is told to
     (folder / "manifest.json").write_text('{"id": "broken", "name": "Broken", "entry": "main.py"}')
-    (folder / "main.py").write_text("import time\nprint('deaf')\nwhile True: time.sleep(1)\n")
-    sim.do("app_install", path=str(folder))
+    (folder / "main.py").write_text("import os, time\nprint('deaf', os.getpid())\nwhile True: time.sleep(1)\n")
+    sim.install(folder, "Broken")
     sim.do("app_start", name="Broken")
-    sim.wait("it runs", lambda: "deaf" in sim.state("broken")["log"])
-    check("and is removed all the same", sim.do("app_remove", id="broken")["ok"])
+    line = sim.wait("it runs", lambda: [l for l in sim.state("broken")["log"] if l.startswith("deaf ")])
+    sim.leave()
+
+    def killed():
+        if os.name == "nt":     # it holds the folder as long as it lives
+            return sim.run("--remove-app", "broken").returncode == 0
+        try:
+            os.kill(int(line[-1].split()[1]), 0)
+        except ProcessLookupError:
+            return True
+
+    sim.wait("an app that does not go is killed", killed)
+    if os.name != "nt":
+        sim.command("--remove-app", "broken")
 
 
 def step_seq(sim, work):
     archive = shutil.make_archive(str(work / "step-seq"), "zip", EXAMPLES, "step-seq")
-    check("app_install of a .zip", sim.do("app_install", path=archive)["ok"])
+    sim.install(archive, "Step Seq")
     sim.do("app_start", name="Step Seq")
     sim.wait_text("Tempo 120")
     for pad in (0, 4, 8, 12):
@@ -176,12 +209,11 @@ def step_seq(sim, work):
         sim.turn(5)
         sim.wait("the encoder's turns reach the app", lambda: not sim.do("ui_find", text="Tempo 120")["count"])
     sim.shot("step-seq")
-    sim.do("power_click")
-    sim.in_front("-")
+    sim.leave()
 
 
 def visualiser(sim):
-    check("app_install of a folder", sim.do("app_install", path=str(EXAMPLES / "pad-visualiser"))["ok"])
+    sim.install(EXAMPLES / "pad-visualiser", "Pad Visualiser")
     sim.do("app_start", name="Pad Visualiser")
     sim.in_front("Pad Visualiser")
     sim.wait("the app says so", lambda: sim.do("ui_find", text="starts ...")["count"] == 0)
@@ -196,32 +228,35 @@ def visualiser(sim):
     sim.do("drag", x1=x, y1=y, x2=x, y2=y, ms=50, rest_ms=700)
     sim.wait("a finger on the canvas plays a pad",
              lambda: {"0064C8"} & {c.upper().strip("#") for c in sim.do("led_state")["colors"]})
-    sim.do("power_click")
-    sim.in_front("-")
+    sim.leave()
 
 
 def web_page(sim, work):
-    body = json.dumps({"cmd": "app_install", "path": str(EXAMPLES / "hello")}) + "\n"
+    body = json.dumps({"cmd": "app_start", "name": "Mixer"}) + "\n"
     with socket.create_connection(("127.0.0.1", PORT), timeout=5) as s:
         s.sendall(("POST / HTTP/1.1\r\nHost: x\r\nContent-Length: %d\r\n\r\n%s" % (len(body), body)).encode())
         try:
             answer = s.recv(100)
         except OSError:
             answer = b""
-    check("a web page's request does nothing", not answer and "Hello" not in sim.apps()["apps"])
+    check("a web page's request does nothing", not answer and sim.apps()["running"] == "-")
 
 
 def native(sim, folder):
-    reply = sim.do("app_install", path=folder)
-    check("a native app: %s" % reply, reply["ok"])
-    sim.do("app_start", name="Hello Native")
-    sim.wait_text("Hello from a library, one of %d apps" % (len(sim.apps()["apps"])))
-    sim.shot("native")
-    check("its pad is lit", sim.do("led_state")["colors"][0].lower().strip("#") == "00ff00")
-    check("again, over the one that runs", sim.do("app_install", path=folder)["ok"])
-    sim.do("app_start", name="Hello Native")
-    sim.wait_text("Hello from a library")
-    check("app_remove", sim.do("app_remove", id="hello-native")["ok"])
+    sim.install(folder, "Hello Native")
+    for again in (False, True):
+        sim.do("app_start", name="Hello Native")
+        sim.wait_text("Hello from a library, one of %d apps" % (len(sim.apps()["apps"])))
+        check("its pad is lit", sim.do("led_state")["colors"][0].lower().strip("#") == "00ff00")
+        if not again:
+            sim.shot("native")
+            sim.command("--install-app", folder)        # over the one that runs
+            sim.leave()
+            time.sleep(1.5)                             # the launcher's next look at the folder
+        else:
+            sim.command("--remove-app", "hello-native")
+            sim.leave()
+            sim.wait("it has gone", lambda: "Hello Native" not in sim.apps()["apps"])
 
 
 def sdk():
