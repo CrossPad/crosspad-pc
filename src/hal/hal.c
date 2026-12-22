@@ -5,6 +5,10 @@
 
 #include <SDL.h>
 #include <stdbool.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+#include "lvgl/src/display/lv_display_private.h"   /* flush_cb */
 
 static lv_indev_t * s_encoder = NULL;
 static lv_indev_t * s_mouse = NULL;
@@ -55,10 +59,43 @@ void sdl_hal_remote_touch(int32_t x, int32_t y, bool down)
   lv_indev_read(s_mouse);
 }
 
+#ifdef _WIN32
+/* Windows paths on every drive. LVGL takes the letter off a path and has one
+ * driver, for 'C', which then opens the rest on the current drive: here every
+ * letter but 'A' (LVGL's stdio driver) has one that puts it back. */
+static void * (*s_open)(lv_fs_drv_t *, const char *, lv_fs_mode_t);
+
+static void * open_on_drive(lv_fs_drv_t * drv, const char * path, lv_fs_mode_t mode)
+{
+  char full[1024];
+  lv_snprintf(full, sizeof full, "%c:%s", drv->letter, path);
+  return s_open(drv, full, mode);
+}
+
+static void every_drive(void)
+{
+  static lv_fs_drv_t drives[26];
+  lv_fs_drv_t * c = lv_fs_get_drv('C');
+  if (!c || s_open) return;
+  s_open = c->open_cb;
+  c->open_cb = open_on_drive;
+  for (char letter = 'B'; letter <= 'Z'; letter++) {
+    if (letter == 'C') continue;
+    lv_fs_drv_t * d = &drives[letter - 'A'];
+    *d = *c;
+    d->letter = letter;
+    lv_fs_drv_register(d);
+  }
+}
+#endif
+
+static bool s_ignore_pointer;
+void sdl_hal_ignore_pointer(void) { s_ignore_pointer = true; }
+
 static int touch_watch(void * user, SDL_Event * e)
 {
   (void)user;
-  if (!s_mouse || !s_disp) return 0;
+  if (!s_mouse || !s_disp || s_ignore_pointer) return 0;
   /* An event watch runs on whichever thread pushes the event -- SDL's own
    * signal and hotplug paths included -- so nothing of LVGL is touched for an
    * event this driver does not take. The ones it takes come from the LVGL
@@ -128,8 +165,9 @@ static Uint32 s_moved_at;
 static int cursor_watch(void * user, SDL_Event * e)
 {
   (void)user;
-  if ((e->type == SDL_MOUSEMOTION && (e->motion.xrel || e->motion.yrel)) ||
-      e->type == SDL_MOUSEBUTTONDOWN) {
+  if ((e->type == SDL_MOUSEMOTION && e->motion.which != CROSSPAD_REMOTE_MOUSE_ID &&
+       (e->motion.xrel || e->motion.yrel)) ||
+      (e->type == SDL_MOUSEBUTTONDOWN && e->button.which != CROSSPAD_REMOTE_MOUSE_ID)) {
     s_moved_at = SDL_GetTicks();
     if (SDL_ShowCursor(SDL_QUERY) == SDL_DISABLE) SDL_ShowCursor(SDL_ENABLE);
   }
@@ -291,8 +329,50 @@ static void set_window_icon(lv_display_t * disp)
 }
 #endif
 
+/* LVGL's SDL driver sends the whole window to the renderer for every frame,
+ * and blends it: in a virtual machine or on a computer without a GPU that is
+ * most of the simulator's CPU. This sends the areas that changed and copies.
+ * The driver still draws the first frame of every buffer (the display's size
+ * changed), which is how it learns what to show when the window is uncovered. */
+#if !defined(__EMSCRIPTEN__) && !LV_USE_DRAW_SDL && !LV_SDL_USE_EGL
+#define FLUSH_CHANGED_AREAS 1
+static lv_display_flush_cb_t s_driver_flush;
+static SDL_Texture * s_texture;
+static uint8_t * s_shown;   /* the buffer the driver knows of */
+
+static void flush(lv_display_t * disp, const lv_area_t * area, uint8_t * fb)
+{
+  SDL_Renderer * ren = (SDL_Renderer *)lv_sdl_window_get_renderer(disp);
+  if (fb != s_shown) {
+    if (s_texture) { SDL_DestroyTexture(s_texture); s_texture = NULL; }
+    if (lv_display_flush_is_last(disp)) s_shown = fb;
+    s_driver_flush(disp, area, fb);
+    return;
+  }
+  const int32_t w = lv_display_get_horizontal_resolution(disp);
+  const int32_t h = lv_display_get_vertical_resolution(disp);
+  const int stride = (int)lv_draw_buf_width_to_stride((uint32_t)w, lv_display_get_color_format(disp));
+  SDL_Rect r = { area->x1, area->y1, lv_area_get_width(area), lv_area_get_height(area) };
+  if (!s_texture) {
+    s_texture = SDL_CreateTexture(ren, SDL_PIXELFORMAT_RGB888, SDL_TEXTUREACCESS_STATIC, w, h);
+    SDL_SetTextureBlendMode(s_texture, SDL_BLENDMODE_NONE);
+    r = (SDL_Rect){ 0, 0, w, h };
+  }
+  SDL_UpdateTexture(s_texture, &r, fb + r.y * stride + r.x * 4, stride);
+  if (lv_display_flush_is_last(disp)) {
+    SDL_RenderClear(ren);
+    SDL_RenderCopy(ren, s_texture, NULL, NULL);
+    SDL_RenderPresent(ren);
+  }
+  lv_display_flush_ready(disp);
+}
+#endif
+
 lv_display_t * sdl_hal_init(int32_t w, int32_t h)
 {
+#ifdef _WIN32
+  every_drive();
+#endif
 
   lv_group_set_default(lv_group_create());
 
@@ -311,8 +391,17 @@ lv_display_t * sdl_hal_init(int32_t w, int32_t h)
 #endif
 
   lv_display_t * disp = lv_sdl_window_create(w, h);
+  if (!disp) {
+    fprintf(stderr, "CrossPad has no window: %s\n", SDL_GetError());
+    exit(1);
+  }
 #ifndef __EMSCRIPTEN__
   set_window_icon(disp);
+#endif
+
+#ifdef FLUSH_CHANGED_AREAS
+  s_driver_flush = disp->flush_cb;
+  lv_display_set_flush_cb(disp, flush);
 #endif
 
   s_disp = disp;
@@ -326,10 +415,8 @@ lv_display_t * sdl_hal_init(int32_t w, int32_t h)
   lv_indev_set_display(mouse, disp);
   lv_display_set_default(disp);
   /* The rotary encoder. Left without a group on purpose: crosspad-gui hands it
-   * one per screen (launcher, settings, the quick-settings drawer), the same
-   * way indev_encoderTop is wired on the board. */
-  s_encoder = lv_sdl_mousewheel_create();
-  lv_indev_set_display(s_encoder, disp);
+   * one per screen and window (components/nav_group.h). */
+  s_encoder = sdl_encoder_create(disp);
 
   lv_indev_t * kb = lv_sdl_keyboard_create();
   lv_indev_set_display(kb, disp);

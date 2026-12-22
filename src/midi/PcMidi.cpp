@@ -9,10 +9,7 @@
 #include "PcMidi.hpp"
 
 #include <cstdlib>
-#include <type_traits>
 #include <cstdio>
-#include <algorithm>
-#include <cctype>
 
 // ── Construction / Destruction ───────────────────────────────────────────
 
@@ -25,231 +22,90 @@ PcMidi::~PcMidi()
 
 // ── Lifecycle ────────────────────────────────────────────────────────────
 
-bool PcMidi::begin(unsigned int outPort, unsigned int inPort)
+/* A scripted run must not open any MIDI port: the keyword finds a real
+ * CrossPad on USB, whose pads then play every note the script sends, mid-test
+ * on a bench; and port 0 is Midi Through, which feeds every note straight back
+ * in. */
+static bool midiOff()
 {
-    /* A scripted run (Mucha, a HIL workflow) must not open any MIDI port:
-     * the keyword finds a real CrossPad on USB, whose pads then play every
-     * note the script sends, mid-test on a bench; and an empty keyword (the
-     * port watcher's reconnect) takes Midi Through, which feeds every note
-     * straight back in. */
-    if (std::getenv("CROSSPAD_NO_MIDI")) {
-        static bool said = false;
-        if (!said) { said = true; printf("[MIDI] off (CROSSPAD_NO_MIDI)\n"); }
+    static const bool off = [] {
+        const bool set = std::getenv("CROSSPAD_NO_MIDI") != nullptr;
+        if (set) printf("[MIDI] off (CROSSPAD_NO_MIDI)\n");
+        return set;
+    }();
+    return off;
+}
+
+template <class Rt>
+static std::vector<std::string> portNames(Rt& rt)
+{
+    std::vector<std::string> names;
+    for (unsigned int i = 0; i < rt.getPortCount(); ++i) names.push_back(rt.getPortName(i));
+    return names;
+}
+
+std::vector<std::string> PcMidi::ports(bool isOut)
+{
+    if (midiOff()) return {};
+    // One pair for every look: a new RtMidiIn is a new client to ALSA, and on a
+    // computer with no MIDI input it prints a warning.
+    static std::mutex s_lock;
+    static std::unique_ptr<RtMidiOut> s_out;
+    static std::unique_ptr<RtMidiIn>  s_in;
+    std::lock_guard<std::mutex> lk(s_lock);
+    // RtMidi throws when the system has no MIDI backend (no ALSA sequencer).
+    try {
+        if (isOut) {
+            if (!s_out) s_out = std::make_unique<RtMidiOut>();
+            return portNames(*s_out);
+        }
+        if (!s_in) s_in = std::make_unique<RtMidiIn>();
+        return portNames(*s_in);
+    } catch (const RtMidiError&) {
+        return {};
+    }
+}
+
+/// Open port @p index of a fresh @p rt; the ports are logged when they are not
+/// the ones of the last time.
+template <class Rt>
+static bool openPort(std::unique_ptr<Rt>& rt, const char* what, int index, std::vector<std::string>& known)
+{
+    try {
+        rt = std::make_unique<Rt>();
+        std::vector<std::string> now = portNames(*rt);
+        if (now != known) {
+            known = std::move(now);
+            printf("[MIDI] Available %s ports (%zu):\n", what, known.size());
+            for (size_t i = 0; i < known.size(); ++i) printf("  [%zu] %s\n", i, known[i].c_str());
+        }
+        if (index < 0 || (size_t)index >= known.size()) return false;
+        rt->openPort((unsigned)index);
+        printf("[MIDI] %s opened: [%d] %s\n", what, index, known[index].c_str());
+        return true;
+    } catch (const RtMidiError& e) {
+        printf("[MIDI] Failed to open %s port %d: %s\n", what, index, e.what());
         return false;
     }
-    std::lock_guard<std::recursive_mutex> life(lifeMutex_);
-    bool anyOpen = false;
-
-    // --- Output ---
-    std::unique_lock<std::mutex> out(outMutex_);
-    try {
-        midiOut_ = std::make_unique<RtMidiOut>();
-    } catch (RtMidiError& e) {
-        printf("[MIDI] Failed to create RtMidiOut: %s\n", e.what());
-    }
-
-    if (midiOut_) {
-        unsigned int count = midiOut_->getPortCount();
-        std::vector<std::string> currentPorts;
-        for (unsigned int i = 0; i < count; i++)
-            currentPorts.push_back(midiOut_->getPortName(i));
-
-        if (currentPorts != lastOutputPorts_) {
-            lastOutputPorts_ = currentPorts;
-            printf("[MIDI] Available OUTPUT ports (%u):\n", count);
-            for (unsigned int i = 0; i < count; i++) {
-                printf("  [%u] %s\n", i, currentPorts[i].c_str());
-            }
-        }
-
-        if (count > 0 && outPort < count) {
-            try {
-                midiOut_->openPort(outPort);
-                outputOpen_ = true;
-                anyOpen = true;
-                printf("[MIDI] Output opened: [%u] %s\n", outPort, midiOut_->getPortName(outPort).c_str());
-            } catch (RtMidiError& e) {
-                printf("[MIDI] Failed to open output port %u: %s\n", outPort, e.what());
-            }
-        } else if (count == 0) {
-            printf("[MIDI] No output ports available.\n");
-        }
-    }
-    out.unlock();
-
-    // --- Input ---
-    try {
-        midiIn_ = std::make_unique<RtMidiIn>();
-    } catch (RtMidiError& e) {
-        printf("[MIDI] Failed to create RtMidiIn: %s\n", e.what());
-    }
-
-    if (midiIn_) {
-        unsigned int count = midiIn_->getPortCount();
-        std::vector<std::string> currentPorts;
-        for (unsigned int i = 0; i < count; i++)
-            currentPorts.push_back(midiIn_->getPortName(i));
-
-        if (currentPorts != lastInputPorts_) {
-            lastInputPorts_ = currentPorts;
-            printf("[MIDI] Available INPUT ports (%u):\n", count);
-            for (unsigned int i = 0; i < count; i++) {
-                printf("  [%u] %s\n", i, currentPorts[i].c_str());
-            }
-        }
-
-        if (count > 0 && inPort < count) {
-            try {
-                midiIn_->openPort(inPort);
-                midiIn_->setCallback(&PcMidi::rtMidiCallback, this);
-                // Ignore SysEx by default (can be changed by user via setHandleSystemExclusive)
-                midiIn_->ignoreTypes(true, true, true);
-                inputOpen_ = true;
-                anyOpen = true;
-                printf("[MIDI] Input opened: [%u] %s\n", inPort, midiIn_->getPortName(inPort).c_str());
-            } catch (RtMidiError& e) {
-                printf("[MIDI] Failed to open input port %u: %s\n", inPort, e.what());
-            }
-        } else if (count == 0) {
-            printf("[MIDI] No input ports available.\n");
-        }
-    }
-
-    // Re-enable SysEx if a handler was already registered (persistent across reconnects)
-    if (midiIn_ && inputOpen_ && sysExCb_) {
-        midiIn_->ignoreTypes(false, true, true);
-    }
-
-    if (!anyOpen) {
-        printf("[MIDI] WARNING: No MIDI ports could be opened.\n");
-    }
-
-    return anyOpen;
 }
 
-/* Windows' built-in synthesizer is an output port on every computer: taken as a
- * fallback it would play every pad a second time, as a General MIDI piano. */
-static bool fallbackOutput(const std::string& name)
+bool PcMidi::begin(int outPort, int inPort)
 {
-    return name.find("Microsoft GS Wavetable") == std::string::npos;
-}
-
-bool PcMidi::beginAutoConnect(const std::string& keyword)
-{
-    /* A scripted run (Mucha, a HIL workflow) must not open any MIDI port:
-     * the keyword finds a real CrossPad on USB, whose pads then play every
-     * note the script sends, mid-test on a bench; and an empty keyword (the
-     * port watcher's reconnect) takes Midi Through, which feeds every note
-     * straight back in. */
-    if (std::getenv("CROSSPAD_NO_MIDI")) {
-        static bool said = false;
-        if (!said) { said = true; printf("[MIDI] off (CROSSPAD_NO_MIDI)\n"); }
-        return false;
-    }
+    if (midiOff()) return false;
     std::lock_guard<std::recursive_mutex> life(lifeMutex_);
-    autoConnectKeyword_ = keyword;
-    autoConnectFound_   = false;
-
-    // Case-insensitive substring search helper
-    auto containsIgnoreCase = [](const std::string& haystack, const std::string& needle) -> bool {
-        if (needle.empty()) return true;
-        std::string h = haystack;
-        std::string n = needle;
-        std::transform(h.begin(), h.end(), h.begin(), ::tolower);
-        std::transform(n.begin(), n.end(), n.begin(), ::tolower);
-        return h.find(n) != std::string::npos;
-    };
-
-    // Find best matching output port
-    unsigned int outPort = 0;
-    bool outFound = false;
-    // RtMidi throws when the system has no MIDI backend (no ALSA sequencer,
-    // /dev/snd/seq absent); begin() below reports it and opens nothing.
-    try {
-        RtMidiOut probe;
-        unsigned int count = probe.getPortCount();
-        for (unsigned int i = 0; i < count; i++) {
-            if (containsIgnoreCase(probe.getPortName(i), keyword)) {
-                outPort = i;
-                outFound = true;
-                printf("[MIDI] Auto-connect: found output port [%u] '%s'\n",
-                       i, probe.getPortName(i).c_str());
-                break;
-            }
-        }
-        if (!outFound) {
-            while (outPort < count && !fallbackOutput(probe.getPortName(outPort))) outPort++;
-            if (outPort < count)
-                printf("[MIDI] Auto-connect: no '%s' output found, falling back to port %u\n", keyword.c_str(), outPort);
-        }
-    } catch (const RtMidiError& e) {
-        printf("[MIDI] Auto-connect: cannot list output ports: %s\n", e.what());
-    }
-
-    // Find best matching input port
-    unsigned int inPort = 0;
-    bool inFound = false;
-    try {
-        RtMidiIn probe;
-        unsigned int count = probe.getPortCount();
-        for (unsigned int i = 0; i < count; i++) {
-            if (containsIgnoreCase(probe.getPortName(i), keyword)) {
-                inPort = i;
-                inFound = true;
-                printf("[MIDI] Auto-connect: found input port  [%u] '%s'\n",
-                       i, probe.getPortName(i).c_str());
-                break;
-            }
-        }
-        if (!inFound && count > 0)
-            printf("[MIDI] Auto-connect: no '%s' input found, falling back to port 0\n", keyword.c_str());
-    } catch (const RtMidiError& e) {
-        printf("[MIDI] Auto-connect: cannot list input ports: %s\n", e.what());
-    }
-
-    autoConnectFound_ = (outFound || inFound);
-    return begin(outPort, inPort);
-}
-
-bool PcMidi::reconnect()
-{
-    // begin() never opens a port under CROSSPAD_NO_MIDI, so the port lists it
-    // would compare against are never recorded: every poll saw "changed" and
-    // tore down nothing, once a second, forever.
-    if (std::getenv("CROSSPAD_NO_MIDI")) return false;
-
-    // Check if port list changed since last connect — if not, skip the
-    // expensive teardown/reopen cycle to avoid spamming logs.
-    // One pair of probes for every poll: a new RtMidiIn on a computer with no
-    // MIDI input prints a warning, and is a new client to ALSA.
-    auto ports = [](auto& probe) {
-        std::vector<std::string> names;
-        try {
-            if (!probe) probe.reset(new typename std::decay_t<decltype(probe)>::element_type);
-            for (unsigned int i = 0; i < probe->getPortCount(); i++)
-                names.push_back(probe->getPortName(i));
-        } catch (...) {}
-        return names;
-    };
-
-    auto currentOut = ports(probeOut_);
-    auto currentIn  = ports(probeIn_);
-
-    std::lock_guard<std::recursive_mutex> life(lifeMutex_);
-    bool portsChanged = (currentOut != lastOutputPorts_) || (currentIn != lastInputPorts_);
-    bool outputLost   = !outputOpen_ && std::any_of(currentOut.begin(), currentOut.end(), fallbackOutput);
-
-    // Nothing changed and output still works — skip reconnect
-    if (!portsChanged && !outputLost)
-        return outputOpen_ || inputOpen_;
-
-    if (portsChanged)
-        printf("[MIDI] Port configuration changed, reconnecting...\n");
-    else if (outputLost)
-        printf("[MIDI] Output lost, reconnecting...\n");
-
     end();
-    return beginAutoConnect(autoConnectKeyword_);
+    {
+        std::lock_guard<std::mutex> out(outMutex_);
+        outputOpen_ = openPort(midiOut_, "OUTPUT", outPort, lastOutputPorts_);
+    }
+    inputOpen_ = openPort(midiIn_, "INPUT", inPort, lastInputPorts_);
+    if (inputOpen_) {
+        midiIn_->setCallback(&PcMidi::rtMidiCallback, this);
+        midiIn_->ignoreTypes(!sysExCb_, true, true);   // SysEx only for a handler
+    }
+    outPort_ = outPort;
+    inPort_  = inPort;
+    return outputOpen_ || inputOpen_;
 }
 
 void PcMidi::end()
@@ -402,30 +258,6 @@ void PcMidi::setHandleSystemExclusive(SysExCallback cb)
 
 // ── Port management ──────────────────────────────────────────────────────
 
-unsigned int PcMidi::getOutputPortCount() const
-{
-    std::lock_guard<std::recursive_mutex> life(lifeMutex_);
-    return midiOut_ ? midiOut_->getPortCount() : 0;
-}
-
-unsigned int PcMidi::getInputPortCount() const
-{
-    std::lock_guard<std::recursive_mutex> life(lifeMutex_);
-    return midiIn_ ? midiIn_->getPortCount() : 0;
-}
-
-std::string PcMidi::getOutputPortName(unsigned int index) const
-{
-    std::lock_guard<std::recursive_mutex> life(lifeMutex_);
-    return midiOut_ ? midiOut_->getPortName(index) : "";
-}
-
-std::string PcMidi::getInputPortName(unsigned int index) const
-{
-    std::lock_guard<std::recursive_mutex> life(lifeMutex_);
-    return midiIn_ ? midiIn_->getPortName(index) : "";
-}
-
 bool PcMidi::isOutputOpen() const
 {
     return outputOpen_;
@@ -436,17 +268,12 @@ bool PcMidi::isInputOpen() const
     return inputOpen_;
 }
 
-void PcMidi::setAutoConnectKeyword(const std::string& keyword)
+std::string PcMidi::portName(bool isOut) const
 {
     std::lock_guard<std::recursive_mutex> life(lifeMutex_);
-    autoConnectKeyword_ = keyword;
-    // Mark as found if already connected (e.g. connected via saved prefs)
-    autoConnectFound_ = (outputOpen_ || inputOpen_);
-}
-
-bool PcMidi::isKeywordConnected() const
-{
-    return autoConnectFound_ && (outputOpen_ || inputOpen_);
+    const int port = isOut ? outPort_ : inPort_;
+    if (port < 0 || !(isOut ? outputOpen_ : inputOpen_)) return {};
+    return (isOut ? lastOutputPorts_ : lastInputPorts_)[port];
 }
 
 // ── RtMidi callback (static → instance dispatch) ─────────────────────────

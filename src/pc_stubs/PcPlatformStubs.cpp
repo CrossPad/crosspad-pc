@@ -79,6 +79,8 @@
 #include "hal/hal.h"
 
 #include "pc_stubs/FreeRtosEventBus.hpp"
+#include "twin/Lockstep.hpp"
+#include "crosspad-gui/twin/app_feed.h"
 
 using namespace crosspad;
 
@@ -86,12 +88,6 @@ using namespace crosspad;
 // The simulator's settings and status, handed to crosspad_platform_init()
 // =============================================================================
 
-#ifdef __EMSCRIPTEN__
-/* The board a browser twin follows, as it reports itself (src/wasm/wasm_bridge.cpp). */
-extern "C" bool wasm_twin_heap(uint8_t* ramPct, uint8_t* psramPct);
-extern "C" bool wasm_twin_audio_route(crosspad_gui::AudioRouteState* out);
-extern "C" bool wasm_twin_stm_config(void);
-#endif
 CrosspadSettings* settings = nullptr;
 CrosspadStatus status;
 
@@ -102,6 +98,37 @@ std::string pc_platform_get_sdcard_path();
 // =============================================================================
 // PcClock — IClock via std::chrono
 // =============================================================================
+
+std::string pc_platform_find_assets()
+{
+    namespace fs = std::filesystem;
+    fs::path exeDir;
+#ifndef __EMSCRIPTEN__
+    const std::string exe = pc_exe_path();
+    if (!exe.empty()) exeDir = fs::u8path(exe).parent_path();
+#endif
+
+    std::vector<fs::path> candidates;
+    if (!exeDir.empty()) {
+        candidates = {
+            exeDir / "assets",                                   // bin/, the Windows packages
+            exeDir / ".." / "Resources" / "assets",              // CrossPad.app
+            exeDir / ".." / "share" / "crosspad" / "assets",     // .deb, AppImage
+            exeDir / ".." / "lib" / "crosspad-gui" / "assets",   // a binary in a bare checkout
+        };
+    }
+    if (const char* env = std::getenv("CROSSPAD_ASSETS")) candidates.emplace_back(env);
+    std::error_code ec;
+    candidates.push_back(fs::current_path(ec) / "lib" / "crosspad-gui" / "assets");
+
+    for (const fs::path& candidate : candidates) {
+        if (!fs::is_directory(candidate, ec)) continue;
+        std::string dir = fs::canonical(candidate, ec).string();
+        for (char& c : dir) { if (c == '\\') c = '/'; }
+        return dir + "/";
+    }
+    return {};
+}
 
 namespace {
 
@@ -260,14 +287,12 @@ public:
     bool usbAudioSupported() override { return true; }
     bool usbTransferSupported() override { return true; }
     bool audioRouteSupported() override { return true; }
-    bool getAudioRoute(crosspad_gui::AudioRouteState& out) override { return wasm_twin_audio_route(&out); }
-    bool hasStmConfigWrite() override { return wasm_twin_stm_config(); }
+    bool getAudioRoute(crosspad_gui::AudioRouteState& out) override { return twin::audioRoute(&out); }
+    bool hasStmConfigWrite() override { return twin::stmConfig(); }
 #endif
     crosspad_gui::HeapStats getHeapStats() override {
-#ifdef __EMSCRIPTEN__
-        uint8_t r = 0, p = 0;
-        if (wasm_twin_heap(&r, &p)) return {100u - r, 100u, 100u - p, 100u};
-#endif
+        uint8_t r = 0, p = 0;   // the board's, while following one
+        if (twin::heap(&r, &p)) return {100u - r, 100u, 100u - p, 100u};
         lv_mem_monitor_t ui;
         lv_mem_monitor(&ui);
 #ifndef __EMSCRIPTEN__
@@ -280,13 +305,15 @@ public:
 
 #ifndef __EMSCRIPTEN__
     crosspad_gui::PowerSource getPowerSource() override {
+        if (crosspad_gui::app_feed::following()) return {};   // the CrossPad's battery
         const PcPowerReading r = pc_power_source();
         return {r.noBattery, r.onMains};
     }
 
     crosspad_gui::VoiceMeter getVoiceMeter() override {
         crosspad_gui::VoiceMeter m;
-        if (!s_meters.voices) return m;
+        // A view has the CrossPad's screen, not its meters: none is better than this computer's.
+        if (!s_meters.voices || crosspad_gui::app_feed::following()) return m;
         const unsigned n = s_meters.voices();
         m.active = (uint8_t)(n > 255 ? 255 : n);
         m.unlimited = true;
@@ -296,7 +323,7 @@ public:
     crosspad_gui::DspLoad getDspLoad() override {
         crosspad_gui::DspLoad d;
         unsigned avg = 0, gaps = 0;
-        if (!s_meters.dspLoad || !s_meters.dspLoad(&avg, &gaps)) return d;
+        if (crosspad_gui::app_feed::following() || !s_meters.dspLoad || !s_meters.dspLoad(&avg, &gaps)) return d;
         d.avgPct = (uint8_t)(avg > 255 ? 255 : avg);
         d.peakPct = d.avgPct;
         d.overruns = gaps;
@@ -376,6 +403,7 @@ public:
     }
 
     void sendPowerOff() override {
+        if (crosspad_gui::app_feed::following()) return;   // the CrossPad went off, not its view
         printf("[PC] Power off requested (exiting)\n");
         fflush(stdout);
         // What the OS does not clean up -- the desktop's default sink, the
@@ -412,61 +440,8 @@ private:
     }
 
     void initAssetPath() {
-        namespace fs = std::filesystem;
-        fs::path exeDir;
-
-        const std::string exe = pc_exe_path();
-        if (!exe.empty()) exeDir = fs::u8path(exe).parent_path();
-
-        if (!exeDir.empty()) {
-            // Try exe-relative: exe_dir/assets/ (distribution bundle)
-            {
-                fs::path candidate = exeDir / "assets";
-                std::error_code ec;
-                if (fs::exists(candidate, ec)) {
-                    std::string resolved = fs::canonical(candidate, ec).string();
-                    for (char& c : resolved) { if (c == '\\') c = '/'; }
-                    assetPrefix_ = resolved + "/";
-                    return;
-                }
-            }
-            // Try exe-relative: exe_dir/../lib/crosspad-gui/assets/ (dev layout)
-            {
-                fs::path candidate = exeDir / ".." / "lib" / "crosspad-gui" / "assets";
-                std::error_code ec;
-                if (fs::exists(candidate, ec)) {
-                    std::string resolved = fs::canonical(candidate, ec).string();
-                    for (char& c : resolved) { if (c == '\\') c = '/'; }
-                    assetPrefix_ = resolved + "/";
-                    return;
-                }
-            }
-        }
-
-        // Fallback: CROSSPAD_ASSETS env var
-        const char* envPath = std::getenv("CROSSPAD_ASSETS");
-        if (envPath && fs::exists(envPath)) {
-            std::string p(envPath);
-            for (char& c : p) { if (c == '\\') c = '/'; }
-            if (!p.empty() && p.back() != '/') p += '/';
-            assetPrefix_ = p;
-            return;
-        }
-
-        // Fallback: cwd-relative
-        {
-            std::error_code ec;
-            fs::path candidate = fs::current_path(ec) / "lib" / "crosspad-gui" / "assets";
-            if (fs::exists(candidate, ec)) {
-                std::string resolved = fs::canonical(candidate, ec).string();
-                for (char& c : resolved) { if (c == '\\') c = '/'; }
-                assetPrefix_ = resolved + "/";
-                return;
-            }
-        }
-
-        // Last resort
-        assetPrefix_ = "C:/";
+        const std::string dir = pc_platform_find_assets();
+        assetPrefix_ = dir.empty() ? "C:/" : dir;
     }
 };
 
@@ -484,8 +459,7 @@ static PadLedController s_padLedController;
 static PadAnimator      s_padAnimator;
 static PadManager       s_padManager;
 
-// PC-specific: dual audio outputs/inputs (managed by crosspad_app.cpp mixer)
-static IAudioOutput* s_audioOutput2 = nullptr;
+// What IN 1/2 and IN 3/4 hear (audio/AudioDevices.cpp)
 static IAudioInput*  s_audioInputs[2] = { nullptr, nullptr };
 
 static bool s_initialized = false;
@@ -622,10 +596,6 @@ extern "C" void pc_platform_init() {
 // PC-specific device management (dual outputs/inputs not in PlatformServices)
 // =============================================================================
 
-void pc_platform_set_audio_output_2(IAudioOutput* audio) {
-    s_audioOutput2 = audio;
-}
-
 void pc_platform_set_audio_input(int index, IAudioInput* input) {
     if (index >= 0 && index < 2) {
         s_audioInputs[index] = input;
@@ -670,7 +640,8 @@ const char* pc_platform_get_profile_dir() {
 
 // Auto-update check setting (PC-only, persisted in preferences.json)
 bool pc_platform_get_auto_check_updates() {
-    return s_kvStore.readBool("cfg_system", "auto_check_upd", true);
+    // A view of a CrossPad (twin/Follow.hpp) is no simulator to look after ...
+    return !crosspad_gui::app_feed::following() && s_kvStore.readBool("cfg_system", "auto_check_upd", true);
 }
 
 void pc_platform_set_auto_check_updates(bool enabled) {
@@ -687,7 +658,8 @@ void pc_platform_set_show_prereleases(bool enabled) {
 
 // USB/UART auto-connect setting (PC-only, persisted in preferences.json)
 bool pc_platform_get_usb_autoconnect() {
-    return s_kvStore.readBool("cfg_system", "usb_autoconn", true);
+    // ... and leaves the CrossPad's serial port to others.
+    return !crosspad_gui::app_feed::following() && s_kvStore.readBool("cfg_system", "usb_autoconn", true);
 }
 
 void pc_platform_set_usb_autoconnect(bool enabled) {
@@ -739,8 +711,16 @@ std::string pc_platform_resolve_sdcard_path(const std::string& virtualPath) {
     const std::string root = pc_platform_get_sdcard_path();
     if (root.empty()) return virtualPath;
 
-    // Map "/crosspad/..." → "<sdcard_root>/crosspad/..."
-    if (virtualPath.size() >= 9 && virtualPath.compare(0, 9, "/crosspad") == 0) {
+    // The board's "/" is its card: "/crosspad/..." and whatever else is in
+    // the card's root are the card's here too, so that browsing up from a
+    // folder ends there and not in the computer's own root. A path that is
+    // already the computer's passes through.
+    if (virtualPath.empty() || virtualPath[0] != '/' || virtualPath.compare(0, root.size(), root) == 0) {
+        return virtualPath;
+    }
+    const std::string top = virtualPath.substr(0, virtualPath.find('/', 1));
+    std::error_code ec;
+    if (top == "/" || virtualPath.compare(0, 9, "/crosspad") == 0 || std::filesystem::exists(root + top, ec)) {
         return root + virtualPath;
     }
     return virtualPath;

@@ -144,7 +144,7 @@ void show(int x, int y)
  * events come from SDL's pump, on the LVGL thread. */
 int human_watch(void*, SDL_Event* e)
 {
-    if (e->type == SDL_MOUSEMOTION &&
+    if (e->type == SDL_MOUSEMOTION && e->motion.which != CROSSPAD_REMOTE_MOUSE_ID &&
         (e->motion.xrel || e->motion.yrel) && s_obj &&
         !lv_obj_has_flag(s_obj, LV_OBJ_FLAG_HIDDEN))
         hide();

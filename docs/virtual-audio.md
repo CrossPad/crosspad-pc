@@ -106,7 +106,7 @@ configured key is cleared instead and WirePlumber picks a real default.
 With the takeover on, the system default IS `crosspad_vin1`, so an output
 that follows the default plays into the simulator's own input: the user
 hears nothing and the mixer feeds itself. Another simulator's takeover does
-the same to this one. `crosspad_app.cpp` therefore keeps two routes per
+the same to this one. `src/audio/AudioDevices.cpp` therefore keeps two routes per
 output: the user's pick (what `device_preferences.json` holds: a sink in
 `audio_outN_pa`, an RtAudio device by name in `audio_outN`, or nothing = the
 default) and what actually plays.
@@ -140,7 +140,7 @@ capturable, but CrossPad never touches the system default. There's no
 settings-screen UI for this yet (lives in `crosspad-gui`, out of scope here)
 — hand-edit the bool in the device-preferences JSON at
 `pc_platform_get_profile_dir()` + `/device_preferences.json` (see
-`getDevicePrefsPath()` in `src/crosspad_app.cpp`).
+`src/DevicePrefs.cpp`).
 
 ### Shutdown order
 

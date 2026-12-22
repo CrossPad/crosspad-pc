@@ -58,3 +58,6 @@
 [submodule "src/apps/crosspad-fxpad"]
 	path = src/apps/crosspad-fxpad
 	url = https://github.com/CrossPad/crosspad-fxpad.git
+[submodule "src/apps/crosspad-reps"]
+	path = src/apps/crosspad-reps
+	url = https://github.com/CrossPad/crosspad-reps.git

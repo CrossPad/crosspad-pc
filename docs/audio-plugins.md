@@ -2,7 +2,8 @@
 
 This is a roadmap, not a shipped feature. It records the tiered plan for
 letting third-party (and first-party) DSP process CrossPad's audio, from
-"already possible today" to "long-term in-process host."
+"already possible today" to "long-term in-process host." The other way round,
+CrossPad as a plugin in a DAW, is [plugin-and-daw.md](plugin-and-daw.md).
 
 The guiding constraint is the CrossPad manifesto's *write once, run
 everywhere*: whatever we build here should not lock CrossPad's DSP into a
@@ -25,7 +26,7 @@ processing a first-class, in-app feature.
 ## Tier 1 — Custom DSP as `crosspad::IAudioNode`
 
 **Status: the existing, portable answer.** Any effect written against
-`IAudioNode` and added to `AudioMixerEngine` (`s_mixerEngine.addChannel(...)`
+`IAudioNode` and added to `AudioMixerEngine` (`getMixerEngine().addChannel(...)`
 / insert-style processing) runs identically on the PC simulator and on
 ESP32-S3 firmware — no `#ifdef PLATFORM_PC` branches, no separate DSP code
 path. This is the only tier where "write once" is absolute: a filter, a

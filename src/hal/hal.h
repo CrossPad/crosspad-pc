@@ -19,6 +19,10 @@ extern "C" {
  *      DEFINES
  *********************/
 
+/* The `which` of the wheel and button events the control port pushes, so that
+ * they are told from the person's own (remote/RemoteCursor.hpp). */
+#define CROSSPAD_REMOTE_MOUSE_ID 0x43505243u
+
 /** The control port's finger on the touch panel, at a display point: what the
  * mouse does, without an SDL event -- whose window coordinates SDL2 and
  * sdl2-compat treat differently when pushed. LVGL thread only. */
@@ -39,13 +43,20 @@ void sdl_hal_remote_touch(int32_t x, int32_t y, bool down);
 lv_display_t * sdl_hal_init(int32_t w, int32_t h);
 
 /**
- * The rotary encoder input device (LVGL's SDL mousewheel driver: wheel to
- * rotate, middle click to push). NULL before sdl_hal_init().
+ * The rotary encoder input device: wheel to rotate, middle click to push
+ * (encoder.cpp). NULL before sdl_hal_init().
  */
 lv_indev_t * sdl_hal_get_encoder(void);
+lv_indev_t * sdl_encoder_create(lv_display_t * disp);
+/* Turns and presses LVGL has not read yet: 0 once the UI has had them all. */
+int sdl_encoder_pending(void);
 
 /* The mouse, as the board's touch panel (see hal.c). */
 lv_indev_t * sdl_hal_get_mouse(void);
+
+/* The mouse is no touch panel and no encoder any more: a view of another CrossPad takes no
+ * input (twin/Follow.hpp). */
+void sdl_hal_ignore_pointer(void);
 
 /* The SDL window a display draws into. A board's LVGL 9.3 has no
  * lv_sdl_window_get_window(); there it is the window of the display's renderer. */

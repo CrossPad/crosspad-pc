@@ -7,6 +7,7 @@
 
 #include "UpdateApp.hpp"
 #include "crosspad-gui/design/cp_scale.h"
+#include "crosspad-gui/design/cp_style.h"
 #include "pc_stubs/PcApp.hpp"
 #include "pc_stubs/pc_platform.h"
 #include "updater/PcUpdater.hpp"
@@ -203,13 +204,13 @@ static void update_timer_cb(lv_timer_t*)
 
     // Status label
     if (s_updateStatusLabel && !msg.empty()) {
-        lv_label_set_text(s_updateStatusLabel, msg.c_str());
+        cp_label_text(s_updateStatusLabel, msg.c_str());
         lv_color_t color = lv_color_hex(0xCCCCCC);
         if (state == UpdateState::Error) color = lv_color_hex(0xFF4444);
         else if (state == UpdateState::Checking || state == UpdateState::Downloading || state == UpdateState::Extracting)
             color = lv_color_hex(0xAAAA44);
         else if (state == UpdateState::ReadyToInstall) color = lv_color_hex(0x44AA44);
-        lv_obj_set_style_text_color(s_updateStatusLabel, color, 0);
+        cp_style_color(s_updateStatusLabel, LV_STYLE_TEXT_COLOR, color);
     }
 
     // Progress bar

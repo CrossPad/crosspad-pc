@@ -4,6 +4,7 @@
 #include "crosspad_app.hpp"
 #include "crosspad-gui/design/cp_scale.h"
 #include "hal/hal.h"
+#include "twin/Follow.hpp"
 #include "lvgl/src/drivers/sdl/lv_sdl_private.h"
 
 #include <algorithm>
@@ -101,6 +102,9 @@ void follow(lv_timer_t*)
     // Fullscreen is one more size of the window; "force 4:3" takes its middle.
     const bool full = (SDL_GetWindowFlags(win) & SDL_WINDOW_FULLSCREEN) != 0;
     if (full && crosspad_app_fullscreen_4x3() && w * 3 > h * 4) w = h * 4 / 3;
+    // A view of a CrossPad is its panel, whatever the window.
+    const bool panel = twin_view::active();
+    if (panel) { w = std::min(w, h * 4 / 3); h = std::min(h, w * 3 / 4); }
     if (w <= 0 || h <= 0 || (w == lv_display_get_horizontal_resolution(s_disp) &&
                              h == lv_display_get_vertical_resolution(s_disp)))
         return;
@@ -119,9 +123,10 @@ void follow(lv_timer_t*)
     dsc->ignore_size_chg = 1;
     lv_display_set_resolution(s_disp, w, h);
     /* One display pixel to one of the screen's. The renderer's logical size
-     * centres a 4:3 display fullscreen and brings the mouse, which comes in
-     * points, into the display's pixels. */
-    SDL_RenderSetLogicalSize(ren, full || scaled ? w : 0, full || scaled ? h : 0);
+     * centres a 4:3 display fullscreen or in a wider window, and brings the
+     * mouse, which comes in points, into the display's pixels. */
+    const bool mapped = full || panel || scaled;
+    SDL_RenderSetLogicalSize(ren, mapped ? w : 0, mapped ? h : 0);
     dsc->ignore_size_chg = 0;
     crosspad_app_rebuild_ui();
     lv_refr_now(s_disp);

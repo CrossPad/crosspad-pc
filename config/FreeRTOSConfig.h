@@ -37,6 +37,13 @@ extern uint32_t SystemCoreClock;
 #define configUSE_TASK_NOTIFICATIONS            1
 #define configUSE_STREAM_BUFFERS                0
 
+/* Linux and macOS: no ticks while every task waits (src/freertos/posix/port.c). */
+#if !defined(_WIN32) && !defined(__EMSCRIPTEN__)
+#define configUSE_TICKLESS_IDLE                 1
+extern void vPortSuppressTicksAndSleep( unsigned long ulTicks );
+#define portSUPPRESS_TICKS_AND_SLEEP( x )       vPortSuppressTicksAndSleep( x )
+#endif
+
 /* Co-routine definitions. */
 #define configUSE_CO_ROUTINES                   0
 #define configMAX_CO_ROUTINE_PRIORITIES         ( 2 )

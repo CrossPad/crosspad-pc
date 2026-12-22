@@ -11,7 +11,7 @@
  * labels, the extra system sinks RtAudio's backend can miss, and the
  * default-sink-takeover feedback guard. Each is a compile-time platform choice,
  * so they live here with one implementation per platform (audio_platform_*.cpp)
- * instead of scattered `#if defined(USE_PIPEWIRE) …` blocks in crosspad_app.cpp.
+ * instead of scattered `#if defined(USE_PIPEWIRE) …` blocks in AudioDevices.cpp.
  *
  * Not covered here: the system-wide virtual-mixer feature itself (null-sink
  * creation and monitor capture) is a Linux-only capability reached through
@@ -28,11 +28,6 @@ namespace crosspad { class IAudioInput; }
 
 namespace crosspad_pc {
 namespace audio_platform {
-
-/// True when this build can take over the system default sink (PipeWire).
-/// The loopback guard is a no-op elsewhere, so the selector never has to ask
-/// whether PipeWire exists.
-bool supportsPwTakeover();
 
 /// Relabel raw RtAudio input-device names with human-readable PipeWire source
 /// descriptions where one matches. Returns a vector the same length and order
@@ -61,7 +56,7 @@ std::string currentDefaultSink();
  * system-wide-mixer feature). Linux-only today (libpulse monitor capture); on
  * Windows/macOS these are no-ops returning nullptr/false, because the virtual
  * sinks there surface as ordinary RtAudio inputs instead. Owning the capturers
- * here keeps PulseMonitorCapture — a Linux type — out of crosspad_app.cpp. */
+ * here keeps PulseMonitorCapture — a Linux type — out of AudioDevices.cpp. */
 
 /// Start capturing @p captureName into slot 0/1. Returns the input to bind, or
 /// nullptr if it could not open (or on platforms without monitor capture).
@@ -70,12 +65,6 @@ crosspad::IAudioInput* startVirtualCapture(int slot, const std::string& captureN
 
 /// Stop the slot's capturer if running (no-op otherwise).
 void stopVirtualCapture(int slot);
-
-/// The slot's capturer if currently open, else nullptr.
-crosspad::IAudioInput* virtualCaptureInput(int slot);
-
-/// True while the slot's capturer is open.
-bool virtualCaptureOpen(int slot);
 
 /// Signal-safe teardown for process exit (detaches capture threads).
 void detachVirtualCaptureForShutdown();

@@ -7,8 +7,8 @@
 
 #ifdef _WIN32
   #include <Windows.h>
-#else
-  #include <unistd.h>
+#elif !defined(__EMSCRIPTEN__)
+  #include "freertos/posix/port_idle.h"
 #endif
 #include "crosspad_deps.hpp"
 #include <SDL.h>
@@ -25,6 +25,9 @@
 #endif
 #ifndef __EMSCRIPTEN__
 #include "fw/PcFirmware.hpp"
+#include "twin/Follow.hpp"
+#include "twin/SimBoard.hpp"
+#include "runtime/AppPackage.hpp"
 #endif
 #include "remote/RemoteControl.hpp"
 #include "crosspad-gui/components/touch_gesture.h"
@@ -45,6 +48,8 @@
 #include <signal.h>
 #endif
 
+static TaskHandle_t s_lvglTask = nullptr;
+
 /* ── FreeRTOS hooks (required by kernel config) ───────────────────────── */
 
 extern "C" {
@@ -58,10 +63,10 @@ void vApplicationMallocFailedHook(void)
 #if defined(__EMSCRIPTEN__)
 /* Every task is blocked: hand the CPU back to the page (src/freertos/wasm/port.c). */
 void vApplicationIdleHook(void) { vPortWasmIdle(); }
-#elif defined(_MSC_VER)
+#elif defined(_WIN32)
 void vApplicationIdleHook(void) { Sleep(1); }
 #else
-void vApplicationIdleHook(void) { usleep(1000); }
+void vApplicationIdleHook(void) { if (pc_idle_woken() && s_lvglTask) xTaskNotifyGive(s_lvglTask); }
 #endif
 
 void vApplicationStackOverflowHook(TaskHandle_t xTask, char* pcTaskName)
@@ -94,6 +99,22 @@ static void fullscreen_res(int32_t* w, int32_t* h)
     }
 }
 
+/* How long the loop may sleep: until LVGL's next timer, and no longer than the
+ * window's events may wait. With nobody at the controls and nothing moving
+ * they may wait a little longer. */
+constexpr uint32_t kEventsMs = 5, kRestEventsMs = 10, kRestAfterMs = 1000;
+static uint32_t s_drawnAt = 0;
+
+static uint32_t loop_wait_ms()
+{
+#ifndef __EMSCRIPTEN__
+    if (twin_view::active()) return kEventsMs;   // LVGL's time is the CrossPad's
+#endif
+    if (lv_tick_elaps(s_drawnAt) > kRestAfterMs &&
+        lv_display_get_inactive_time(nullptr) > kRestAfterMs) return kRestEventsMs;
+    return LV_CLAMP(1u, lv_timer_get_time_until_next(), kEventsMs);
+}
+
 static void lvgl_task(void* pvParameters)
 {
     (void)pvParameters;
@@ -119,8 +140,9 @@ static void lvgl_task(void* pvParameters)
 #ifdef CROSSPAD_HIRES
     if (crosspad_app_hires()) {
         // The window's (or the monitor's) own pixels; 1280x720 to start with.
-        disp = sdl_hal_init(1280, 720);
-        sdl_hal_hires(disp, crosspad_app_fullscreen(), crosspad_app_fullscreen_4x3());
+        // A view of a CrossPad starts in its shape.
+        disp = sdl_hal_init(twin_view::active() ? 960 : 1280, 720);
+        sdl_hal_hires(disp, crosspad_app_fullscreen(), twin_view::active() || crosspad_app_fullscreen_4x3());
         pc_hires_attach(disp);
     } else
 #endif
@@ -138,6 +160,7 @@ static void lvgl_task(void* pvParameters)
     } else if (!crosspad_app_hires()) {
         sdl_hal_fit_window(disp);
     }
+    lv_display_add_event_cb(disp, [](lv_event_t*) { s_drawnAt = lv_tick_get(); }, LV_EVENT_RENDER_READY, nullptr);
     crosspad_app_init();
 #ifdef __EMSCRIPTEN__
     // The page's side door (src/wasm/wasm_bridge.cpp): its clock, the board's
@@ -150,6 +173,9 @@ static void lvgl_task(void* pvParameters)
         crosspad_app_tick();   // the page's input and the board's are wasm_bridge.cpp's
 #else
         if (crosspad_app_tick()) {
+            sim_board::start();
+            if (twin_view::active()) twin_view::attach(disp);
+
             /* The board's screen-wide swipes (display.h on the firmware), on
              * the mouse. Only inside the drawn panel: a drag across the drawn
              * pads below it is not a back gesture. With --lcd the panel is
@@ -167,7 +193,7 @@ static void lvgl_task(void* pvParameters)
             // Remote control server (TCP localhost:19840, or
             // CROSSPAD_REMOTE_PORT) for MCP integration, once there is a
             // launcher to drive
-            if (!remote::start(disp)) {
+            if (twin_view::controlPort() && !remote::start(disp)) {
                 /* The window title and stderr already say so. A scripted run
                  * that cannot be driven is worth less than none:
                  * CROSSPAD_REMOTE_REQUIRED=1 turns the missing port into exit
@@ -180,8 +206,11 @@ static void lvgl_task(void* pvParameters)
             }
         }
 #endif
+#ifndef __EMSCRIPTEN__
+        twin_view::poll();
+#endif
         remote::process_pending();
-        vTaskDelay(pdMS_TO_TICKS(5));
+        ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(loop_wait_ms()));
     }
 }
 
@@ -219,6 +248,11 @@ int main(int argc, char** argv)
         return 0;
     }
 
+#ifndef __EMSCRIPTEN__
+    const int appsDone = pc_apps::runCommandLine(argc, argv);
+    if (appsDone >= 0) return appsDone;
+#endif
+
     for (int i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--lcd") == 0) crosspad_app_set_lcd_only(true);
 #ifndef __EMSCRIPTEN__
@@ -228,6 +262,9 @@ int main(int argc, char** argv)
     }
 
 #ifndef __EMSCRIPTEN__
+    // --follow [port]: a view of a connected CrossPad.
+    twin_view::parseArgs(argc, argv);
+
     // --fw-slot / --recovery: which firmware slot a switch started us in.
     // --boot: the power button -- start the slot that boots, and end here.
     pc_fw::parseArgs(argc, argv);
@@ -241,7 +278,7 @@ int main(int argc, char** argv)
 #ifdef __APPLE__
     cp_main_thread_adopt_next_task();   // Cocoa wants the window on this thread
 #endif
-    if (xTaskCreate(lvgl_task, "LVGL", 8192, NULL, 1, NULL) != pdPASS) {
+    if (xTaskCreate(lvgl_task, "LVGL", 8192, NULL, 1, &s_lvglTask) != pdPASS) {
         printf("Error creating LVGL task\n");
     }
 

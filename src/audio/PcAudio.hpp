@@ -12,6 +12,7 @@
 #include <RtAudio.h>
 #include <crosspad/audio/AsyncResampler.hpp>
 
+#include "RtDevice.hpp"
 #include "RtGate.hpp"
 
 #include <atomic>
@@ -37,10 +38,7 @@ public:
 
     // ── Lifecycle ──────────────────────────────────────────────
     /// Open the output device RtAudio calls @p deviceName ("" = its default
-    /// output). The name is resolved by the RtAudio instance that opens it:
-    /// RtAudio numbers devices per instance, so an id from another
-    /// enumeration can name a different device, or one with no outputs.
-    /// write() takes frames at @p engineRate; the device runs at the rate it
+    /// output). write() takes frames at @p engineRate; the device runs at the rate it
     /// prefers, and the ring between them converts and takes up the drift.
     bool begin(const std::string& deviceName, uint32_t engineRate,
                uint32_t bufferFrames = 256);
@@ -72,17 +70,13 @@ public:
     void getOutputLevel(int16_t& left, int16_t& right) const;
 
     // ── Device management ──────────────────────────────────────
-    unsigned int getOutputDeviceCount() const;
-    std::string getOutputDeviceName(unsigned int index) const;
-    unsigned int getDefaultOutputDevice() const;
     bool isOpen() const;
 
     /// Name of the currently open output device (empty if closed).
     std::string getCurrentDeviceName() const;
-    unsigned int getCurrentDeviceId() const;
 
 private:
-    std::unique_ptr<RtAudio> rtAudio_;
+    RtDevice device_;
     crosspad::AsyncResampler bridge_;
     RtGate gate_;          ///< write() against end()/begin()
     StreamWatch watch_;
@@ -96,7 +90,6 @@ private:
 
     void startBridge();
     bool served_ = false;   ///< a full block has gone out: priming is not a shortfall
-    unsigned int currentDeviceId_ = 0;
     std::string  currentDeviceName_;
 
     std::atomic<int16_t> outPeakL_{0};

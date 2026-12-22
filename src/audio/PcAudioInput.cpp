@@ -6,11 +6,6 @@
 #include "PcAudioInput.hpp"
 #include <cstdio>
 #include <cstring>
-#include <vector>
-#include <string>
-
-// Cached device list — only log when devices change
-static std::vector<std::string> s_lastInputDevices;
 
 PcAudioInput::PcAudioInput() = default;
 
@@ -18,98 +13,15 @@ PcAudioInput::~PcAudioInput() {
     end();
 }
 
-bool PcAudioInput::begin(const std::string& deviceName, uint32_t engineRate,
-                          uint32_t bufferFrames, RtAudio::Api api) {
+bool PcAudioInput::begin(const std::string& deviceName, uint32_t engineRate, uint32_t bufferFrames) {
     end();
+    if (!device_.open(false, deviceName, engineRate, bufferFrames, &PcAudioInput::rtAudioCallback, this))
+        return false;
     sampleRate_ = engineRate;
-    bufferFrames_ = bufferFrames;
-
-    printf("[AudioIn] Initializing audio input (RtAudio)...\n");
-
-    rtAudio_ = std::make_unique<RtAudio>(api);
-    if (rtAudio_->getDeviceCount() == 0) {
-        printf("[AudioIn] No audio devices found!\n");
-        rtAudio_.reset();
-        return false;
-    }
-
-    // Enumerate input devices
-    std::vector<unsigned int> ids = rtAudio_->getDeviceIds();
-    unsigned int defaultInId = rtAudio_->getDefaultInputDevice();
-
-    std::vector<std::string> currentDevices;
-    for (unsigned int id : ids) {
-        RtAudio::DeviceInfo info = rtAudio_->getDeviceInfo(id);
-        if (info.inputChannels > 0)
-            currentDevices.push_back(info.name);
-    }
-
-    if (currentDevices != s_lastInputDevices) {
-        s_lastInputDevices = currentDevices;
-        printf("[AudioIn] Available INPUT devices (%u):\n", (unsigned)ids.size());
-        for (unsigned int id : ids) {
-            RtAudio::DeviceInfo info = rtAudio_->getDeviceInfo(id);
-            if (info.inputChannels > 0) {
-                printf("  [%u] %s (%u ch, %u Hz%s)\n", id, info.name.c_str(),
-                       info.inputChannels, info.preferredSampleRate,
-                       (id == defaultInId) ? ", default" : "");
-            }
-        }
-    }
-
-    // Select input device: by name, in this instance's own numbering.
-    unsigned int inDeviceId = defaultInId;
-    if (!deviceName.empty()) {
-        inDeviceId = 0;
-        for (unsigned int id : ids) {
-            if (rtAudio_->getDeviceInfo(id).name == deviceName) { inDeviceId = id; break; }
-        }
-        if (inDeviceId == 0) {
-            printf("[AudioIn] Input device '%s' is not there\n", deviceName.c_str());
-            rtAudio_.reset();
-            return false;
-        }
-    }
-
-    // Verify the device has input channels
-    RtAudio::DeviceInfo inInfo = rtAudio_->getDeviceInfo(inDeviceId);
-    if (inInfo.inputChannels < 2) {
-        printf("[AudioIn] Device [%u] '%s' has only %u input channels, need 2\n",
-               inDeviceId, inInfo.name.c_str(), inInfo.inputChannels);
-        rtAudio_.reset();
-        return false;
-    }
-
-    deviceRate_ = inInfo.preferredSampleRate > 0 ? inInfo.preferredSampleRate : engineRate;
-
-    // Setup stream parameters — input only
-    RtAudio::StreamParameters inParams;
-    inParams.deviceId = inDeviceId;
-    inParams.nChannels = 2;
-    inParams.firstChannel = 0;
-
-    RtAudio::StreamOptions options;
-    options.flags = RTAUDIO_MINIMIZE_LATENCY;
-
-    unsigned int actualBufferFrames = bufferFrames_;
-
-    RtAudioErrorType err = rtAudio_->openStream(
-        nullptr, &inParams, RTAUDIO_SINT16,
-        deviceRate_, &actualBufferFrames,
-        &PcAudioInput::rtAudioCallback, this, &options);
-
-    if (err != RTAUDIO_NO_ERROR) {
-        printf("[AudioIn] Failed to open stream: %s\n", rtAudio_->getErrorText().c_str());
-        rtAudio_.reset();
-        return false;
-    }
-
-    bufferFrames_ = actualBufferFrames;
     crosspad::AsyncResampler::Config cfg;
-    cfg.inRate   = deviceRate_;
-    cfg.outRate  = sampleRate_;
-    cfg.inBlock  = bufferFrames_;
-    cfg.outBlock = bufferFrames_;
+    cfg.inRate  = device_.rate;
+    cfg.outRate = engineRate;
+    cfg.inBlock = cfg.outBlock = device_.frames;
 #ifdef __EMSCRIPTEN__
     cfg.locked = true;
 #endif
@@ -118,70 +30,21 @@ bool PcAudioInput::begin(const std::string& deviceName, uint32_t engineRate,
     callbacks_.store(0);
     streamOpen_ = true;
     gate_.open();
-    currentDeviceId_ = inDeviceId;
-    currentDeviceName_ = inInfo.name;
-
-    err = rtAudio_->startStream();
-    if (err != RTAUDIO_NO_ERROR) {
-        printf("[AudioIn] Failed to start stream: %s\n", rtAudio_->getErrorText().c_str());
+    if (!device_.start()) {
         gate_.close();
-        rtAudio_->closeStream();
         streamOpen_ = false;
-        currentDeviceName_.clear();
-        rtAudio_.reset();
         return false;
     }
-
-    printf("[AudioIn] Stream started: device=[%u] %s, %u Hz (engine %u Hz), %u frames/buffer\n",
-           inDeviceId, inInfo.name.c_str(), deviceRate_, sampleRate_, bufferFrames_);
-
+    printf("[AudioIn] Stream started: %s, %u Hz (engine %u Hz), %u frames/buffer\n",
+           device_.name.c_str(), device_.rate, sampleRate_, device_.frames);
     return true;
 }
 
-bool PcAudioInput::beginByName(const std::string& nameSubstring,
-                                uint32_t engineRate, uint32_t bufferFrames) {
-    if (nameSubstring.empty()) return false;
-
-    // On Linux force the PulseAudio API so that null-sink monitor sources
-    // (created for the virtual mixer inputs) are visible in the device list.
-    // The default RtAudio selection falls back to ALSA which aggregates all
-    // PulseAudio streams behind a single "pulse" device and hides the
-    // per-source routing we need.
-#ifdef __linux__
-    const RtAudio::Api api = RtAudio::LINUX_PULSE;
-#else
-    const RtAudio::Api api = RtAudio::UNSPECIFIED;
-#endif
-
-    try {
-        RtAudio probe(api);
-        for (unsigned int id : probe.getDeviceIds()) {
-            RtAudio::DeviceInfo info = probe.getDeviceInfo(id);
-            if (info.inputChannels < 2) continue;
-            if (info.name.find(nameSubstring) != std::string::npos) {
-                printf("[AudioIn] Matched device [%u] %s for name '%s'\n",
-                       id, info.name.c_str(), nameSubstring.c_str());
-                return begin(info.name, engineRate, bufferFrames, api);
-            }
-        }
-    } catch (...) {
-        return false;
-    }
-
-    printf("[AudioIn] No input device found matching '%s'\n", nameSubstring.c_str());
-    return false;
-}
-
 void PcAudioInput::end() {
-    if (!rtAudio_ && !streamOpen_) return;
+    if (!device_.rt && !streamOpen_) return;
     gate_.close();
-    if (rtAudio_) {
-        if (rtAudio_->isStreamRunning()) rtAudio_->abortStream();
-        if (rtAudio_->isStreamOpen()) rtAudio_->closeStream();
-    }
+    device_.close();
     streamOpen_ = false;
-    rtAudio_.reset();
-    currentDeviceName_.clear();
     printf("[AudioIn] Shutdown complete.\n");
 }
 
@@ -194,7 +57,7 @@ uint32_t PcAudioInput::read(int16_t* interleavedSamples, uint32_t frameCount) {
 bool PcAudioInput::failed() {
     if (!streamOpen_) return false;
     return watch_.dead(callbacks_.load(std::memory_order_relaxed),
-                       static_cast<double>(deviceRate_) / bufferFrames_);
+                       static_cast<double>(device_.rate) / device_.frames);
 }
 
 uint32_t PcAudioInput::getSampleRate() const {
@@ -202,7 +65,7 @@ uint32_t PcAudioInput::getSampleRate() const {
 }
 
 uint32_t PcAudioInput::getBufferSize() const {
-    return bufferFrames_;
+    return device_.frames;
 }
 
 void PcAudioInput::getInputLevel(int16_t& left, int16_t& right) const {
@@ -210,52 +73,12 @@ void PcAudioInput::getInputLevel(int16_t& left, int16_t& right) const {
     right = inPeakR_.load(std::memory_order_relaxed);
 }
 
-unsigned int PcAudioInput::getInputDeviceCount() const {
-    if (!rtAudio_) {
-        // Use a temporary instance for enumeration
-        try {
-            RtAudio probe;
-            unsigned int count = 0;
-            for (unsigned int id : probe.getDeviceIds()) {
-                RtAudio::DeviceInfo info = probe.getDeviceInfo(id);
-                if (info.inputChannels > 0) count++;
-            }
-            return count;
-        } catch (...) { return 0; }
-    }
-    unsigned int count = 0;
-    for (unsigned int id : rtAudio_->getDeviceIds()) {
-        RtAudio::DeviceInfo info = rtAudio_->getDeviceInfo(id);
-        if (info.inputChannels > 0) count++;
-    }
-    return count;
-}
-
-std::string PcAudioInput::getInputDeviceName(unsigned int index) const {
-    try {
-        RtAudio probe;
-        RtAudio::DeviceInfo info = probe.getDeviceInfo(index);
-        return info.name;
-    } catch (...) { return ""; }
-}
-
-unsigned int PcAudioInput::getDefaultInputDevice() const {
-    try {
-        RtAudio probe;
-        return probe.getDefaultInputDevice();
-    } catch (...) { return 0; }
-}
-
 bool PcAudioInput::isOpen() const {
     return streamOpen_;
 }
 
 std::string PcAudioInput::getCurrentDeviceName() const {
-    return currentDeviceName_;
-}
-
-unsigned int PcAudioInput::getCurrentDeviceId() const {
-    return currentDeviceId_;
+    return device_.name;
 }
 
 // -- RtAudio callback --

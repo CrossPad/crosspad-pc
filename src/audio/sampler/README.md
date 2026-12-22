@@ -74,7 +74,7 @@ idle, `q` waiting, `P` playing, `m` muted; the launch counters; the clock),
 
 ## Wired in
 
-`crosspad_app.cpp` brings the engine up through `sampler_port_init()`, which
+`src/audio/AudioEngine.cpp` brings the engine up through `sampler_port_init()`, which
 also registers `PortableKitLoader` as the platform's `IKitManager`, installs
 the sampler's callback table and makes it the system instrument. The node
 joins `AudioMixerEngine` as a fourth channel ("Sampler", routed to OUT1) where

@@ -1,0 +1,207 @@
+# Builds, tests and packages CrossPad on Windows, macOS and Linux: called by the
+# CI (every pull request) and by the release. No secrets are needed; the signing
+# ones are optional and only the release passes them on.
+name: Build
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: Version to build (empty, the project's own)
+        type: string
+        default: ''
+    secrets:
+      MACOS_CERT_P12_BASE64: { required: false }    # Developer ID certificate
+      MACOS_CERT_PASSWORD: { required: false }
+      MACOS_SIGN_IDENTITY: { required: false }      # "Developer ID Application: … (TEAMID)"
+      APPLE_ID: { required: false }                 # for notarisation
+      APPLE_TEAM_ID: { required: false }
+      APPLE_APP_PASSWORD: { required: false }
+      WINDOWS_CERT_PFX_BASE64: { required: false }
+      WINDOWS_CERT_PASSWORD: { required: false }
+
+permissions:
+  contents: read
+
+env:
+  CMAKE_C_COMPILER_LAUNCHER: ccache
+  CMAKE_CXX_COMPILER_LAUNCHER: ccache
+  CCACHE_DIR: ${{ github.workspace }}/.ccache
+
+jobs:
+  test:
+    name: Test (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Windows, os: windows-latest, preset: windows-debug }
+          - { name: macOS, os: macos-latest, preset: macos-debug }
+          - { name: Linux, os: ubuntu-24.04, preset: linux-debug }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Build tools (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build ccache libsdl2-dev libasound2-dev libpulse-dev libdbus-1-dev libpipewire-0.3-dev
+      - name: Build tools (macOS)
+        if: runner.os == 'macOS'
+        run: brew install ninja ccache
+      - name: Build tools (Windows)
+        if: runner.os == 'Windows'
+        run: choco install ccache -y --no-progress
+      - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
+        if: runner.os == 'Windows'
+
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: .ccache
+          key: ccache-test-${{ matrix.name }}-${{ github.sha }}
+          restore-keys: ccache-test-${{ matrix.name }}-
+
+      # Embedded debug information: ccache cannot cache MSVC's separate .pdb.
+      - name: Configure
+        run: cmake --preset ${{ matrix.preset }} -DCMAKE_POLICY_DEFAULT_CMP0141=NEW -DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded
+      - name: Build
+        run: cmake --build --preset ${{ matrix.preset }}
+      - name: Test
+        run: ctest --preset ${{ matrix.preset }}
+
+      - name: The tests left the golden files as they were
+        if: runner.os == 'Linux'
+        run: git diff --exit-code --stat -- tests/golden && test -z "$(git status --porcelain tests/golden)"
+
+  package:
+    name: Package (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Windows, os: windows-latest, preset: windows-release }
+          - { name: macOS, os: macos-15-intel, preset: macos-release }
+          - { name: Linux, os: ubuntu-24.04, preset: linux-release }
+    env:
+      SIGN_MACOS: ${{ secrets.MACOS_CERT_P12_BASE64 != '' }}
+      NOTARIZE: ${{ secrets.APPLE_APP_PASSWORD != '' }}
+      SIGN_WINDOWS: ${{ secrets.WINDOWS_CERT_PFX_BASE64 != '' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Build tools (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build ccache libsdl2-dev libasound2-dev libpulse-dev libdbus-1-dev libpipewire-0.3-dev
+      - name: Build tools (macOS)
+        if: runner.os == 'macOS'
+        run: brew install ninja ccache
+      - name: Build tools (Windows)
+        if: runner.os == 'Windows'
+        run: choco install ccache -y --no-progress
+      - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
+        if: runner.os == 'Windows'
+
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: .ccache
+          key: ccache-package-${{ matrix.name }}-${{ github.sha }}
+          restore-keys: ccache-package-${{ matrix.name }}-
+
+      - name: Configure
+        shell: bash
+        env:
+          VERSION: ${{ inputs.version }}
+        run: cmake --preset ${{ matrix.preset }} ${VERSION:+"-DCROSSPAD_VERSION_OVERRIDE=$VERSION"}
+      - name: Build
+        run: cmake --build --preset ${{ matrix.preset }}
+
+      # Signing: each step runs only where its secret exists, after the build.
+      - name: Signing certificate (macOS)
+        if: runner.os == 'macOS' && env.SIGN_MACOS == 'true'
+        env:
+          P12: ${{ secrets.MACOS_CERT_P12_BASE64 }}
+          P12_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+          IDENTITY: ${{ secrets.MACOS_SIGN_IDENTITY }}
+        run: |
+          kc="$RUNNER_TEMP/sign.keychain-db"; pw="$(uuidgen)"
+          echo "$P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security create-keychain -p "$pw" "$kc"
+          security unlock-keychain -p "$pw" "$kc"
+          security import "$RUNNER_TEMP/cert.p12" -k "$kc" -P "$P12_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$pw" "$kc" > /dev/null
+          security list-keychains -d user -s "$kc" login.keychain-db
+          rm "$RUNNER_TEMP/cert.p12"
+          echo "CROSSPAD_CODESIGN_IDENTITY=$IDENTITY" >> "$GITHUB_ENV"
+      - name: Sign the program (Windows)
+        if: runner.os == 'Windows' && env.SIGN_WINDOWS == 'true'
+        env:
+          PFX: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
+          PFX_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+        run: |
+          [IO.File]::WriteAllBytes("$env:RUNNER_TEMP\cert.pfx", [Convert]::FromBase64String($env:PFX))
+          signtool sign /f "$env:RUNNER_TEMP\cert.pfx" /p "$env:PFX_PASSWORD" /fd sha256 /tr http://timestamp.digicert.com /td sha256 bin\CrossPad.exe
+
+      - name: Package
+        run: cpack --config build-release/CPackConfig.cmake -B dist
+      - name: AppImage
+        if: runner.os == 'Linux'
+        run: packaging/appimage.sh build-release dist
+
+      - name: Sign the installer (Windows)
+        if: runner.os == 'Windows' && env.SIGN_WINDOWS == 'true'
+        env:
+          PFX_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+        run: |
+          signtool sign /f "$env:RUNNER_TEMP\cert.pfx" /p "$env:PFX_PASSWORD" /fd sha256 /tr http://timestamp.digicert.com /td sha256 dist\CrossPad-Windows-x64-Setup.exe
+          Remove-Item "$env:RUNNER_TEMP\cert.pfx"
+      - name: Notarise (macOS)
+        if: runner.os == 'macOS' && env.NOTARIZE == 'true'
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          TEAM: ${{ secrets.APPLE_TEAM_ID }}
+          PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+        run: |
+          for dmg in dist/*.dmg; do
+            xcrun notarytool submit "$dmg" --apple-id "$APPLE_ID" --team-id "$TEAM" --password "$PASSWORD" --wait
+            xcrun stapler staple "$dmg"
+          done
+
+      # Each package is installed, started headless and photographed.
+      - name: Smoke test
+        shell: bash
+        run: |
+          shopt -s nullglob
+          packages=(dist/*.zip dist/*.exe dist/*.dmg dist/*.deb dist/*.AppImage)
+          test ${#packages[@]} -gt 0
+          for package in "${packages[@]}"; do
+            echo "::group::$package"
+            python=python3; [ "$RUNNER_OS" = Windows ] && python=python
+            $python packaging/smoke.py "$package" "smoke/$(basename "$package" | tr . -)"
+            echo "::endgroup::"
+          done
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: CrossPad-${{ matrix.name }}
+          path: |
+            dist/*.zip
+            dist/*.exe
+            dist/*.dmg
+            dist/*.deb
+            dist/*.AppImage
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: smoke-${{ matrix.name }}
+          path: smoke

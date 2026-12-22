@@ -62,6 +62,13 @@ set(CORE_TEST_SOURCES
     ${PROJECT_SOURCE_DIR}/lib/crosspad-core/src/control/PitchedStatus.cpp
     ${PROJECT_SOURCE_DIR}/lib/crosspad-core/src/control/WaveStatus.cpp
     ${PROJECT_SOURCE_DIR}/src/remote/ControlJson.cpp
+    ${PROJECT_SOURCE_DIR}/src/DevicePrefs.cpp
+
+    # Runtime apps: the parts without a screen
+    ${PROJECT_SOURCE_DIR}/src/runtime/AppPackage.cpp
+    ${PROJECT_SOURCE_DIR}/src/runtime/AppProtocol.cpp
+    ${PROJECT_SOURCE_DIR}/src/runtime/AppLink.cpp
+    ${PROJECT_SOURCE_DIR}/src/runtime/Coprocess.cpp
 
     # The sampler's waveform cache and loader (test_waveform_loader)
     ${PROJECT_SOURCE_DIR}/src/apps/crosspad-sampler/src/SamplerPlatformCallbacks.cpp
@@ -97,7 +104,10 @@ set(TEST_SOURCES
     test_settings.cpp
     test_e2e_scenarios.cpp
     test_control_json.cpp
+    test_device_choice.cpp
+    test_screenshot_file.cpp
     test_waveform_loader.cpp
+    test_runtime_apps.cpp
 )
 
 # Child processes (POSIX): the helper and its test
@@ -240,8 +250,44 @@ set_tests_properties(gui_integration PROPERTIES
     TIMEOUT 60
 )
 
+# Every control of the shared screens with the encoder alone (its docstring);
+# without --core, by hand, every app.
+find_package(Python3 COMPONENTS Interpreter)
+if(Python3_FOUND AND NOT WIN32)
+    add_test(NAME gui_encoder_walk COMMAND ${Python3_EXECUTABLE}
+        ${PROJECT_SOURCE_DIR}/scripts/encoder_walk.py --core --jobs 5 --binary $<TARGET_FILE:CrossPad>)
+    set_tests_properties(gui_encoder_walk PROPERTIES LABELS "gui" TIMEOUT 600)
+endif()
+
+# A view of a CrossPad that sends rubbish (its docstring; best in a build with ASAN=ON).
+if(Python3_FOUND)
+    add_test(NAME twin_fuzz COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_twin_fuzz.py
+        $<TARGET_FILE:CrossPad> 1500)
+    set_tests_properties(twin_fuzz PROPERTIES LABELS "gui" TIMEOUT 180)
+endif()
+
 add_test(NAME gui_audio_citest COMMAND gui_tests "[citest]")
 set_tests_properties(gui_audio_citest PROPERTIES
     LABELS "gui;flaky"
     TIMEOUT 60
 )
+
+# ── Runtime apps end to end (docs/runtime-apps.md): the examples installed,
+# driven, killed and removed in a running simulator ──
+find_package(Python3 COMPONENTS Interpreter)
+if(Python3_FOUND)
+    set(_native "")
+    if(NOT WIN32)
+        add_test(NAME runtime_apps_native_build COMMAND ${CMAKE_CTEST_COMMAND}
+            --build-and-test ${PROJECT_SOURCE_DIR}/sdk/examples/hello-native ${CMAKE_BINARY_DIR}/hello-native
+            --build-generator ${CMAKE_GENERATOR} --build-options -DCrossPadPlugin_DIR=${CMAKE_BINARY_DIR}/sdk)
+        set_tests_properties(runtime_apps_native_build PROPERTIES LABELS "gui" FIXTURES_SETUP native_app)
+        set(_native --native ${CMAKE_BINARY_DIR}/hello-native/hello-native)
+    endif()
+    add_test(NAME runtime_apps COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_runtime_apps.py
+        $<TARGET_FILE:CrossPad> ${_native})
+    add_test(NAME runtime_apps_hires COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_runtime_apps.py
+        $<TARGET_FILE:CrossPad> --lcd --hires)
+    set_tests_properties(runtime_apps runtime_apps_hires PROPERTIES LABELS "gui" TIMEOUT 120)
+    set_tests_properties(runtime_apps PROPERTIES FIXTURES_REQUIRED native_app)
+endif()

@@ -11,11 +11,13 @@ CrossPad without one on the desk, or to play.
 
 ## Start
 
+Installers for Windows, macOS and Linux: [docs/installing.md](docs/installing.md). From source:
+
 ```bash
 # Ubuntu / Debian; other systems: see Documentation
 sudo apt-get install -y build-essential cmake ninja-build git pkg-config libsdl2-dev libasound2-dev libpulse-dev libdbus-1-dev libpipewire-0.3-dev
 git clone --recursive https://github.com/CrossPad/crosspad-pc.git && cd crosspad-pc
-cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug && cmake --build build
+cmake --preset linux-debug && cmake --build --preset linux-debug
 bin/CrossPad
 ```
 
@@ -24,6 +26,7 @@ bin/CrossPad
 | `bin/CrossPad` | the device: pads, knob, power button, reset, a cable in every connected socket |
 | `bin/CrossPad --lcd --hires` | the screen alone in a window of any size, drawn at the window's own pixels |
 | `bin/CrossPad --fullscreen --hires` | the same over the whole monitor; F11 switches between the two |
+| `bin/CrossPad --follow` | what the CrossPad on USB shows, live; with `--fullscreen` on the whole monitor |
 
 | On the CrossPad | On the computer |
 |---|---|
@@ -32,6 +35,9 @@ bin/CrossPad
 | Power button | right mouse button, Space or Ctrl: tap = back, hold = quick settings |
 | Volume | U |
 | Sockets, SD card | click one to pick the audio device, MIDI port, serial port or folder |
+
+The view of a connected CrossPad opens from Settings > Window too, and from REPS on the CrossPad (SHOW ON PC). It
+needs firmware v1.1.1 or newer; REPS itself is shown from its version 0.2.0.
 
 ## What works where
 
@@ -46,6 +52,7 @@ bin/CrossPad
 - [PC simulator](https://crosspad.app/docs/start-here/pc-simulator/): build and run on Linux, macOS and Windows, and run the tests; [macOS notes](docs/building-macos.md)
 - [Write your first app](https://crosspad.app/docs/how-to/new-app/) · [Platform parity](https://crosspad.app/docs/concepts/platform-parity/) · [Troubleshooting](https://crosspad.app/docs/troubleshooting/#simulator)
 - [Virtual audio devices on Linux](docs/virtual-audio.md)
+- [Runtime apps](docs/runtime-apps.md): write an app in Python, or C++, and install it into a running CrossPad
 - [CLAUDE.md](CLAUDE.md): contributor notes (CMake options, architecture, app manager, remote-control port)
 
 ## License
