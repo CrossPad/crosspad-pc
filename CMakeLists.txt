@@ -125,6 +125,11 @@ file(GLOB FREERTOS_SOURCES
     "${PROJECT_SOURCE_DIR}/FreeRTOS/portable/MemMang/heap_4.c"
     "${FREERTOS_PORT_DIR}/*.c"
 )
+if(FREERTOS_PORT STREQUAL "GCC_POSIX" AND NOT EMSCRIPTEN)
+    # The same port, asleep while every task waits.
+    list(REMOVE_ITEM FREERTOS_SOURCES "${FREERTOS_PORT_DIR}/port.c")
+    list(APPEND FREERTOS_SOURCES "${PROJECT_SOURCE_DIR}/src/freertos/posix/port.c")
+endif()
 
 # Main include files of the project
 include_directories(${PROJECT_SOURCE_DIR}/main/inc)

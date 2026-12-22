@@ -41,6 +41,7 @@
 // Where the LCD sits inside the window — one copy, shared with the layout
 #include "stm32_emu/Stm32EmuWindow.hpp"
 #include "crosspad_app.hpp"
+#include "pc_stubs/GuiThread.hpp"
 
 // crosspad-core
 #include "crosspad/pad/PadManager.hpp"
@@ -84,7 +85,8 @@
 #include "crosspad-gui/components/transport_bar.h"
 #include "crosspad-gui/platform/IGuiPlatform.h"
 #include "crosspad-gui/components/app_orchestrator.h"   // AppOrchestrator — app_list
-#include "crosspad_app.hpp"                              // crosspad_app_start() — app_start
+#include "crosspad_app.hpp"
+#include "pc_stubs/GuiThread.hpp"                              // crosspad_app_start() — app_start
 
 // PC platform
 #include "pc_stubs/pc_platform.h"
@@ -1722,6 +1724,7 @@ static std::string run_on_lvgl_thread(const std::string& line) {
         std::lock_guard<std::mutex> qlock(s_queueMutex);
         s_commandQueue.push(req);
     }
+    pc_gui::wake();
     std::unique_lock<std::mutex> lock(req->mutex);
     req->cv.wait_for(lock, std::chrono::milliseconds(COMMAND_WAIT_MS),
                      [&] { return req->done || !s_running; });

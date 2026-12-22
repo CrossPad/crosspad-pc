@@ -4,6 +4,9 @@
  */
 
 #include "pc_stubs/GuiThread.hpp"
+#if !defined(_WIN32) && !defined(__EMSCRIPTEN__)
+#include "freertos/posix/port_idle.h"
+#endif
 
 #include <atomic>
 #include <mutex>
@@ -33,8 +36,9 @@ std::atomic<bool> s_bound{false};
 std::mutex          s_mutex;
 std::vector<Posted> s_posted;
 
-/* Every lv_timer_handler() pass: what the other threads posted, in order. */
-void drain_cb(lv_timer_t*)
+} // namespace
+
+void runPosted()
 {
     std::vector<Posted> batch;
     {
@@ -44,13 +48,10 @@ void drain_cb(lv_timer_t*)
     for (const Posted& p : batch) p.cb(p.user);
 }
 
-} // namespace
-
 void bindThread()
 {
     s_guiThread = std::this_thread::get_id();
     s_bound.store(true, std::memory_order_release);
-    lv_timer_create(drain_cb, 1, nullptr);
 }
 
 bool onGuiThread()
@@ -68,8 +69,18 @@ void post(lv_async_cb_t cb, void* user)
         LV_ASYNC_CALL_DIRECT(cb, user);
         return;
     }
-    std::lock_guard<std::mutex> lock(s_mutex);
-    s_posted.push_back({cb, user});
+    {
+        std::lock_guard<std::mutex> lock(s_mutex);
+        s_posted.push_back({cb, user});
+    }
+    wake();
+}
+
+void wake()
+{
+#if !defined(_WIN32) && !defined(__EMSCRIPTEN__)
+    pc_idle_wake();
+#endif
 }
 
 } // namespace pc_gui

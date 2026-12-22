@@ -2431,6 +2431,7 @@ void crosspad_app_init()
 bool crosspad_app_tick()
 {
     if (s_booted) {
+        pc_gui::runPosted();
         lv_timer_handler();
         if (s_splashHolder && !boot_splash_active()) {
             lv_obj_delete(s_splashHolder);
@@ -2440,6 +2441,7 @@ bool crosspad_app_tick()
         return false;
     }
     xSemaphoreTake(s_bootLock, portMAX_DELAY);
+    pc_gui::runPosted();
     lv_timer_handler();
     const bool up = s_devicesUp.load();
     if (up) {

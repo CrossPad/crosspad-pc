@@ -20,15 +20,20 @@
 namespace pc_gui {
 
 /// The calling thread is the LVGL thread from now on. Once, on the LVGL
-/// task, after lv_init(): it also creates the timer that runs what other
-/// threads post.
+/// task, after lv_init().
 void bindThread();
 
 /// True on the thread bindThread() was called on.
 bool onGuiThread();
 
 /// Run @p cb(@p user) on the LVGL thread: lv_async_call() there, queued for
-/// the next lv_timer_handler() pass from anywhere else.
+/// the next runPosted() from anywhere else.
 void post(lv_async_cb_t cb, void* user);
+
+/// The LVGL thread's loop, each pass: what the other threads posted, in order.
+void runPosted();
+
+/// End the loop's sleep between two passes. From any thread.
+void wake();
 
 } // namespace pc_gui

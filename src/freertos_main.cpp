@@ -7,8 +7,8 @@
 
 #ifdef _MSC_VER
   #include <Windows.h>
-#else
-  #include <unistd.h>
+#elif !defined(__EMSCRIPTEN__)
+  #include "freertos/posix/port_idle.h"
 #endif
 #include "crosspad_deps.hpp"
 #include <SDL.h>
@@ -42,6 +42,8 @@
 #include <signal.h>
 #endif
 
+static TaskHandle_t s_lvglTask = nullptr;
+
 /* ── FreeRTOS hooks (required by kernel config) ───────────────────────── */
 
 extern "C" {
@@ -58,7 +60,7 @@ void vApplicationIdleHook(void) { vPortWasmIdle(); }
 #elif defined(_MSC_VER)
 void vApplicationIdleHook(void) { Sleep(1); }
 #else
-void vApplicationIdleHook(void) { usleep(1000); }
+void vApplicationIdleHook(void) { if (pc_idle_woken() && s_lvglTask) xTaskNotifyGive(s_lvglTask); }
 #endif
 
 void vApplicationStackOverflowHook(TaskHandle_t xTask, char* pcTaskName)
@@ -91,6 +93,19 @@ static void fullscreen_res(int32_t* w, int32_t* h)
     }
 }
 
+/* How long the loop may sleep: until LVGL's next timer, and no longer than the
+ * window's events may wait. With nobody at the controls and nothing moving
+ * they may wait a little longer. */
+constexpr uint32_t kEventsMs = 5, kRestEventsMs = 10, kRestAfterMs = 1000;
+static uint32_t s_drawnAt = 0;
+
+static uint32_t loop_wait_ms()
+{
+    if (lv_tick_elaps(s_drawnAt) > kRestAfterMs &&
+        lv_display_get_inactive_time(nullptr) > kRestAfterMs) return kRestEventsMs;
+    return LV_CLAMP(1u, lv_timer_get_time_until_next(), kEventsMs);
+}
+
 static void lvgl_task(void* pvParameters)
 {
     (void)pvParameters;
@@ -121,6 +136,7 @@ static void lvgl_task(void* pvParameters)
             : sdl_hal_init(Stm32EmuWindow::WIN_W, Stm32EmuWindow::WIN_H);
     }
     if (crosspad_app_fullscreen() && !crosspad_app_hires()) sdl_hal_fullscreen(disp);
+    lv_display_add_event_cb(disp, [](lv_event_t*) { s_drawnAt = lv_tick_get(); }, LV_EVENT_RENDER_READY, nullptr);
     crosspad_app_init();
 #ifdef __EMSCRIPTEN__
     // The page's side door (src/wasm/wasm_bridge.cpp): its clock, the board's
@@ -164,7 +180,7 @@ static void lvgl_task(void* pvParameters)
         }
 #endif
         remote::process_pending();
-        vTaskDelay(pdMS_TO_TICKS(5));
+        ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(loop_wait_ms()));
     }
 }
 
@@ -210,7 +226,7 @@ int main(int argc, char** argv)
     pc_install_crash_handler((pc_platform_resolve_profile_dir() + "/crash.log").c_str());
 #endif
 
-    if (xTaskCreate(lvgl_task, "LVGL", 8192, NULL, 1, NULL) != pdPASS) {
+    if (xTaskCreate(lvgl_task, "LVGL", 8192, NULL, 1, &s_lvglTask) != pdPASS) {
         printf("Error creating LVGL task\n");
     }
 
