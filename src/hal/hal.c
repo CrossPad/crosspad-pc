@@ -35,9 +35,6 @@ static void touch_read(lv_indev_t * indev, lv_indev_data_t * data)
   data->state = s_touch.down ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
 }
 
-static bool s_ignore_pointer;
-void sdl_hal_ignore_pointer(void) { s_ignore_pointer = true; }
-
 #ifdef _WIN32
 /* Windows paths on every drive. LVGL takes the letter off a path and has one
  * driver, for 'C', which then opens the rest on the current drive: here every
@@ -67,6 +64,9 @@ static void every_drive(void)
   }
 }
 #endif
+
+static bool s_ignore_pointer;
+void sdl_hal_ignore_pointer(void) { s_ignore_pointer = true; }
 
 static int touch_watch(void * user, SDL_Event * e)
 {

@@ -98,7 +98,7 @@ def main():
     binary = os.path.join(ROOT, "bin", "CrossPad" + (".exe" if os.name == "nt" else ""))
     ap.add_argument("--device", default=binary, help="the simulator that plays the CrossPad")
     ap.add_argument("--view", default=binary)
-    ap.add_argument("--port", type=int, default=19890, help="four ports from here on are used")
+    ap.add_argument("--port", type=int, default=19860, help="four ports from here on are used")
     ap.add_argument("--out", default=None)
     a = ap.parse_args()
     out = os.path.abspath(a.out or tempfile.mkdtemp(prefix="twin_check_"))
