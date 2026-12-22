@@ -245,6 +245,10 @@ static void zoom_to_monitor(lv_display_t * disp, SDL_Window * win)
   /* Smooth between whole multiples; nearest keeps a whole one exact. */
   SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, zoom != (float)(int)zoom ? "linear" : "nearest");
   lv_sdl_window_set_zoom(disp, zoom);
+  /* The zoom made new buffers and drew nothing in them: LVGL's driver goes on
+   * showing the freed one at the next expose unless a frame is drawn now. */
+  lv_obj_invalidate(lv_display_get_screen_active(disp));
+  lv_refr_now(disp);
 }
 
 /* Dragged to a monitor of another scaling, or the scaling set anew: zoomed for
