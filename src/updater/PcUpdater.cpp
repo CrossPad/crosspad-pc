@@ -704,10 +704,7 @@ static void launchBatAndExit(const std::string& batPath)
         printf("[Updater] ERROR: Failed to launch script (error %lu)\n", GetLastError());
         return;
     }
-    // What the OS does not clean up first; then _exit(), which works from any
-    // thread and skips CRT cleanup
-    crosspad_app_shutdown();
-    _exit(0);
+    crosspad_app_quit();
 }
 
 void PcUpdater::installAndRestart()
@@ -1034,8 +1031,7 @@ static void launchScriptAndExit(const std::string& scriptPath)
     }
     printf("[Updater] Update script launched (PID %d), exiting...\n", pid);
     fflush(stdout);
-    crosspad_app_shutdown();
-    _exit(0);
+    crosspad_app_quit();
 }
 
 void PcUpdater::installAndRestart()

@@ -4,11 +4,10 @@
  */
 
 #include "pc_stubs/GuiThread.hpp"
-#if !defined(_WIN32) && !defined(__EMSCRIPTEN__)
-#include "freertos/posix/port_idle.h"
-#endif
 
 #include <atomic>
+#include <chrono>
+#include <condition_variable>
 #include <memory>
 #include <mutex>
 #include <thread>
@@ -34,8 +33,10 @@ struct Posted {
 std::thread::id   s_guiThread;
 std::atomic<bool> s_bound{false};
 
-std::mutex          s_mutex;
-std::vector<Posted> s_posted;
+std::mutex              s_mutex;
+std::condition_variable s_wake;
+bool                    s_awake = false;   ///< a wake() no sleep() has seen
+std::vector<Posted>     s_posted;
 
 } // namespace
 
@@ -64,8 +65,7 @@ bool onGuiThread()
 void post(lv_async_cb_t cb, void* user)
 {
     if (!cb) return;
-    /* Before bindThread() there is no other thread to race: the LVGL task is
-     * still in lv_init(). */
+    /* Before bindThread() there is no other thread to race. */
     if (onGuiThread() || !s_bound.load(std::memory_order_acquire)) {
         LV_ASYNC_CALL_DIRECT(cb, user);
         return;
@@ -94,11 +94,18 @@ void background(std::function<void()> fn)
 #endif
 }
 
+void sleep(uint32_t ms)
+{
+    std::unique_lock<std::mutex> lock(s_mutex);
+    s_wake.wait_for(lock, std::chrono::milliseconds(ms), [] { return s_awake; });
+    s_awake = false;
+}
+
 void wake()
 {
-#if !defined(_WIN32) && !defined(__EMSCRIPTEN__)
-    pc_idle_wake();
-#endif
+    std::lock_guard<std::mutex> lock(s_mutex);
+    s_awake = true;
+    s_wake.notify_one();
 }
 
 } // namespace pc_gui

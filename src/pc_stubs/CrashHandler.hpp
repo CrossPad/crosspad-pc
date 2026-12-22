@@ -3,7 +3,7 @@
  * @brief A backtrace for a simulator that crashes.
  *
  * Linux, on SIGSEGV, SIGBUS, SIGILL, SIGFPE and SIGABRT: the signal, the faulting
- * address, the thread's name (a FreeRTOS task carries its own) and its stack
+ * address, the thread's name (a task carries its own) and its stack
  * go to stderr and are appended to `<profile>/crash.log`; then the signal is
  * raised again, so the exit status and a core dump are what they were.
  * Windows, on an unhandled exception or abort(): the exception code and the

@@ -12,6 +12,7 @@
 #include "audio/PcAudioModule.hpp"
 #include "audio/RtGate.hpp"
 #include "audio/audio_platform.hpp"
+#include "freertos/task.h"
 #include "pc_stubs/pc_platform.h"
 #ifdef USE_VIRTUAL_AUDIO
 #include "audio/virtual/IVirtualSinkManager.hpp"
@@ -488,15 +489,6 @@ void watchTick()
     }
 }
 
-std::atomic<bool> s_watching{false};
-std::atomic<bool> s_watchBusy{false};
-
-void stopWatch()
-{
-    s_watching = false;
-    while (s_watchBusy) std::this_thread::sleep_for(std::chrono::milliseconds(10));
-}
-
 #ifdef USE_PIPEWIRE
 /// CrossPad IN 1/2 as the system's default sink, so that other programs' sound
 /// comes into the mixer by itself; or, when that is not wanted any more, the
@@ -637,19 +629,18 @@ SlotView view(bool isOut, int slot)
     return viewLocked(isOut, slot);
 }
 
-/* Detached, so a process that ends without the shutdown is not stopped by a
- * joinable thread; stopWatch() waits for a tick in progress instead. */
+static constexpr uint32_t kWatchMs = 2000;
+static TaskHandle_t s_watch = nullptr;
+
 void startWatch()
 {
-    if (!instance::audioEnabled() || s_watching.exchange(true)) return;
-    std::thread([] {
-        while (s_watching) {
-            for (int i = 0; i < 20 && s_watching; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(100));
-            s_watchBusy = true;
-            if (s_watching) watchTick();
-            s_watchBusy = false;
+    if (!instance::audioEnabled() || s_watch) return;
+    xTaskCreate([](void*) {
+        for (;;) {
+            vTaskDelay(pdMS_TO_TICKS(kWatchMs));
+            watchTick();
         }
-    }).detach();
+    }, "aud_watch", 0, nullptr, 1, &s_watch);
 }
 
 void checkHealth(const crosspad_pc::PcAudioModule& module)
@@ -685,7 +676,7 @@ void checkHealth(const crosspad_pc::PcAudioModule& module)
 void shutdown(crosspad_pc::PcAudioModule& module)
 {
     // Nothing re-routes an output while the default and the sinks go away.
-    stopWatch();
+    if (s_watch) vTaskDelete(s_watch);
 #ifdef USE_PIPEWIRE
     // The user's default sink back first, and the crash-recovery marker with
     // it. The module lets go of the tap before that is destroyed.

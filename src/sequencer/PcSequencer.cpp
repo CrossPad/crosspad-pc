@@ -16,8 +16,7 @@
 #include "crosspad-gui/components/mode_overlay.h"
 #include "pc_stubs/pc_platform.h"
 
-#include "FreeRTOS.h"
-#include "task.h"
+#include "freertos/task.h"
 
 #include <cstdio>
 #include <string>
@@ -33,14 +32,6 @@ crosspad::SequencerController s_controller;
 constexpr uint32_t kPollLiveMs = 2;
 constexpr uint32_t kPollIdleMs = 20;
 constexpr uint32_t kStoreSweepMs = 500;
-constexpr uint32_t kTaskStack = 4096;
-/// The poll fires pads, which post on the event bus: a FreeRTOS task. At the
-/// LVGL task's priority (1), not above it as on the board: the poll and the
-/// Sequencer screen share the pattern's std::mutex, and on the POSIX port a
-/// task blocked on one still counts as running, so a higher priority would
-/// starve LVGL of the CPU it needs to let go. The store likewise.
-constexpr UBaseType_t kPollPriority = 1;
-constexpr UBaseType_t kStorePriority = 1;
 
 void poll_task(void*)
 {
@@ -135,9 +126,8 @@ void sequencer_init(AudioMixerEngine& mixer, uint8_t audibleOutputs)
     /* The pattern is the transport's home, as on the board: it holds it until
      * an app takes it and gets it back when that app is left stopped. */
     crosspad::transportSetHome(crosspad::sequencerTransport());
-    /* The process ends with _Exit(); these run until then. */
-    xTaskCreate(poll_task, "seq_poll", kTaskStack, nullptr, kPollPriority, nullptr);
-    xTaskCreate(store_task, "seq_store", kTaskStack, nullptr, kStorePriority, nullptr);
+    xTaskCreate(poll_task, "seq_poll", 0, nullptr, 1, nullptr);
+    xTaskCreate(store_task, "seq_store", 0, nullptr, 1, nullptr);
 }
 
 } // namespace crosspad_pc

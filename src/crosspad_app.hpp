@@ -2,7 +2,7 @@
 
 /**
  * @file crosspad_app.hpp
- * @brief Shared CrossPad application init — used by both standard and FreeRTOS main.
+ * @brief The simulator from its first screen to its end.
  *
  * Initializes platform stubs, STM32 emulator window, MIDI, audio,
  * styles, app registry, and loads the launcher screen.
@@ -12,13 +12,13 @@
 
 class PcUart;
 
-/// Start the boot on the LVGL task, after lv_init() + sdl_hal_init(): the
+/// Start the boot on the LVGL thread, after lv_init() + sdl_hal_init(): the
 /// device body and the boot splash at once, the devices on a worker task
 /// behind it. Returns without waiting for them; crosspad_app_tick() does
 /// the rest.
 void crosspad_app_init();
 
-/// One pass of the LVGL task's loop: lv_timer_handler(), and the boot's
+/// One pass of the LVGL thread's loop: lv_timer_handler(), and the boot's
 /// remaining steps as they come due (the launcher once the devices are up,
 /// the splash's exit once it has played). True on the one pass that built
 /// the launcher -- from then on the simulator is up.
@@ -27,7 +27,7 @@ bool crosspad_app_tick();
 /**
  * @brief The display is the board's LCD alone (320x240, the GUI on the active
  *        screen as on the board), with no device body around it. Set before
- *        the display is made (freertos_main.cpp: --lcd). The browser twin of a
+ *        the display is made (main.cpp: --lcd). The browser twin of a
  *        board runs this way, so LVGL sees exactly the board's display: the
  *        default theme's sizes, scroll timings and dropdown placement all
  *        follow the display's resolution.
@@ -71,6 +71,12 @@ void crosspad_app_toggle_fullscreen();
 
 /** The container apps are started in (the launcher's app area). */
 lv_obj_t* crosspad_app_container();
+
+/// End the simulator: the LVGL loop stops, the tasks end, crosspad_app_shutdown()
+/// runs and the process exits with @p code. Returns at once. From any thread.
+void crosspad_app_quit(int code = 0);
+bool crosspad_app_quitting();
+int crosspad_app_quit_code();
 
 /// Release platform resources that must be cleaned up before exit
 /// (virtual audio sinks, RtAudio streams, etc.). From any thread and from

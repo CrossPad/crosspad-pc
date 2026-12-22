@@ -3,15 +3,16 @@
 #include "PcWaveColumns.hpp"
 #include "PcKitLoad.hpp"
 
+#include "freertos/semphr.h"
+#include "freertos/task.h"
+
 #include <algorithm>
 #include <cmath>
-#include <condition_variable>
 #include <cstring>
 #include <deque>
 #include <filesystem>
 #include <list>
 #include <mutex>
-#include <thread>
 #include <vector>
 
 namespace crosspad_pc {
@@ -47,12 +48,11 @@ struct Job {
     kit_load::PcSampleSource::Entry entry;
 };
 
-/* Never destroyed: the worker still waits on them while the program ends. */
-std::mutex&              s_mu   = *new std::mutex;
-std::condition_variable& s_wake = *new std::condition_variable;
-std::list<Picture>&      s_kept = *new std::list<Picture>;   // most recently used first
-std::deque<Job>&         s_jobs = *new std::deque<Job>;      // newest first
-Key&                     s_working = *new Key;
+std::mutex         s_mu;
+std::list<Picture> s_kept;   // most recently used first
+std::deque<Job>    s_jobs;   // newest first
+Key                s_working;
+SemaphoreHandle_t  s_wake = nullptr;
 
 Picture read_picture(const Job& j) {
     Picture p;
@@ -80,18 +80,20 @@ void keep(Picture&& p) {
 }
 
 #ifndef __EMSCRIPTEN__
-void worker() {
-    std::unique_lock<std::mutex> lk(s_mu);
+void worker(void*) {
     for (;;) {
-        s_wake.wait(lk, [] { return !s_jobs.empty(); });
-        const Job job = std::move(s_jobs.front());
-        s_jobs.pop_front();
-        s_working = job.key;
-        lk.unlock();
-        Picture p = read_picture(job);
-        lk.lock();
-        s_working = Key{};
-        keep(std::move(p));
+        xSemaphoreTake(s_wake, portMAX_DELAY);
+        std::unique_lock<std::mutex> lk(s_mu);
+        while (!s_jobs.empty()) {
+            const Job job = std::move(s_jobs.front());
+            s_jobs.pop_front();
+            s_working = job.key;
+            lk.unlock();
+            Picture p = read_picture(job);
+            lk.lock();
+            s_working = Key{};
+            keep(std::move(p));
+        }
     }
 }
 #endif
@@ -211,11 +213,14 @@ WaveColumnsState wave_columns_of_file(const std::string& path, uint32_t start, u
 #ifndef __EMSCRIPTEN__
     if (samples > kInlineSamples) {
         static std::once_flag once;
-        std::call_once(once, [] { std::thread(worker).detach(); });
+        std::call_once(once, [] {
+            s_wake = xSemaphoreCreateBinary();
+            xTaskCreate(worker, "wave_cols", 0, nullptr, 1, nullptr);
+        });
         lk.lock();
         s_jobs.push_front(std::move(job));
         if (s_jobs.size() > kQueued) s_jobs.pop_back();
-        s_wake.notify_one();
+        xSemaphoreGive(s_wake);
         return WaveColumnsState::Pending;
     }
 #endif

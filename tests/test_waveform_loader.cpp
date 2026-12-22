@@ -5,8 +5,7 @@
 // kit is fetched by the loader's idle sweeps, which walk the kit again.
 #include <catch2/catch_test_macros.hpp>
 
-#include "FreeRTOS.h"
-#include "task.h"
+#include "freertos/task.h"
 
 #include <crosspad-sampler/SamplerConfig.hpp>
 #include <crosspad-sampler/SamplerPlatformCallbacks.hpp>

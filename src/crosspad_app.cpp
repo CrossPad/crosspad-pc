@@ -1,9 +1,6 @@
 /**
  * @file crosspad_app.cpp
- * @brief Shared CrossPad application initialization.
- *
- * Extracted from main.cpp so that both the standard main loop and the
- * FreeRTOS main can share the same GUI setup with zero duplication.
+ * @brief See crosspad_app.hpp.
  */
 
 #include "crosspad_app.hpp"
@@ -59,9 +56,8 @@ void fw_view_service_install(void);   // the board's (platform-idf main/fw_view_
 #include "crosspad/settings/CrosspadSettings.hpp"
 #include "crosspad/status/CrosspadStatus.hpp"
 
-#include "FreeRTOS.h"
-#include "semphr.h"
-#include "task.h"
+#include "freertos/semphr.h"
+#include "freertos/task.h"
 
 #include <atomic>
 #include <cstdio>
@@ -78,12 +74,6 @@ void fw_view_service_install(void);   // the board's (platform-idf main/fw_view_
 
 /// Pad animation tick, the board's pad_anim worker period.
 static constexpr uint32_t kPadAnimTickMs = 10;
-
-/// The boot worker (see "Boot" below): the LVGL task's priority, so the two
-/// share the CPU while the splash plays, and its stack depth -- the code it
-/// runs ran on the LVGL task until now.
-static constexpr uint32_t    kBootTaskStack    = 8192;
-static constexpr UBaseType_t kBootTaskPriority = 1;
 
 /* ── State ────────────────────────────────────────────────────────────── */
 
@@ -247,15 +237,12 @@ static void LoadMainScreen(lv_obj_t* parent) {
  * The devices take seconds to come up -- RtAudio opens and enumerates every
  * card, the virtual sinks go through PipeWire or pactl, a saved output pin
  * waits up to 4 s per output for its stream, BLE starts an adapter, the
- * sampler scans the card's kits -- and all of it ran on the LVGL task before
- * its first frame, so the window stayed black until it was over and only then
- * did the splash play. Now the splash is on the panel at once and plays while
- * a worker task brings the devices up; the launcher is built once they are,
- * and the splash leaves when both that and its own sequence are done.
+ * sampler scans the card's kits. The splash is on the panel at once and plays
+ * while a worker task brings the devices up; the launcher is built once they
+ * are, and the splash leaves when both that and its own sequence are done.
  *
- * The worker is a FreeRTOS task, as the LVGL task is, so everything it calls
- * runs where it always ran. It holds s_bootLock, which the LVGL task takes
- * for each lv_timer_handler() pass while booting, except around the calls
+ * The worker holds s_bootLock, which the LVGL thread takes for each
+ * lv_timer_handler() pass while booting, except around the calls
  * that only wait on devices (BootUnlocked): there the splash animates. Under
  * the lock nothing of LVGL, the pads or the platform services moves under the
  * worker's feet -- the splash, the pad tick and a key or click on the device
@@ -270,7 +257,7 @@ static lv_obj_t*          s_splashHolder = nullptr;
 class BootUnlocked {
 public:
     BootUnlocked() { xSemaphoreGive(s_bootLock); }
-    ~BootUnlocked() { xSemaphoreTake(s_bootLock, portMAX_DELAY); }
+    ~BootUnlocked() noexcept(false) { xSemaphoreTake(s_bootLock, portMAX_DELAY); }
     BootUnlocked(const BootUnlocked&) = delete;
     BootUnlocked& operator=(const BootUnlocked&) = delete;
 };
@@ -329,18 +316,12 @@ static void boot_devices()
 #endif
 }
 
-static void boot_devices_run()
+static void boot_devices_task(void*)
 {
     xSemaphoreTake(s_bootLock, portMAX_DELAY);
     boot_devices();
     xSemaphoreGive(s_bootLock);
     s_devicesUp.store(true);
-}
-
-static void boot_devices_task(void*)
-{
-    boot_devices_run();
-    vTaskDelete(nullptr);
 }
 
 /// The rest of the boot, on the LVGL thread once the devices are up.
@@ -426,9 +407,8 @@ void crosspad_app_init()
 {
 #if defined(USE_AUDIO) && defined(USE_VIRTUAL_AUDIO)
     /* Make sure virtual sinks get unloaded whatever the exit path.
-       SDL_QUIT, Power off and the updater call crosspad_app_shutdown()
-       directly; SIGINT/SIGTERM go through pc_install_shutdown_signals()
-       (main()), atexit catches a normal return.
+       main() ends with crosspad_app_shutdown(); atexit is for a library
+       that calls exit() (Xlib, its server gone).
        kill -9 is unrecoverable — sinks will be cleaned up at next launch
        by LinuxPipewireSinks::cleanupStaleSinks(). */
     std::atexit(crosspad_app_shutdown);
@@ -554,11 +534,7 @@ void crosspad_app_init()
 #endif
 
     s_bootLock = xSemaphoreCreateMutex();
-    if (xTaskCreate(boot_devices_task, "boot_dev", kBootTaskStack, nullptr,
-                    kBootTaskPriority, nullptr) != pdPASS) {
-        printf("[CrossPad] boot worker not created; bringing the devices up here\n");
-        boot_devices_run();
-    }
+    if (xTaskCreate(boot_devices_task, "boot_dev", 0, nullptr, 1, nullptr) != pdPASS) boot_devices_task(nullptr);
 }
 
 bool crosspad_app_tick()
@@ -655,7 +631,20 @@ void crosspad_app_update_pad_icon()
 
 PcUart& pc_platform_get_uart() { return pcUart; }
 
-/* ── Graceful shutdown ────────────────────────────────────────────────── */
+/* ── The end ──────────────────────────────────────────────────────────── */
+
+static std::atomic<bool> s_quitting{false};
+static std::atomic<int>  s_quitCode{0};
+
+void crosspad_app_quit(int code)
+{
+    s_quitCode = code;
+    s_quitting = true;
+    pc_gui::wake();
+}
+
+bool crosspad_app_quitting() { return s_quitting; }
+int crosspad_app_quit_code() { return s_quitCode; }
 
 void crosspad_app_shutdown()
 {

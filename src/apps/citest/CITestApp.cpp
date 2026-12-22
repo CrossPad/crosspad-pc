@@ -26,8 +26,7 @@
 #include "crosspad/platform/PlatformServices.hpp"
 
 #include "lvgl.h"
-#include "FreeRTOS.h"
-#include "task.h"
+#include "freertos/task.h"
 
 #include <cstdio>
 #include <cmath>
@@ -164,11 +163,9 @@ static void drainTap(crosspad::AudioRingBuffer<int16_t>& tap) {
     while (tap.available() > 0) tap.read(junk, 512);
 }
 
-// ── Test runner (runs in FreeRTOS task) ──
+// ── Test runner (a task of its own) ──
 
-static void testRunnerTask(void* pvParam) {
-    (void)pvParam;
-
+static void testRunnerTask(void*) {
 #ifdef HAS_MIXER
     auto& mixer = getMixerEngine();
 #endif
@@ -181,7 +178,6 @@ static void testRunnerTask(void* pvParam) {
         for (int i = 0; i < NUM_STAGES; i++)
             setStage(i, StageResult::FAIL, "no synth engine");
         s_testRunning.store(false);
-        vTaskDelete(nullptr);
         return;
     }
 
@@ -190,7 +186,6 @@ static void testRunnerTask(void* pvParam) {
     for (int i = 0; i < NUM_STAGES; i++)
         setStage(i, StageResult::FAIL, "mixer not installed");
     s_testRunning.store(false);
-    vTaskDelete(nullptr);
     return;
 #else
     // Save original mixer state
@@ -425,7 +420,6 @@ static void testRunnerTask(void* pvParam) {
 
     s_testRunning.store(false);
     s_uiDirty.store(true);
-    vTaskDelete(nullptr);
 }
 
 // ── App lifecycle ──
@@ -471,7 +465,7 @@ static lv_obj_t* CITest_create(lv_obj_t* parent, App*) {
 
     // Start test runner
     s_testRunning.store(true);
-    xTaskCreate(testRunnerTask, "CITest", 8192, nullptr, 1, nullptr);
+    xTaskCreate(testRunnerTask, "CITest", 0, nullptr, 1, nullptr);
 
     printf("[CITest] App started\n");
     return cont;
@@ -501,12 +495,9 @@ bool start() {
         st.detail[0] = '\0';
     }
     s_uiDirty.store(true);
-    BaseType_t ok = xTaskCreate(testRunnerTask, "CITest", 8192, nullptr, 1, nullptr);
-    if (ok != pdPASS) {
-        s_testRunning.store(false);
-        return false;
-    }
-    return true;
+    const bool ok = xTaskCreate(testRunnerTask, "CITest", 0, nullptr, 1, nullptr) == pdPASS;
+    if (!ok) s_testRunning.store(false);
+    return ok;
 }
 
 bool isRunning() { return s_testRunning.load(); }

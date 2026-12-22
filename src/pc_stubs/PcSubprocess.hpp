@@ -7,11 +7,9 @@
  * waited for an allocator lock another thread held at the moment of the fork
  * -- for ever (47f6c4b). Everything here goes through posix_spawnp() with an
  * argv and an environment built in the parent, so nothing of ours runs in the
- * child. The child gets default signal dispositions and an empty mask (the
- * FreeRTOS POSIX port blocks and handles signals of its own), and no file
- * descriptor but 0, 1 and 2: the control port's socket, the PipeWire and X11
- * connections stay ours. Every wait retries on EINTR -- the port's SIGALRM
- * interrupts blocking calls on its task threads without SA_RESTART.
+ * child. The child gets default signal dispositions and an empty mask, and no
+ * file descriptor but 0, 1 and 2: the control port's socket, the PipeWire and
+ * X11 connections stay ours. Every wait retries on EINTR.
  */
 #pragma once
 

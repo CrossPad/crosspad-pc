@@ -1,9 +1,6 @@
 [submodule "lvgl"]
 	path = lvgl
 	url = https://github.com/lvgl/lvgl.git
-[submodule "FreeRTOS"]
-	path = FreeRTOS
-	url = https://github.com/FreeRTOS/FreeRTOS-Kernel.git
 [submodule "crosspad-core"]
 	path = lib/crosspad-core
 	url = https://github.com/CrossPad/crosspad-core.git

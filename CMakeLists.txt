@@ -82,13 +82,6 @@ if(EMSCRIPTEN AND NOT CROSSPAD_FIRMWARE_DIR)
     message(FATAL_ERROR "The browser build runs a board's firmware: set CROSSPAD_FIRMWARE_DIR to a platform-idf checkout (preset web-twin)")
 endif()
 
-# Set the correct FreeRTOS port for the current compiler
-if(MSVC OR MINGW)
-    set(FREERTOS_PORT MSVC_MINGW CACHE STRING "FreeRTOS port" FORCE)
-else()
-    set(FREERTOS_PORT GCC_POSIX CACHE STRING "FreeRTOS port" FORCE)
-endif()
-
 set(LVGL_PRO_PROJECT_DIR
     ""
     CACHE PATH "Path to LVGL Pro Project folder")
@@ -98,44 +91,11 @@ option(USE_AUDIO "Enable system audio output via RtAudio" ON)
 option(USE_BLE "Enable BLE MIDI via SimpleBLE" ON)
 option(USE_VIRTUAL_AUDIO "Enable OS-visible virtual audio sinks (system mixer)" ON)
 
-# FreeRTOS — always enabled (required for crosspad-core event bus & LVGL OSAL)
-add_library(freertos_config INTERFACE)
-target_include_directories(freertos_config SYSTEM INTERFACE ${PROJECT_SOURCE_DIR}/config)
-target_compile_definitions(freertos_config INTERFACE projCOVERAGE_TEST=0)
-
-if(NOT EMSCRIPTEN)
-    add_subdirectory(FreeRTOS)
-endif()
-
-include_directories(${PROJECT_SOURCE_DIR}/FreeRTOS/include)
-include_directories(${PROJECT_SOURCE_DIR}/config)
-
-if(EMSCRIPTEN)
-    # The browser: tasks are fibers on one thread (src/freertos/wasm/port.c).
-    set(FREERTOS_PORT_DIR ${PROJECT_SOURCE_DIR}/src/freertos/wasm)
-elseif(MSVC OR MINGW)
-    set(FREERTOS_PORT_DIR ${PROJECT_SOURCE_DIR}/FreeRTOS/portable/MSVC-MingW)
-else()
-    set(FREERTOS_PORT_DIR ${PROJECT_SOURCE_DIR}/FreeRTOS/portable/ThirdParty/GCC/Posix)
-endif()
-include_directories(${FREERTOS_PORT_DIR})
-
-file(GLOB FREERTOS_SOURCES
-    "${PROJECT_SOURCE_DIR}/FreeRTOS/*.c"
-    "${PROJECT_SOURCE_DIR}/FreeRTOS/portable/MemMang/heap_4.c"
-    "${FREERTOS_PORT_DIR}/*.c"
-)
-if(FREERTOS_PORT STREQUAL "GCC_POSIX" AND NOT EMSCRIPTEN)
-    # The same port, asleep while every task waits.
-    list(REMOVE_ITEM FREERTOS_SOURCES "${FREERTOS_PORT_DIR}/port.c")
-    list(APPEND FREERTOS_SOURCES "${PROJECT_SOURCE_DIR}/src/freertos/posix/port.c")
-endif()
-
 # Main include files of the project
 include_directories(${PROJECT_SOURCE_DIR}/main/inc)
-# ESP-IDF header shims (esp_log, esp_timer, heap caps, FreeRTOS idf additions)
-# for app code written against the board.
-include_directories(${PROJECT_SOURCE_DIR}/src/compat)
+# ESP-IDF's headers for code written against the board (esp_log, esp_timer, heap
+# caps), and the part of FreeRTOS's API in use, on threads (src/compat/freertos).
+include_directories(${PROJECT_SOURCE_DIR}/src/compat ${PROJECT_SOURCE_DIR}/src/compat/freertos)
 
 # The simulator registers more built-in apps than a board (CITest, AppStore,
 # MLPiano, Serial Monitor, Update); at the core's default of 16 the last ones --
@@ -406,7 +366,9 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
 
 # ── PC platform stubs (event bus, singletons, interface impls) ──
 set(PC_STUB_SOURCES
-    src/pc_stubs/FreeRtosEventBus.cpp
+    src/pc_stubs/PcEventBus.cpp
+    src/main.cpp
+    src/compat/freertos/freertos.cpp
     src/pc_stubs/PcPlatformStubs.cpp
     src/pc_stubs/PcHttpClient.cpp
     src/pc_stubs/GuiThread.cpp
@@ -460,7 +422,7 @@ set(MAIN_SOURCES ${WIN_RESOURCES} src/hal/hal.c src/hal/encoder.cpp
 )
 if(EMSCRIPTEN)
     # The page's side door (LCD out, the board's inputs in), Web MIDI/Audio, Web Serial.
-    list(APPEND MAIN_SOURCES src/wasm/wasm_bridge.cpp src/wasm/web_io.cpp src/wasm/web_uart.cpp)
+    list(APPEND MAIN_SOURCES src/wasm/wasm_bridge.cpp src/wasm/web_io.cpp src/wasm/web_uart.cpp src/wasm/fibers.cpp)
 else()
     # The simulator's own firmware slots and kit packages (a twin's are the board's, TWIN_FW).
     list(APPEND MAIN_SOURCES src/twin/Follow.cpp src/twin/BoardLink.cpp src/twin/MidiPort.cpp src/twin/TcpPort.cpp
@@ -480,27 +442,6 @@ if(CROSSPAD_EXTRA_SOURCES)
     list(APPEND MAIN_SOURCES ${CROSSPAD_EXTRA_SOURCES})
 endif()
 set(MAIN_LIBS lvgl ${SDL2_LIBRARIES} ArduinoJson)
-
-# FreeRTOS entry point + platform port
-if(EMSCRIPTEN)
-    list(APPEND MAIN_SOURCES src/freertos_main.cpp ${FREERTOS_SOURCES})
-elseif(MSVC OR MINGW)
-    list(APPEND MAIN_SOURCES src/freertos_main.cpp ${FREERTOS_SOURCES})
-else()
-    list(APPEND MAIN_SOURCES src/freertos_main.cpp ${FREERTOS_PORT_DIR}/utils/wait_for_event.c ${FREERTOS_SOURCES})
-    if(APPLE)
-        # Cocoa: the window's task on the process's first thread (src/freertos/posix_main_thread.h)
-        list(APPEND MAIN_SOURCES src/freertos/posix_main_thread.c)
-        set_source_files_properties(src/freertos/posix/port.c PROPERTIES
-            COMPILE_DEFINITIONS pthread_create=cp_port_pthread_create)
-    endif()
-endif()
-if(EMSCRIPTEN)
-    list(APPEND MAIN_LIBS freertos_config)
-else()
-    list(APPEND MAIN_LIBS freertos_config freertos_kernel)
-endif()
-
 
 if(EMSCRIPTEN)
     list(APPEND MAIN_LIBS m)
@@ -1081,8 +1022,8 @@ endif()
 if(EMSCRIPTEN)
     # The browser build: an ES module a page instantiates (crosspad-web-twin's
     # web/simtwin.js).
-    # ASYNCIFY carries the fiber scheduler; sleeps inside tasks yield
-    # (src/wasm/web_io.cpp); time() is the board's in a twin (wasm_bridge.cpp).
+    # Threads are fibers (src/wasm/fibers.cpp, on ASYNCIFY); time() is the
+    # board's in a twin (wasm_bridge.cpp).
     # The pages that load it live in crosspad-web-twin, whose build sets both.
     set(CROSSPAD_WEB_OUT "${CMAKE_BINARY_DIR}/web" CACHE PATH "Where the browser build (CrossPad.mjs/.wasm/.data) goes")
     # /assets: a board's assets partition when one was mirrored (a board can
@@ -1140,7 +1081,9 @@ if(EMSCRIPTEN)
         -sMODULARIZE=1 -sEXPORT_ES6=1 -sEXPORT_NAME=CrossPadSim -sENVIRONMENT=web -sEXIT_RUNTIME=0
         -lidbfs.js -sFORCE_FILESYSTEM=1
         -Wl,--wrap=nanosleep -Wl,--wrap=time -Wl,--wrap=sched_yield
-        -Wl,--wrap=pthread_create -Wl,--wrap=pthread_join -Wl,--wrap=pthread_detach
+        -Wl,--wrap=pthread_create -Wl,--wrap=pthread_join -Wl,--wrap=pthread_detach -Wl,--wrap=pthread_exit
+        -Wl,--wrap=pthread_self -Wl,--wrap=pthread_cond_wait -Wl,--wrap=pthread_cond_timedwait
+        -Wl,--wrap=pthread_cond_signal -Wl,--wrap=pthread_cond_broadcast
         "-sEXPORTED_FUNCTIONS=['_main','_malloc','_free']"
         "-sDEFAULT_LIBRARY_FUNCS_TO_INCLUDE=['$stringToNewUTF8']"
         "-sEXPORTED_RUNTIME_METHODS=['HEAPU8','HEAPF32','FS','IDBFS','callMain','addRunDependency','removeRunDependency','stringToNewUTF8','UTF8ToString']"
@@ -1185,8 +1128,6 @@ if(WIN32)
         )
     endif()
 endif()
-
-target_compile_definitions(CrossPad PRIVATE USE_FREERTOS=1)
 
 # Dev build flag — exposed to C++ so apps can show dev-only info
 if(BUILD_TESTING)

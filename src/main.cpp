@@ -1,21 +1,17 @@
 /**
- * @file    freertos_main.cpp
- * @brief   CrossPad PC — FreeRTOS entry point.
- *
- * Runs the same CrossPad GUI as main.cpp but under FreeRTOS scheduler.
+ * @file    main.cpp
+ * @brief   CrossPad PC: the command line, the window and LVGL's loop, all on
+ *          the process's first thread (Cocoa wants its windows there).
  */
 
 #ifdef _WIN32
   #include <Windows.h>
-#elif !defined(__EMSCRIPTEN__)
-  #include "freertos/posix/port_idle.h"
 #endif
 #include "crosspad_deps.hpp"
 #include <SDL.h>
 #include "lvgl/lvgl.h"
 
-#include "FreeRTOS.h"
-#include "task.h"
+#include "freertos/task.h"
 
 #include "hal/hal.h"
 #include "stm32_emu/Stm32EmuWindow.hpp"
@@ -35,51 +31,14 @@
 #include "pc_stubs/CrashHandler.hpp"
 #include "pc_stubs/ShutdownSignals.hpp"
 #include "pc_stubs/pc_platform.h"
-#ifdef __APPLE__
-#include "freertos/posix_main_thread.h"
-#endif
 
 #include "crosspad/app/AppVersions.hpp"
 
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#if !defined(_WIN32) && !defined(__EMSCRIPTEN__)
-#include <signal.h>
-#endif
 
-static TaskHandle_t s_lvglTask = nullptr;
-
-/* ── FreeRTOS hooks (required by kernel config) ───────────────────────── */
-
-extern "C" {
-
-void vApplicationMallocFailedHook(void)
-{
-    printf("Malloc failed! Available heap: %ld bytes\n", xPortGetFreeHeapSize());
-    for (;;);
-}
-
-#if defined(__EMSCRIPTEN__)
-/* Every task is blocked: hand the CPU back to the page (src/freertos/wasm/port.c). */
-void vApplicationIdleHook(void) { vPortWasmIdle(); }
-#elif defined(_WIN32)
-void vApplicationIdleHook(void) { Sleep(1); }
-#else
-void vApplicationIdleHook(void) { if (pc_idle_woken() && s_lvglTask) xTaskNotifyGive(s_lvglTask); }
-#endif
-
-void vApplicationStackOverflowHook(TaskHandle_t xTask, char* pcTaskName)
-{
-    printf("Stack overflow in task %s\n", pcTaskName);
-    for (;;);
-}
-
-void vApplicationTickHook(void) {}
-
-} // extern "C"
-
-/* ── LVGL task ────────────────────────────────────────────────────────── */
+/* ── LVGL ─────────────────────────────────────────────────────────────── */
 
 // --fullscreen: --lcd, the panel scaled over the whole monitor (hal.h).
 // Its display is 16:9, 480x270 unless CROSSPAD_FULLSCREEN_RES=<w>x<h> says
@@ -115,15 +74,13 @@ static uint32_t loop_wait_ms()
     return LV_CLAMP(1u, lv_timer_get_time_until_next(), kEventsMs);
 }
 
-static void lvgl_task(void* pvParameters)
+/// The simulator, until it is told to quit.
+static void run()
 {
-    (void)pvParameters;
-    printf("Starting LVGL task\n");
 #ifdef _WIN32
-    // The FreeRTOS port asked for the realtime class, which starves the desktop
-    // and, run by an administrator, gets it. Ahead of ordinary programs is
-    // enough for the audio; and Windows 11 is not to coarsen the 1 ms timer of
-    // a covered or minimised window, which the audio thread paces itself by.
+    // Ahead of ordinary programs, for the audio; and Windows 11 is not to
+    // coarsen the 1 ms timer of a covered or minimised window, which the audio
+    // thread paces itself by.
     SetPriorityClass(GetCurrentProcess(), ABOVE_NORMAL_PRIORITY_CLASS);
     PROCESS_POWER_THROTTLING_STATE timer = {PROCESS_POWER_THROTTLING_CURRENT_VERSION,
                                             PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION, 0};
@@ -168,7 +125,7 @@ static void lvgl_task(void* pvParameters)
     remote::start(disp);
 #endif
 
-    while (true) {
+    while (!crosspad_app_quitting()) {
 #ifdef __EMSCRIPTEN__
         crosspad_app_tick();   // the page's input and the board's are wasm_bridge.cpp's
 #else
@@ -199,10 +156,7 @@ static void lvgl_task(void* pvParameters)
                  * CROSSPAD_REMOTE_REQUIRED=1 turns the missing port into exit
                  * code 3. */
                 const char* req = getenv("CROSSPAD_REMOTE_REQUIRED");
-                if (req && req[0] == '1') {
-                    crosspad_app_shutdown();
-                    exit(3);
-                }
+                if (req && req[0] == '1') crosspad_app_quit(3);
             }
         }
 #endif
@@ -210,7 +164,7 @@ static void lvgl_task(void* pvParameters)
         twin_view::poll();
 #endif
         remote::process_pending();
-        ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(loop_wait_ms()));
+        pc_gui::sleep(loop_wait_ms());
     }
 }
 
@@ -275,30 +229,12 @@ int main(int argc, char** argv)
     pc_install_crash_handler((pc_platform_resolve_profile_dir() + "/crash.log").c_str());
 #endif
 
-#ifdef __APPLE__
-    cp_main_thread_adopt_next_task();   // Cocoa wants the window on this thread
-#endif
-    if (xTaskCreate(lvgl_task, "LVGL", 8192, NULL, 1, &s_lvglTask) != pdPASS) {
-        printf("Error creating LVGL task\n");
-    }
-
-#if !defined(_WIN32) && !defined(__EMSCRIPTEN__)
-    // The port ticks by a signal to the running task's thread, 1000 a second,
-    // and installs it (with the first task) without SA_RESTART: a read() such
-    // a task waits in then fails with EINTR. Libraries are not written for it.
-    // PipeWire took its wait for the audio thread as done, and that thread
-    // wrote through a pointer on a stack already gone: a crash now and then
-    // as the outputs opened.
-    struct sigaction tick = {};
-    if (sigaction(SIGALRM, nullptr, &tick) == 0) {
-        tick.sa_flags |= SA_RESTART;
-        sigaction(SIGALRM, &tick, nullptr);
-    }
-#endif
-#ifdef __APPLE__
-    cp_main_thread_run();
-#else
-    vTaskStartScheduler();
-#endif
+    run();
+    vTaskEndScheduler();   // each at its next wait: what it was writing is written
+    crosspad_app_shutdown();
+#ifdef __EMSCRIPTEN__
     return 0;
+#else
+    pc_end_process(crosspad_app_quit_code());
+#endif
 }

@@ -268,8 +268,8 @@ bool spawnSlot(int slot) {
 /* The restart into @p slot: its binary is started, this process ends. */
 bool startSlot(int slot) {
     if (!spawnSlot(slot)) return false;
-    crosspad_app_shutdown();
-    std::_Exit(0);
+    crosspad_app_quit();
+    return true;
 }
 
 /* The board's switch: the target becomes the boot slot, on trial unless it
@@ -634,8 +634,8 @@ bool restartSelf(const char* from, const char* to) {
     }
     std::printf("[Firmware] restarting\n");
     std::fflush(stdout);
-    crosspad_app_shutdown();
-    std::_Exit(0);
+    crosspad_app_quit();
+    return true;
 }
 
 } // namespace pc_fw

@@ -4,15 +4,14 @@
  */
 #include "twin/SimBoard.hpp"
 
-#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <memory>
 #include <string>
-#include <thread>
 
 #include "crosspad_app.hpp"
+#include "freertos/task.h"
 #include "hal/hal.h"
 #include "pc_stubs/GuiThread.hpp"
 #include "twin/Lockstep.hpp"
@@ -96,13 +95,13 @@ void start() {
     if (!s_port) { printf("[twin] cannot listen on %s\n", port); return; }
     printf("[twin] playing the CrossPad on 127.0.0.1:%s\n", port);
     // The firmware's MIDI task: a millisecond a turn.
-    std::thread([] {
+    xTaskCreate([](void*) {
         for (;;) {
             mirrorPads();
             twin_mirror_pump(s_port->alive() ? send : nullptr);
-            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            vTaskDelay(pdMS_TO_TICKS(1));
         }
-    }).detach();
+    }, "sim_board", 0, nullptr, 1, nullptr);
 }
 
 } // namespace sim_board

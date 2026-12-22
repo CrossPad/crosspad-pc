@@ -178,8 +178,7 @@ void poll() {
 
 void escape() {
     if (crosspad_app_fullscreen()) { crosspad_app_toggle_fullscreen(); return; }
-    crosspad_app_shutdown();
-    std::_Exit(0);
+    crosspad_app_quit();
 }
 
 void open() {

@@ -19,6 +19,8 @@
 
 #include <crosspad-sampler/ui/sampler_panel.hpp>
 
+#include "freertos/task.h"
+
 #include <atomic>
 #include <chrono>
 #include <cstdio>
@@ -29,7 +31,6 @@
 #include <mutex>
 #include <string>
 #include <sys/stat.h>
-#include <thread>
 #include <vector>
 
 namespace crosspad_pc {
@@ -73,7 +74,7 @@ constexpr uint32_t kPreviewBlocks = crosspad::StreamWindow::kDefaultBlocks;
 
 /* The streaming pass runs once a millisecond, the board's audio_bg rate --
  * what kPreviewPrimeMaxPasses and the ring's lookahead are sized for. */
-constexpr auto     kIoPeriod        = std::chrono::milliseconds(1);
+constexpr uint32_t kIoPeriodMs      = 1;
 /* How often a sample the last kit no longer names is looked at again. */
 constexpr uint32_t kRetirePollPasses = 50;
 
@@ -245,7 +246,6 @@ struct State {
     std::atomic<int> kitId{-1};
     int takeFailed = -1;    ///< the kit manager's id of a kit no sample of which could be read
 
-    std::thread io;
     bool started = false;
 };
 
@@ -485,7 +485,7 @@ void loop_led(uint8_t pad, uint8_t key) {
         pad, ls == SamplerEngine::LoopState::Queued || ls == SamplerEngine::LoopState::Muted);
 }
 
-void io_loop() {
+void io_loop(void*) {
     State& s = st();
     uint32_t passes = 0;
     for (;;) {
@@ -501,7 +501,7 @@ void io_loop() {
             std::unique_lock<std::recursive_mutex> lk(s.loader, std::try_to_lock);
             if (lk.owns_lock() && s.retired) settle_retired();
         }
-        std::this_thread::sleep_for(kIoPeriod);
+        vTaskDelay(pdMS_TO_TICKS(kIoPeriodMs));
     }
 }
 
@@ -531,8 +531,7 @@ void ensure_started() {
     s.node.engine.setPreviewSource(&s.previewSource);
     s.pool.reserve(kPreviewBlocks);
 
-    s.io = std::thread(io_loop);
-    s.io.detach();
+    xTaskCreate(io_loop, "smp_io", 0, nullptr, 1, nullptr);
 }
 
 bool holds_current(uint8_t pad) {

@@ -1,5 +1,5 @@
 # ── Catch2 test suite for crosspad-core logic ──
-# Compiles core sources + FreeRTOS + Null stubs. No SDL2, no LVGL, no GUI.
+# Compiles core sources + Null stubs. No SDL2, no LVGL, no GUI.
 
 include(FetchContent)
 
@@ -19,8 +19,10 @@ set(CORE_TEST_SOURCES
     # The default PlatformServices::fileSystem.
     ${PROJECT_SOURCE_DIR}/lib/crosspad-core/src/platform/PosixFileSystem.cpp
 
-    # Event bus (FreeRTOS — same as main target)
-    ${PROJECT_SOURCE_DIR}/src/pc_stubs/FreeRtosEventBus.cpp
+    # Event bus and tasks: the simulator's
+    ${PROJECT_SOURCE_DIR}/src/pc_stubs/PcEventBus.cpp
+    ${PROJECT_SOURCE_DIR}/lib/crosspad-core/src/event/SubscriptionTable.cpp
+    ${PROJECT_SOURCE_DIR}/src/compat/freertos/freertos.cpp
 
     # Pad system
     ${PROJECT_SOURCE_DIR}/lib/crosspad-core/src/pad/PadManager.cpp
@@ -100,6 +102,7 @@ set(TEST_SOURCES
     test_platform_capabilities.cpp
     test_app_registry.cpp
     test_event_bus.cpp
+    test_tasks.cpp
     test_pad_manager.cpp
     test_settings.cpp
     test_e2e_scenarios.cpp
@@ -154,7 +157,6 @@ target_compile_definitions(crosspad_tests PRIVATE
     PLATFORM_PC=1
     CP_LCD_HOR_RES=320
     CP_LCD_VER_RES=240
-    USE_FREERTOS=1
 )
 
 target_include_directories(crosspad_tests PRIVATE
@@ -173,8 +175,6 @@ target_link_libraries(crosspad_tests PRIVATE
     Catch2::Catch2
     Catch2::Catch2WithMain  # not strictly required (we have test_main.cpp), kept for matchers
     ArduinoJson
-    freertos_config
-    freertos_kernel
 )
 
 # RtAudio is required by PcAudio.hpp (transitively via PcAudioModule.cpp).
@@ -188,23 +188,6 @@ endif()
 # top-level include_directories() call in the USE_VIRTUAL_AUDIO block.
 if(CROSSPAD_PIPEWIRE_OK)
     target_link_libraries(crosspad_tests PRIVATE ${CROSSPAD_PW_LIBS})
-endif()
-
-# FreeRTOS heap + port sources (pvPortMalloc, vPortFree, port layer)
-# FREERTOS_SOURCES is defined in the top-level CMakeLists.txt and includes
-# kernel .c files, heap_4.c, and the platform port .c files.
-target_sources(crosspad_tests PRIVATE ${FREERTOS_SOURCES})
-if(MSVC OR MINGW)
-    target_include_directories(crosspad_tests PRIVATE
-        ${PROJECT_SOURCE_DIR}/FreeRTOS/portable/MSVC-MingW
-    )
-else()
-    target_sources(crosspad_tests PRIVATE
-        ${PROJECT_SOURCE_DIR}/FreeRTOS/portable/ThirdParty/GCC/Posix/utils/wait_for_event.c
-    )
-    target_include_directories(crosspad_tests PRIVATE
-        ${PROJECT_SOURCE_DIR}/FreeRTOS/portable/ThirdParty/GCC/Posix
-    )
 endif()
 
 include(CTest)

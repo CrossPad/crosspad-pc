@@ -224,11 +224,7 @@ std::string EmuSdCardSlot::openFolderDialog()
 /* ── Folder picker: osascript on macOS, zenity → kdialog on Linux ───────
  * Blocking, same modality as the Win32 IFileDialog path. Both tools are
  * spawned with stderr silenced (GTK/Qt warnings) and their trailing newline
- * stripped. Empty result = cancelled or neither tool installed. pc_proc
- * reads the pipe retrying on EINTR: the FreeRTOS POSIX port ticks this
- * process with SIGALRM at 1 kHz without SA_RESTART, and an fgets() that the
- * first tick interrupted closed the stream under the picker (SIGPIPE, status
- * 141) -- every selection looked cancelled. */
+ * stripped. Empty result = cancelled or neither tool installed. */
 
 #ifdef __APPLE__
 static pc_proc::Options pickerOptions() { return {}; }

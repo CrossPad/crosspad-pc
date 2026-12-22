@@ -3,19 +3,19 @@
 
 #include "crosspad/status/CrosspadStatus.hpp"
 
+#include "freertos/task.h"
+
 #include <SDL2/SDL_power.h>
 
 #include <atomic>
-#include <chrono>
 #include <cstdio>
 #include <cstdlib>
-#include <thread>
 
 extern crosspad::CrosspadStatus status;
 
 namespace {
 
-constexpr auto kPollPeriod = std::chrono::seconds(5);
+constexpr uint32_t kPollMs = 5000;
 constexpr int kLowPct = 15;
 
 /* One word, so the GUI never reads half a reading: the percentage in the low
@@ -77,13 +77,13 @@ void pc_power_start()
     }
     publish(readHost());
     /* Off the LVGL thread: the reading is a D-Bus round trip or a walk of
-     * sysfs. Runs until the process ends, touching only statics. */
-    std::thread([] {
+     * sysfs. */
+    xTaskCreate([](void*) {
         for (;;) {
-            std::this_thread::sleep_for(kPollPeriod);
+            vTaskDelay(pdMS_TO_TICKS(kPollMs));
             publish(readHost());
         }
-    }).detach();
+    }, "power", 0, nullptr, 1, nullptr);
 }
 
 PcPowerReading pc_power_source()

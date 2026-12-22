@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// The sample tools on PC: a FreeRTOS worker task (a take with the song asks
-// the song engine to play, which only a FreeRTOS task may do), malloc'd
-// rings, the simulated SD card's folder as the card, IN1/IN2 as the mics and
+// The sample tools on PC: a worker task, malloc'd rings, the simulated SD card's folder as the card, IN1/IN2 as the mics and
 // the line-in, and the capture bus as the pads. No codec ADC to hold and no
 // USB audio profile: a USB take is refused as unavailable.
 
@@ -14,9 +12,8 @@
 #include "crosspad/synth/IAudioInput.hpp"
 #include "pc_stubs/pc_platform.h"
 
-#include "FreeRTOS.h"
-#include "semphr.h"
-#include "task.h"
+#include "freertos/semphr.h"
+#include "freertos/task.h"
 
 #include <chrono>
 #include <cstdio>
@@ -25,12 +22,6 @@
 
 namespace {
 
-constexpr uint32_t kWorkerStack = 8192;
-/// The LVGL task's priority (1), not above it as on the board: the worker and
-/// the UI share std::mutexes, and on the POSIX port a task blocked on one
-/// still counts as running -- above LVGL it would wait forever for a mutex
-/// LVGL never gets the CPU to release (PcSongEnginePort.cpp).
-constexpr UBaseType_t kWorkerPriority = 1;
 /// Mixer inputs the Recorder can record: IN1 as MIC, IN2 as LINE.
 constexpr int kInputs = 2;
 
@@ -39,9 +30,9 @@ public:
     PcToolsPlatform() : wake_(xSemaphoreCreateBinary()) {}
 
     bool startWorker(void (*entry)(void*), void* arg) override {
-        return xTaskCreate(entry, "tools_io", kWorkerStack, arg, kWorkerPriority, nullptr) == pdPASS;
+        return xTaskCreate(entry, "tools_io", 0, arg, 1, nullptr) == pdPASS;
     }
-    void joinWorker() override {}   // the engine lives until the process's _Exit()
+    void joinWorker() override {}   // the engine lives as long as the process
     void wake() override { xSemaphoreGive(wake_); }
     void waitWake(uint32_t ms) override {
         xSemaphoreTake(wake_, ms == UINT32_MAX ? portMAX_DELAY : pdMS_TO_TICKS(ms));
@@ -113,8 +104,8 @@ namespace crosspad_pc {
 
 void sample_tools_init(AudioMixerEngine& mixer, uint8_t audibleOutputs)
 {
-    /* For the life of the process, which ends with _Exit(): the audio thread
-     * may call into it until the very end. */
+    /* For the life of the process, which ends without destructors: the audio
+     * thread may call into it until the very end. */
     static PcToolsPlatform platform;
     static crosspad::SampleToolsEngine tools(platform);
     s_tools = &tools;

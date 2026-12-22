@@ -14,9 +14,8 @@
 
 #include <crosspad-sampler/logic/kit_load_task.hpp>
 
-#include "FreeRTOS.h"
-#include "semphr.h"
-#include "task.h"
+#include "freertos/semphr.h"
+#include "freertos/task.h"
 
 #include <atomic>
 #include <cstdio>
@@ -27,10 +26,6 @@ namespace crosspad_pc {
 namespace {
 
 constexpr const char* kLibrary = "/crosspad/pitchplay";
-constexpr uint32_t kStack = 8192;
-/// The LVGL task's priority (1), as every worker here: on the POSIX port a
-/// task blocked on a std::mutex still counts as running.
-constexpr UBaseType_t kPriority = 1;
 /// How long a load waits for a kit load already under way.
 constexpr int kKitLoadWaitTicks = 300;
 constexpr uint32_t kKitLoadWaitMs = 100;
@@ -80,7 +75,7 @@ public:
     bool start()
     {
         wake_ = xSemaphoreCreateBinary();
-        return wake_ && xTaskCreate(task, "inst_host", kStack, this, kPriority, nullptr) == pdPASS;
+        return wake_ && xTaskCreate(task, "inst_host", 0, this, 1, nullptr) == pdPASS;
     }
 
 private:

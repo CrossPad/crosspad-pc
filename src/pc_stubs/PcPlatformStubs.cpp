@@ -18,11 +18,6 @@
 #include <filesystem>
 #include <mutex>
 
-#ifdef USE_FREERTOS
-#include "FreeRTOS.h"
-#include "portable.h"
-#endif
-
 #include "lvgl.h"
 
 #ifndef CROSSPAD_CORE_REV
@@ -78,7 +73,7 @@
 #include "crosspad-gui/platform/IGuiPlatform.h"
 #include "hal/hal.h"
 
-#include "pc_stubs/FreeRtosEventBus.hpp"
+#include "pc_stubs/PcEventBus.hpp"
 #include "twin/Lockstep.hpp"
 #include "crosspad-gui/twin/app_feed.h"
 
@@ -299,7 +294,7 @@ public:
         const PcHostStats h = pc_host_stats();
         return {(size_t)h.ramFree, (size_t)h.ramTotal, ui.free_size, ui.total_size};
 #else
-        return {xPortGetFreeHeapSize(), configTOTAL_HEAP_SIZE, ui.free_size, ui.total_size};
+        return {ui.free_size, ui.total_size, ui.free_size, ui.total_size};
 #endif
     }
 
@@ -405,13 +400,7 @@ public:
     void sendPowerOff() override {
         if (crosspad_gui::app_feed::following()) return;   // the CrossPad went off, not its view
         printf("[PC] Power off requested (exiting)\n");
-        fflush(stdout);
-        // What the OS does not clean up -- the desktop's default sink, the
-        // pactl null-sinks -- before going, as the window's close does.
-        crosspad_app_shutdown();
-        // _exit() skips CRT cleanup (atexit, thread join, static destructors)
-        // which avoids abort() when detached std::threads are still running.
-        _exit(0);
+        crosspad_app_quit();
     }
 
 private:
@@ -451,7 +440,7 @@ private:
 
 static PcClock          s_clock;
 static PcLedStrip       s_ledStrip;
-static FreeRtosEventBus s_eventBus;
+static PcEventBus       s_eventBus;
 static PcKeyValueStore  s_kvStore;
 static PcGuiPlatform    s_guiPlatform;
 

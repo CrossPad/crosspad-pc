@@ -16,8 +16,7 @@
 #include "crosspad/platform/PlatformCapabilities.hpp"
 #include "crosspad/platform/PlatformServices.hpp"
 
-#include "FreeRTOS.h"
-#include "task.h"
+#include "freertos/task.h"
 
 #include <atomic>
 #include <vector>
