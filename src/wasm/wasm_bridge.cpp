@@ -737,7 +737,6 @@ void process_pending() {
     }
 }
 void set_kit_loader(void (*)(int), bool (*)()) {}
-void set_audio_device_ctl(const AudioDeviceCtl&) {}
 } // namespace remote
 
 

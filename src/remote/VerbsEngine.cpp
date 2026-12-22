@@ -24,6 +24,7 @@
 
 #ifdef USE_AUDIO
 #include "audio/AudioDevices.hpp"
+#include "audio/AudioEngine.hpp"
 #include "audio/sampler/PcPitchedPort.hpp"
 #include "audio/sampler/PcSamplerEngine.hpp"
 #include "sequencer/PcSequencer.hpp"
@@ -341,6 +342,20 @@ static void stats(const Args&, Reply& r) {
     r["settings"]["audio_engine"]     = settings.AudioEngineEnabled;
     r["settings"]["kit"]              = settings.Kit;
     r["settings"]["perf_stats_flags"] = settings.perfStatsFlags;
+
+#ifdef USE_AUDIO
+    // What a block takes to render, and what the way to each output adds
+    // before the driver or the sound server has it.
+    const auto& module = audio_engine::module();
+    const uint32_t passes = module.diagCycles_.load();
+    r["audio"]["rate"]       = module.getConfig().sampleRate;
+    r["audio"]["frames"]     = module.getConfig().frameCount;
+    r["audio"]["render_us"]  = passes ? module.diagProcessUsSum_.load() / passes : 0;
+    r["audio"]["missed"]     = module.missedBlocks();
+    for (int slot = 0; slot < audio_devices::kSlots; ++slot)
+        r["audio"]["out_ms"][slot] = audio_devices::output(slot).isOpen()
+                                         ? audio_devices::output(slot).getBridgeLatencyMs() : 0.0f;
+#endif
 }
 
 static void citest_run(const Args&, Reply&) {
