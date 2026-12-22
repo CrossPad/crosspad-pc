@@ -159,10 +159,17 @@ static float window_zoom(SDL_Window * win, int32_t w, int32_t h)
   return zoom < 0.5f ? 0.5f : zoom;
 }
 
+/* In the screen's free area: SDL's "centred" counts the taskbar's strip too,
+ * and a window that fills the rest would reach under it. */
 static void center(SDL_Window * win)
 {
-  const int display = SDL_GetWindowDisplayIndex(win);
-  SDL_SetWindowPosition(win, SDL_WINDOWPOS_CENTERED_DISPLAY(display), SDL_WINDOWPOS_CENTERED_DISPLAY(display));
+  SDL_Rect room;
+  if (SDL_GetDisplayUsableBounds(SDL_GetWindowDisplayIndex(win), &room) != 0) return;
+  int w = 0, h = 0, top = 0;
+  SDL_GetWindowSize(win, &w, &h);
+  SDL_GetWindowBordersSize(win, &top, NULL, NULL, NULL);
+  const int y = room.y + top + (room.h - top - h) / 2;
+  SDL_SetWindowPosition(win, room.x + (room.w - w) / 2, y > room.y + top ? y : room.y + top);
 }
 
 void sdl_hal_fit_window(lv_display_t * disp)
