@@ -36,7 +36,7 @@ The keyboard maps to the 4x4 pad grid:
 ## Encoder
 
 - Mouse wheel: rotate encoder knob
-- Middle click: encoder button press
+- Middle click: encoder button press; hold it for what a finger holds (a kit's details), and to let go of a list
 
 ## Audio & MIDI
 

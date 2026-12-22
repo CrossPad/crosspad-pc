@@ -308,10 +308,8 @@ lv_display_t * sdl_hal_init(int32_t w, int32_t h)
   lv_indev_set_display(mouse, disp);
   lv_display_set_default(disp);
   /* The rotary encoder. Left without a group on purpose: crosspad-gui hands it
-   * one per screen (launcher, settings, the quick-settings drawer), the same
-   * way indev_encoderTop is wired on the board. */
-  s_encoder = lv_sdl_mousewheel_create();
-  lv_indev_set_display(s_encoder, disp);
+   * one per screen and window (components/nav_group.h). */
+  s_encoder = sdl_encoder_create(disp);
 
   lv_indev_t * kb = lv_sdl_keyboard_create();
   lv_indev_set_display(kb, disp);
