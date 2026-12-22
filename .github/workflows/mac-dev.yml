@@ -27,7 +27,16 @@ jobs:
       - name: Build
         run: cmake --build build -- -k 0
       - name: Test
-        run: ctest --test-dir build --output-on-failure -LE gui -j4
+        run: ctest --test-dir build --output-on-failure -LE gui -j4 --timeout 60
+      - name: The test that hung once, 20 times, sampled if it hangs
+        if: success() || failure()
+        run: |
+          exe=$(find build bin -name crosspad_tests -type f | head -1)
+          for i in $(seq 20); do
+            "$exe" "PadManager: init via crosspad_platform_init" > t.log 2>&1 & p=$!
+            for s in $(seq 100); do kill -0 $p 2>/dev/null || break; sleep 0.1; done
+            if kill -0 $p 2>/dev/null; then echo "hung on run $i"; sample $p 3; cat t.log; kill -9 $p; break; fi
+          done
       - name: Run headless
         if: success() || failure()
         run: python3 .github/workflows/mac_probe.py dummy
