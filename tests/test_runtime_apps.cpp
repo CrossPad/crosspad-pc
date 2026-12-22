@@ -9,6 +9,7 @@
 #include "runtime/AppLink.hpp"
 #include "runtime/AppPackage.hpp"
 
+#include <csignal>
 #include <fstream>
 #include <thread>
 
@@ -27,6 +28,18 @@ static fs::path workDir()
 }
 
 std::string pc_platform_resolve_profile_dir() { return (workDir() / "profile").string(); }
+
+/// The scheduler's tick, 1000 signals a second, does not break off a copy: as
+/// in the simulator (freertos_main.cpp), and not in this program otherwise.
+static void restartAfterTicks()
+{
+#ifndef _WIN32
+    struct sigaction tick = {};
+    sigaction(SIGALRM, nullptr, &tick);
+    tick.sa_flags |= SA_RESTART;
+    sigaction(SIGALRM, &tick, nullptr);
+#endif
+}
 
 static fs::path makeApp(const std::string& folder, const std::string& manifest)
 {
@@ -60,9 +73,12 @@ TEST_CASE("runtime apps: a manifest is checked", "[runtime]")
 
 TEST_CASE("runtime apps: installed whole, replaced, removed", "[runtime]")
 {
+    restartAfterTicks();
     std::string error;
     const fs::path app = makeApp("app", R"({"id":"the-app","name":"A","entry":"main.py"})");
-    REQUIRE(installPackage(app, error) == "the-app");
+    const std::string id = installPackage(app, error);
+    INFO(error);
+    REQUIRE(id == "the-app");
     CHECK(fs::exists(appsDir() / "the-app" / "sub" / "more.txt"));
 
     fs::remove(app / "sub" / "more.txt");
