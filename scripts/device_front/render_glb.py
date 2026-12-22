@@ -80,7 +80,7 @@ for o in objs:
         override(o, button)
     # The knob turns and the card comes and goes: the simulator draws both. The
     # model's screws have round heads; the device's are flat, flush with the
-    # boards, so compose.py paints those in front and the side ones do not show.
+    # boards, and those in the walls very thin: compose.py paints them all.
     o.hide_render = p in ('encoder_knob', 'microsd_card') or 'screw' in p
 
 ppmm = g.PPMM

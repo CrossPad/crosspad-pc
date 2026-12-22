@@ -129,6 +129,36 @@ def sunk_screw(cx, cy, turn):
     put((3, 1, 6), shade.filter(ImageFilter.GaussianBlur(2.2 * SS)))
 
 
+# The walls' screws, seen from the side: heads hardly thicker than a sheet.
+def wall_screw(cx, cy, dx, dy):
+    """At the wall's edge point (cx, cy), standing out towards (dx, dy)."""
+    half, out, size = 13, 2.6, 40
+    x0, y0 = math.floor(cx) - size // 2, math.floor(cy) - size // 2
+    img = Image.new('RGBA', (size * SS, size * SS), (0, 0, 0, 0))
+    px = img.load()
+    for j in range(size * SS):
+        for i in range(size * SS):
+            x, y = x0 + (i + .5) / SS - cx, y0 + (j + .5) / SS - cy
+            o, a = x * dx + y * dy, x * dy - y * dx          # out of the wall, along it
+            if not 0 <= o <= out or abs(a) > half - max(0.0, o - out + 1.0) * 1.2:
+                continue
+            t = a / half
+            k = 0.45 + 0.55 * math.sqrt(1 - t * t)           # a disc seen edge on
+            c = 74 if o > out - 0.9 else 50                  # the rim's glint
+            px[i, j] = (round(c * k), round(c * k), round((c + 7) * k), 255)
+    pic = shrink(img, (size, size))
+    front.paste(pic, (x0, y0), pic)
+
+
+body_l, body_t = g.win_x(-g.BODY_W_MM / 2), g.win_y(g.BODY_H_MM / 2)
+body_r, body_b = g.win_x(g.BODY_W_MM / 2), g.win_y(-g.BODY_H_MM / 2)
+for s in (-1, 1):
+    x, y = g.WALL_SCREW_X_MM * s, g.WALL_SCREW_Y_MM * s
+    wall_screw(g.win_x(x), body_t, 0, -1)
+    wall_screw(g.win_x(x), body_b, 0, 1)
+    wall_screw(body_l, g.win_y(y), -1, 0)
+    wall_screw(body_r, g.win_y(y), 1, 0)
+
 for x, y, turn in g.SCREWS:
     screw(g.win_x(x), g.win_y(y), turn, 1.0)
 for x, y, turn in g.PAD_SCREWS:
@@ -281,7 +311,6 @@ def outline(length, parts):
     return ImageChops.subtract(flat, flat.filter(ImageFilter.MinFilter(2 * SS + 1)))
 
 
-body_l, body_t = g.win_x(-g.BODY_W_MM / 2), g.win_y(g.BODY_H_MM / 2)
 TOP, SIDE = whole(body_t), whole(body_l)
 for name, parts, colour, half, lean, curve in (
         ('in1', JACK35, BLACK, 7.5, -13, -2), ('in2', JACK35, BLACK, 7.5, 7, 2),
