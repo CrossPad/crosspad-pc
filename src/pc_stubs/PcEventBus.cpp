@@ -5,6 +5,8 @@
 
 #include "pc_stubs/PcEventBus.hpp"
 
+#include "crosspad/audio/NoteTime.hpp"
+
 #include <cstdio>
 #include <cstring>
 
@@ -42,7 +44,7 @@ bool PcEventBus::post(EventType type, const Data& data)
 {
     static_assert(sizeof(Data) <= sizeof(Envelope::data), "an event larger than the queue's items");
     if (!queue_) return false;
-    Envelope env = {type, {}};
+    Envelope env = {type, NoteTime::frame(), {}};
     std::memcpy(env.data, &data, sizeof(data));
     if (xQueueSend(queue_, &env, pdMS_TO_TICKS(kPostWaitMs)) == pdPASS) return true;
     printf("[EventBus] Queue full, dropped %s event\n", getEventName(type));
@@ -52,7 +54,10 @@ bool PcEventBus::post(EventType type, const Data& data)
 void PcEventBus::dispatchLoop()
 {
     Envelope env;
-    while (xQueueReceive(queue_, &env, portMAX_DELAY) == pdPASS) subs_.dispatch(env.type, env.data);
+    while (xQueueReceive(queue_, &env, portMAX_DELAY) == pdPASS) {
+        const NoteTime::At at(env.at);
+        subs_.dispatch(env.type, env.data);
+    }
 }
 
 bool PcEventBus::postNoteOn(uint8_t channel, uint8_t note, uint8_t velocity, EventSource source)

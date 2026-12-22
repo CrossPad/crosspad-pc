@@ -18,12 +18,10 @@ void MlPianoSynth::init()
     printf("[MlPianoSynth] Initializing FM synth (sr=%u, ch=%u)\n", sampleRate_, midiChannel_);
     FmSynth_Init(static_cast<float>(sampleRate_));
 
-    // AudioEngineSettings allows frameCount up to 512; PcAudioModule floors at 128.
+    // AudioEngineSettings allows frameCount up to 512.
     // Pre-size for 2048 so process() never allocates on the audio thread even if
     // limits grow.
     monoBuf_.assign(2048, 0.0f);
-    queue_.reserve(kQueueSize);
-    batch_.reserve(kQueueSize);
 
     initialized_ = true;
 }
@@ -33,69 +31,68 @@ void MlPianoSynth::cleanup()
     initialized_ = false;
 }
 
-void MlPianoSynth::push(const Cmd& cmd)
+void MlPianoSynth::push(Op op, uint8_t channel, uint8_t note, float value)
 {
     if (!initialized_) return;
-    std::lock_guard<std::mutex> lock(queueMutex_);
-    // Full only if nothing renders; the newest matter (a later note-off).
-    if (queue_.size() >= kQueueSize) queue_.erase(queue_.begin());
-    queue_.push_back(cmd);
+    crosspad::NoteEvent e;
+    e.at = crosspad::NoteTime::frame();
+    e.op = static_cast<uint8_t>(op);
+    e.key = channel;
+    e.note = note;
+    e.value = value;
+    queue_.push(e, note);
 }
 
-void MlPianoSynth::apply(const Cmd& cmd)
+static void apply(MlPianoSynth::Op op, uint8_t channel, uint8_t note, float value)
 {
-    switch (cmd.op) {
-    case Op::NoteOn:   FmSynth_NoteOn(cmd.channel, cmd.note, cmd.value); break;
-    case Op::NoteOff:  FmSynth_NoteOff(cmd.channel, cmd.note); break;
-    case Op::Bend:     FmSynth_PitchBend(cmd.channel, cmd.value); break;
-    case Op::Attack:   FmSynth_Attack(0, cmd.value); break;
-    case Op::Decay:    FmSynth_Decay1(0, cmd.value); break;
-    case Op::Sustain:  FmSynth_DecayL(0, cmd.value); break;
-    case Op::Release:  FmSynth_Release(0, cmd.value); break;
-    case Op::Feedback: FmSynth_Feedback(0, cmd.value); break;
+    using Op = MlPianoSynth::Op;
+    switch (op) {
+    case Op::NoteOn:   FmSynth_NoteOn(channel, note, value); break;
+    case Op::NoteOff:  FmSynth_NoteOff(channel, note); break;
+    case Op::Bend:     FmSynth_PitchBend(channel, value); break;
+    case Op::Attack:   FmSynth_Attack(0, value); break;
+    case Op::Decay:    FmSynth_Decay1(0, value); break;
+    case Op::Sustain:  FmSynth_DecayL(0, value); break;
+    case Op::Release:  FmSynth_Release(0, value); break;
+    case Op::Feedback: FmSynth_Feedback(0, value); break;
     }
 }
 
 void MlPianoSynth::render(uint32_t frames)
 {
-    // try_lock: a player holding the queue only delays its note by a block.
-    if (queueMutex_.try_lock()) {
-        batch_.swap(queue_);
-        queueMutex_.unlock();
-    }
-    for (const Cmd& cmd : batch_) apply(cmd);
-    batch_.clear();
-    FmSynth_Process(nullptr, monoBuf_.data(), static_cast<int>(frames));
+    queue_.render(crosspad::RenderClock::main().blockAt(), frames,
+        [this](uint32_t from, uint32_t n) { FmSynth_Process(nullptr, monoBuf_.data() + from, static_cast<int>(n)); },
+        [](const crosspad::NoteEvent& e) { apply(static_cast<Op>(e.op), e.key, e.note, e.value); });
 }
 
 void MlPianoSynth::noteOn(uint8_t note, uint8_t velocity)
 {
-    push({Op::NoteOn, midiChannel_, note, velocity / 127.0f});
+    push(Op::NoteOn, midiChannel_, note, velocity / 127.0f);
 }
 
 void MlPianoSynth::noteOff(uint8_t note)
 {
-    push({Op::NoteOff, midiChannel_, note, 0.0f});
+    push(Op::NoteOff, midiChannel_, note, 0.0f);
 }
 
 void MlPianoSynth::setPitchBend(int16_t bend)
 {
-    push({Op::Bend, midiChannel_, 0, bend / 8192.0f});
+    push(Op::Bend, midiChannel_, 0, bend / 8192.0f);
 }
 
 void MlPianoSynth::setAttack(float value)
 {
-    push({Op::Attack, 0, 0, value});
+    push(Op::Attack, 0, 0, value);
 }
 
 void MlPianoSynth::setDecay(float value)
 {
-    push({Op::Decay, 0, 0, value});
+    push(Op::Decay, 0, 0, value);
 }
 
 void MlPianoSynth::setSustain(uint8_t value)
 {
-    push({Op::Sustain, 0, 0, value / 127.0f});
+    push(Op::Sustain, 0, 0, value / 127.0f);
 }
 
 uint8_t MlPianoSynth::getSustain()
@@ -105,12 +102,12 @@ uint8_t MlPianoSynth::getSustain()
 
 void MlPianoSynth::setRelease(float value)
 {
-    push({Op::Release, 0, 0, value});
+    push(Op::Release, 0, 0, value);
 }
 
 void MlPianoSynth::setFeedback(float value)
 {
-    push({Op::Feedback, 0, 0, value});
+    push(Op::Feedback, 0, 0, value);
 }
 
 void MlPianoSynth::setFilterCutoff(float) {}

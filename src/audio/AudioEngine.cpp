@@ -39,10 +39,6 @@ AudioMixerEngine& getMixerEngine() { return s_mixer; }
 
 namespace audio_engine {
 
-/// Blocks shorter than this and the outputs' rings are not kept fed: the
-/// render thread sleeps on the system's timer, not on a DMA as the board's.
-static constexpr uint32_t kMinFrames = 128;
-
 PcAudioModule& module() { return s_module; }
 
 static std::string mixerStatePath()
@@ -153,7 +149,7 @@ void start(uint32_t sampleRate, const crosspad_sampler::KitGateHost& kits)
     auto* settings = crosspad::CrosspadSettings::getInstance();
     crosspad::AudioModuleConfig cfg;
     cfg.sampleRate   = sampleRate;
-    cfg.frameCount   = std::max<uint32_t>(kMinFrames, settings ? settings->audioEngine.frameCount : 256);
+    cfg.frameCount   = settings ? settings->audioEngine.frameCount : 256;
     cfg.channelCount = 2;
     cfg.streamCount  = PcAudioModule::NUM_OUTPUTS;
 

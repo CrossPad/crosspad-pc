@@ -9,6 +9,8 @@ reads the server's clock:
   synth   a note to the synth from the control port: the way of the audio alone
   pad     a pad of a kit pressed: the way of a note from MIDI too
   tone    a sine held; breaks and silent samples in it
+  beat    a pattern plays between the metronome's clicks: the most that a hit
+          is off its place between two of them, in samples of 48000 a second
 
 --busy: meanwhile the UI's thread opens one screen after another, sharp ones.
 
@@ -17,8 +19,9 @@ plays, and what is heard a second later has to be whole; also with PulseAudio's
 interface alone (no PipeWire of the simulator's own).
 
 The ms are to the cycle in which the sink takes the sample; a sound card plays
-it a block or two later. On average half a block of the server's is the least
-there can be: the note waits for the next one.
+it a block or two later. A note waits as long as the unluckiest one has to, a
+block of the server's and what the engine's own do not fit into it, so that all
+wait the same: p95-p5 is what is left of the difference.
 
   python3 scripts/audio_latency.py                    # the usual cases
   python3 scripts/audio_latency.py --route default --frames 128 --quantum 64
@@ -102,11 +105,24 @@ def make_kit(card, rate):
                  for i in range(16)]}))
 
 
+def make_pattern(card):
+    """Pad 1 on every eighth the click leaves free, at 120 bpm."""
+    (card / "crosspad/sequences.json").write_text(json.dumps({
+        "version": 1, "ppq": 96, "bpm": 120, "active": 0,
+        "scenes": [{"bars": 1, "events": [[48 + 96 * i, 0, 127] for i in range(4)]}]}))
+
+
+def off_the_grid(at):
+    """Onsets ought to be a quarter of a second apart: the most two neighbours are off that."""
+    return max((abs(b - a - 12000) for a, b in zip(at, at[1:])), default="nothing heard")
+
+
 class Sim:
     def __init__(self, a, port, route, sink, rate, frames, work):
         self.port = port
         profile = Path(tempfile.mkdtemp(dir=work))
         make_kit(profile / "card", rate)
+        make_pattern(profile / "card")
         prefs = {"sdcard_path": str(profile / "card"), "pw_takeover_default": False}
         if route == "sink":
             prefs.update(audio_out1=sink, audio_out1_pa=sink)
@@ -244,6 +260,11 @@ def measure(a, route, rate, frames, quantum):
         pad = probe("notes", a.notes, '{"cmd":"pad_press","pad":0,"velocity":127}\t{"cmd":"pad_release","pad":0}')
         synth = probe("notes", a.notes, '{"cmd":"midi_note_on","note":60,"velocity":127}\t{"cmd":"midi_note_off","note":60}')
         time.sleep(1.5)
+        sim("seq", action="play")
+        time.sleep(1)
+        beat = probe("onsets", 4)["at"]
+        sim("seq", action="stop")
+        time.sleep(0.3)
         sim("pad_press", pad=1, velocity=127)
         time.sleep(0.5)
         tone = probe("tone", a.seconds, TONE_HZ)
@@ -253,7 +274,7 @@ def measure(a, route, rate, frames, quantum):
         if a.keep_log:
             with open(a.keep_log, "a") as f:
                 f.write(f"\n=== {route} {rate} {frames} {quantum}\n" + sim.log.read_text())
-    return dict(route=route, rate=rate, frames=frames, asked=quantum, synth=synth, pad=pad, tone=tone, stats=stats)
+    return dict(route=route, rate=rate, frames=frames, asked=quantum, synth=synth, pad=pad, tone=tone, beat=beat, stats=stats)
 
 
 def main():
@@ -290,16 +311,16 @@ def main():
                     bad += not ok
                     print(f"  {'ok  ' if ok else 'FAIL'} {what:18} {heard}")
         raise SystemExit(bad)
-    ms = lambda r: f"{r['median']:.1f} {r['p95']:.1f}" + (f" ({r['lost']} lost)" if r["lost"] else "")
-    print(f"{'route':8}{'engine':>12}{'server':>8}{'synth ms (median, p95)':>26}{'pad ms':>16}   tone")
+    ms = lambda r: f"{r['median']:.1f} {r['p95']:.1f} {r['p95'] - r['p5']:.2f}" + (f" ({r['lost']} lost)" if r["lost"] else "")
+    print(f"{'route':8}{'engine':>12}{'server':>8}{'synth ms (median, p95, p95-p5)':>34}{'pad ms':>20}{'beat':>6}   tone")
     rows = []
     with concurrent.futures.ThreadPoolExecutor(a.jobs) as pool:
         for r in pool.map(lambda case: in_sandbox(case, sys.argv[1:]),
                           itertools.product(a.route, a.rate, a.frames, a.quantum)):
             rows.append(r)
-            print(f"{r['route']:8}{str(r['frames']) + '/' + str(r['rate']):>12}{r['tone']['quantum']:>8}{ms(r['synth']):>26}"
-                  f"{ms(r['pad']):>16}   {r['tone']['breaks']} breaks, {r['tone']['silent']} silent, "
-                  f"peak {r['tone']['peak']}; missed {r['stats']['missed']}", flush=True)
+            print(f"{r['route']:8}{str(r['frames']) + '/' + str(r['rate']):>12}{r['tone']['quantum']:>8}{ms(r['synth']):>34}"
+                  f"{ms(r['pad']):>20}{off_the_grid(r['beat']):>6}   {r['tone']['breaks']} breaks ({r['tone']['skipped']} the server's), {r['tone']['silent']} silent, "
+                  f"peak {r['tone']['peak']}; missed {r['stats']['missed']}, late notes {r['stats'].get('late_notes', '?')}", flush=True)
     if a.json:
         Path(a.json).write_text(json.dumps(rows, indent=1))
 

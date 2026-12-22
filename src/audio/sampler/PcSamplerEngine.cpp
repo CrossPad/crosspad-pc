@@ -4,6 +4,7 @@
 #include "PcKitLoad.hpp"
 
 #include <crosspad/audio/IAudioNode.hpp>
+#include <crosspad/audio/NoteQueue.hpp>
 #include <crosspad/audio/ScopeTap.hpp>
 #include <crosspad/audio/WavLayout.hpp>
 #include <crosspad/kit/IKitManager.hpp>
@@ -127,9 +128,10 @@ private:
  * (one producer, the render; one consumer, the streaming thread) and are
  * handed on from there -- the board's render records, its pad_anim paints. */
 struct VoiceReport {
+    enum Kind : uint8_t { End, Start, Struck };
     uint8_t pad;
-    uint8_t layer;
-    bool    on;
+    uint8_t layer;   ///< Struck: the note's key
+    Kind    kind;
 };
 
 class VoiceReports {
@@ -185,7 +187,19 @@ public:
 
     void mix(float* out, uint32_t frames) override {
         const uint32_t t0 = now_us();
-        if (active.load(std::memory_order_acquire)) engine.mix(out, frames);
+        const bool sounds = active.load(std::memory_order_acquire);
+        notes.render(crosspad::RenderClock::main().blockAt(), frames,
+            [&](uint32_t from, uint32_t n) {
+                within.store(from, std::memory_order_relaxed);
+                if (sounds) engine.mix(out + static_cast<size_t>(from) * 2, n);
+                within.store(from + n, std::memory_order_relaxed);
+            },
+            [&](const crosspad::NoteEvent& e) {
+                if (!sounds) return;
+                play(e);
+                if (e.op != Off && e.op != Stop) reports.push({e.pad, e.key, VoiceReport::Struck});
+            });
+        within.store(0, std::memory_order_relaxed);
         if (engine.previewState() != 0) engine.mixPreview(out, frames);
         const uint32_t dt = now_us() - t0;
 
@@ -216,7 +230,35 @@ public:
         if (n) scope.write(mono, n);
     }
 
+    enum Op : uint8_t { On, Fire, Off, Stop };
+
+    /// The note at its frame; at once when the queue is full.
+    void give(Op op, uint8_t pad, uint8_t velocity, int8_t transpose, uint8_t key, uint8_t touch = 0) {
+        if (!active.load(std::memory_order_acquire)) return;
+        crosspad::NoteEvent e;
+        e.at = crosspad::NoteTime::frame();
+        e.op = op;
+        e.note = touch;
+        e.velocity = velocity;
+        e.pad = pad;
+        e.key = key;
+        e.transpose = transpose;
+        if (!notes.push(e, pad)) play(e);
+    }
+
+    void play(const crosspad::NoteEvent& e) {
+        switch (e.op) {
+        case Fire: if (engine.fire(e.note, e.pad, e.velocity, e.transpose, e.key)) break; [[fallthrough]];
+        case On:   engine.noteOn(e.pad, e.velocity, e.transpose, e.key); break;
+        case Off:  engine.noteOff(e.pad, e.key); break;
+        case Stop: engine.stopPad(e.pad); break;
+        }
+    }
+
     SamplerEngine engine;
+    crosspad::NoteQueue notes;
+    VoiceReports reports;
+    std::atomic<uint32_t> within{0};   ///< render: frames of this block the engine has mixed
     crosspad::ScopeTap scope;
     std::atomic<bool> active{false};
     std::atomic<uint32_t> rate{0};
@@ -237,7 +279,6 @@ struct State {
     SampleStore       store;
     SamplerKit        kit;
     SamplerEngine::Params params;
-    VoiceReports      reports;
 
     /* Every loader-side change to the store, the pool and the kit: the kit
      * loader's worker, the pad editor, a release. Recursive: a swap that
@@ -467,16 +508,20 @@ KitInfo* current_sampler_kit() {
 
 // ── Callbacks and the streaming thread ──────────────────────────────────
 
-void on_voice_start(uint8_t pad, uint8_t layer, void*) { st().reports.push({pad, layer, true}); }
-void on_voice_end(uint8_t pad, uint8_t layer, void*)   { st().reports.push({pad, layer, false}); }
+void on_voice_start(uint8_t pad, uint8_t layer, void*) { st().node.reports.push({pad, layer, VoiceReport::Start}); }
+void on_voice_end(uint8_t pad, uint8_t layer, void*)   { st().node.reports.push({pad, layer, VoiceReport::End}); }
 
 /* A Loop pad launches on the metronome's bar line: the sequencer's clock in
  * samples, a mixer channel added after this one, so in the render it still
- * stands where the block this engine mixes starts. */
+ * stands where the block this engine mixes starts; the engine asks at every
+ * note in it. */
 bool bar_clock(void*, uint32_t& framesToBar) {
     const crosspad::MetronomeNode& m = getMetronome();
     if (!m.running()) return false;
+    const uint32_t within = st().node.within.load(std::memory_order_relaxed);
     framesToBar = m.framesToBar();
+    if (framesToBar < within) framesToBar += m.barSamples();
+    framesToBar -= within;
     return true;
 }
 
@@ -494,9 +539,10 @@ void io_loop(void*) {
         if (s.node.active.load(std::memory_order_acquire) || s.node.engine.previewBusy()) {
             s.node.engine.serviceIo();
         }
-        s.reports.drain([](const VoiceReport& r) {
+        s.node.reports.drain([](const VoiceReport& r) {
+            if (r.kind == VoiceReport::Struck) return loop_led(r.pad, r.layer);
             crosspad::getPadLedController().notifyNoteDimmed(r.pad, false);
-            if (r.on) crosspad_sampler::sampler_on_engine_note_on(r.pad, r.layer);
+            if (r.kind == VoiceReport::Start) crosspad_sampler::sampler_on_engine_note_on(r.pad, r.layer);
             else      crosspad_sampler::sampler_on_engine_note_off(r.pad, r.layer);
         });
         const uint32_t period = s.node.engine.voicesActive() || s.node.engine.previewBusy() ? kIoPeriodMs : kIoRestPeriodMs;
@@ -609,14 +655,11 @@ bool native_sampler_pad_ready(uint8_t pad) {
 }
 
 void native_sampler_note_on(uint8_t pad, uint8_t velocity, int8_t transpose, uint8_t key) {
-    if (!native_sampler_active()) return;
-    st().node.engine.noteOn(pad, velocity, transpose, key);
-    if (pad < SamplerKit::kPads) loop_led(pad, key);
+    if (pad < SamplerKit::kPads) st().node.give(NativeSamplerNode::On, pad, velocity, transpose, key);
 }
 
 void native_sampler_note_off(uint8_t pad, uint8_t key) {
-    if (!native_sampler_active()) return;
-    st().node.engine.noteOff(pad, key);
+    st().node.give(NativeSamplerNode::Off, pad, 0, 0, key);
 }
 
 bool native_sampler_arm(uint8_t touch, uint8_t pad, int8_t transpose, uint8_t key) {
@@ -625,10 +668,7 @@ bool native_sampler_arm(uint8_t touch, uint8_t pad, int8_t transpose, uint8_t ke
 }
 
 void native_sampler_play(uint8_t touch, uint8_t pad, uint8_t velocity, int8_t transpose, uint8_t key) {
-    if (!native_sampler_active()) return;
-    SamplerEngine& e = st().node.engine;
-    if (!e.fire(touch, pad, velocity, transpose, key)) e.noteOn(pad, velocity, transpose, key);
-    if (pad < SamplerKit::kPads) loop_led(pad, key);
+    if (pad < SamplerKit::kPads) st().node.give(NativeSamplerNode::Fire, pad, velocity, transpose, key, touch);
 }
 
 void native_sampler_disarm(uint8_t touch) {
@@ -662,8 +702,7 @@ bool native_sampler_set_pad_pitch(uint8_t pad, int semitones) {
 }
 
 void native_sampler_stop_pad(uint8_t pad) {
-    if (!native_sampler_active() || pad >= SamplerKit::kPads) return;
-    st().node.engine.stopPad(pad);
+    if (pad < SamplerKit::kPads) st().node.give(NativeSamplerNode::Stop, pad, 0, 0, 0);
 }
 
 bool native_sampler_sync_pad_mode(uint8_t pad) {

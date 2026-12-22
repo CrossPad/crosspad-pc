@@ -27,21 +27,22 @@ Sizes: S up to a day, M a few days, L weeks.
 |---|---|---|
 | The end | The process ends without destructors: engines, LVGL and the threads that wait for a device or the network are the system's to clear. Tasks are joined (`vTaskEndScheduler()`) | plugin |
 | One of everything | `getPlatformServices()`, `getPadManager()`, `CrosspadSettings`, `getMixerEngine()`, `getSequencer()`, the file statics of `src/audio/sampler`, `src/song`, `src/sampletools`, the C globals of `lib/ml_synth`, LVGL | a second instance in one host |
-| Block size | Fixed at the start (`AudioModuleConfig::frameCount`), at least 128 | plugin, latency |
+| Block size | Fixed at the start (`AudioModuleConfig::frameCount`) | plugin, latency |
 | Sample rate | Fixed at the start; a change restarts the program | plugin |
-| Notes | MIDI goes to the PadManager on its own thread: in the next block, not at its sample | both |
 | Files | Songs and kits live on a card folder, one per profile | both |
 
 ## Steps
 
 1. **The device pulls the engine: done.** An output's callback renders the
    blocks it lacks (`PcAudioModule::renderFor()`): 33-39 ms from a note to the
-   sound server became 2-6 (`scripts/audio_latency.py`). A plugin wants
+   sound server became 6-8 (`scripts/audio_latency.py`). A plugin wants
    `process(frames)` below the prepared block too: the mixer's limiter counts
    on whole ones.
-2. **Notes to the engine at their sample (M).** A lock-free queue of note events
-   with a frame offset, read by `process()`; the PadManager hears of them
-   afterwards, for the lights and the screen.
+2. **Notes to the engine at their sample: done.** Each engine takes its notes
+   from a lock-free queue and begins them at their frame (crosspad-core's
+   `NoteQueue`); notes from outside differ by less than 0.2 ms in their delay
+   (5 ms before), a pattern is on the click to the sample. A plugin gives a
+   host's note its frame with `NoteTime::At`, `RenderClock` left out.
 3. **An end that leaves nothing (S-M).** The tasks end already, on threads that
    are the process's own (`src/compat/freertos`). Left: the threads opened
    beside them, and the statics in an order that can be destroyed.
@@ -58,7 +59,7 @@ Sizes: S up to a day, M a few days, L weeks.
    handle, LVGL with a global per thread (`LV_ENABLE_GLOBAL_CUSTOM`).
 7. **VST3 and AU (S)** through clap-wrapper, signed and tested per host.
 
-The mini DAW needs 1 and 2, then: projects as folders anywhere, opened by a
+The mini DAW needed 1 and 2, now: projects as folders anywhere, opened by a
 double click (M); a mouse-and-keyboard layout of Arrange and the Mixer beside
 the pads (L); recording and playing more than two stereo pairs at once (M);
 plugins as inserts, [audio-plugins.md](audio-plugins.md) tier 4 (L). It does not

@@ -13,6 +13,7 @@
 #include "pc_stubs/pc_platform.h"
 
 #include "crosspad-gui/platform/IGuiPlatform.h"
+#include "crosspad/audio/NoteQueue.hpp"
 #include "crosspad/app/AppRegistry.hpp"
 #include "crosspad/kit/IKitManager.hpp"
 #include "crosspad/pad/PadLedController.hpp"
@@ -353,6 +354,7 @@ static void stats(const Args&, Reply& r) {
     r["audio"]["blocks"]     = passes;
     r["audio"]["render_us"]  = passes ? module.diagProcessUsSum_.load() / passes : 0;
     r["audio"]["missed"]     = module.missedBlocks();
+    r["audio"]["late_notes"] = crosspad::NoteQueue::late();
     for (int slot = 0; slot < audio_devices::kSlots; ++slot)
         r["audio"]["out_ms"][slot] = audio_devices::output(slot).isOpen()
                                          ? audio_devices::output(slot).getBridgeLatencyMs() : 0.0f;

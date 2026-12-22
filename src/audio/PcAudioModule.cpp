@@ -3,6 +3,7 @@
 #include "PcAudioModule.hpp"
 
 #include <crosspad/audio/AudioFormatConvert.hpp>
+#include <crosspad/audio/NoteTime.hpp>
 #include <crosspad-mixer/AudioMixerEngine.hpp>
 
 #if defined(__SSE__) || defined(_M_X64) || (defined(_M_IX86_FP) && _M_IX86_FP >= 1)
@@ -201,7 +202,7 @@ void PcAudioModule::start() {
     running_.store(true);
 #ifdef __EMSCRIPTEN__
     // The page pulls audio (src/wasm/web_io.cpp): process() runs per block it asks for.
-    wasm_audio_add_producer([](void* self) { static_cast<PcAudioModule*>(self)->process(); },
+    wasm_audio_add_producer([](void* self) { static_cast<PcAudioModule*>(self)->timedProcess(); },
                             this, config_.frameCount);
     return;
 #endif
@@ -236,6 +237,7 @@ static void flushDenormalsToZero() {
 void PcAudioModule::timedProcess() {
     const auto start = std::chrono::steady_clock::now();
     process();
+    crosspad::RenderClock::main().blockDone(config_.frameCount);
     const auto us = static_cast<uint32_t>(std::chrono::duration_cast<std::chrono::microseconds>(
         std::chrono::steady_clock::now() - start).count());
     diagCycles_.fetch_add(1, std::memory_order_relaxed);
@@ -260,11 +262,14 @@ bool PcAudioModule::renderFor(PcAudioOutput& out, uint32_t frames) {
 
     flushDenormalsToZero();
     std::lock_guard<std::mutex> alone(render_);
+    auto& clock = crosspad::RenderClock::main();
+    clock.passBegins(start, static_cast<double>(frames) * config_.sampleRate / out.getDeviceRate(), config_.sampleRate);
     // Counted down, not asked again: an output that is closing takes nothing.
     for (uint32_t lacks = out.lacking(frames); lacks > 0;) {
         timedProcess();
         lacks -= std::min(lacks, config_.frameCount);
     }
+    clock.passEnds();
     if (audioNowNs() - start > static_cast<int64_t>(frames) * 1000000000LL / out.getDeviceRate())
         late_.fetch_add(1, std::memory_order_relaxed);
     return true;
@@ -333,7 +338,10 @@ void PcAudioModule::audioThreadFunc() {
 
         {
             std::lock_guard<std::mutex> alone(render_);
+            auto& clock = crosspad::RenderClock::main();
+            clock.passBegins(audioNowNs(), config_.frameCount, config_.sampleRate);
             timedProcess();
+            clock.passEnds();
         }
 
         next += frameDuration;

@@ -611,7 +611,10 @@ int FmSynth_SoundingVoices()
 
 void FmSynth_Process(const float * /*in*/, float *out, int bufLen)
 {
-    milliCnt += (uint32_t)((bufLen * 1000) / sample_rate);
+    static float milliRest = 0.0f;   /* of the short buffers between two notes */
+    milliRest += (bufLen * 1000) / sample_rate;
+    milliCnt += (uint32_t)milliRest;
+    milliRest -= (uint32_t)milliRest;
 
     float pitchVar = pitchBendValue + FmSynth_GetModulationPitchMultiplier();
     pitchMultiplier = std::pow(2.0f, pitchVar / 12.0f);

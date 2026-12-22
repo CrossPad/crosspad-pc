@@ -172,7 +172,7 @@ The `CrossPad` target gets: `PLATFORM_PC=1`, `USE_LVGL=1`, `CP_LCD_HOR_RES=320`,
 
 ### Core / GUI version gate
 
-`src/crosspad_deps.hpp` declares the crosspad-core / crosspad-gui versions this simulator was written against (today core 2.63.0, gui 2.25.0; major mismatch is `#error`, minor/patch drift a `#warning`). Bump it together with the `lib/` submodules, after building and running against them. Keep the pins in step with what platform-idf's `main` uses.
+`src/crosspad_deps.hpp` declares the crosspad-core / crosspad-gui versions this simulator was written against (today core 2.64.0, gui 2.25.0; major mismatch is `#error`, minor/patch drift a `#warning`). Bump it together with the `lib/` submodules, after building and running against them. Keep the pins in step with what platform-idf's `main` uses.
 
 ## Architecture
 
@@ -335,7 +335,8 @@ MIDI SysEx → Stm32MessageHandler → PadManager LED updates
 ```
 
 A note from MIDI (and the control port's pad verbs) is played on the thread it
-arrives on, as on the board: it does not wait for a picture. So a pad logic's
+arrives on, as on the board: it does not wait for a picture. What it sounds
+through takes it at its own frame (§ Audio Pipeline). So a pad logic's
 callbacks run beside the LVGL thread; what they have for the screen goes through
 an atomic, a queue or `lv_async_call()`. CC and SysEx go to the LVGL thread.
 
@@ -359,13 +360,25 @@ App noteOn/noteOff → MlPianoSynth (ISynthEngine, registered via PlatformServic
   → VU meter timer: pcAudio.getOutputLevel() → crosspad_gui::vu_set_levels()
 ```
 
+A note begins at its own frame, not with the next block (crosspad-core's
+`audio/NoteTime.hpp`, `NoteQueue.hpp`). `RenderClock` lays the time of day on the
+render's frames, so notes from outside keep their distance to one another for a
+delay that is the same for all of them; the sequencer runs ahead of what is
+heard (`MetronomeNode::setLead()`) and names the frame of each hit, on the click
+to the sample. An event keeps the frame of the note that posted it
+(`PcEventBus`). An engine that plays notes has a `NoteQueue` and mixes through
+its `render()`; a thread that plays a note it was given earlier holds a
+`NoteTime::At`. Notes that came too late are counted in `stats`
+(`late_notes`): 0 unless a render stalled.
+
 The device pulls: the first output that is playing has the engine render, on its
 own thread, what it is asked for (`PcAudioModule::renderFor()`), so nothing
 waits in a ring on the way. Another output at the same time takes its sound
 from a ring (`AsyncResampler::read()`), and with none open a thread renders at
 the clock's pace. After a change to any of it run `scripts/audio_latency.py`
 (Linux with PipeWire, half a minute, silent: a sandbox with a sound server of
-its own): the ms from a note to the server and the breaks in a held tone;
+its own): the ms from a note to the server, how much they differ, the breaks in a held
+tone and how far a pattern is off the click;
 `--busy` opens screen after screen meanwhile, `--changes` takes the outputs away
 and gives them back.
 

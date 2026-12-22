@@ -6,6 +6,7 @@
 #include "PcSequencer.hpp"
 
 #include "crosspad-mixer/AudioMixerEngine.hpp"
+#include "crosspad/audio/NoteTime.hpp"
 #include "crosspad/pad/PadManager.hpp"
 #include "crosspad/platform/PlatformServices.hpp"
 #include "crosspad/sequencer/MetronomeNode.hpp"
@@ -28,8 +29,9 @@ crosspad::MetronomeNode s_metronome;
 crosspad::PatternSequencer s_sequencer;
 crosspad::SequencerController s_controller;
 
-/// While a pattern or a count-in runs the poll is the jitter a fired hit
-/// inherits; idle it only decides how soon a transport start is noticed.
+/// While a pattern or a count-in runs, well inside the metronome's lead, so
+/// each hit is named before its frame is rendered; idle it only decides how
+/// soon a transport start is noticed.
 constexpr uint32_t kPollLiveMs = 2;
 constexpr uint32_t kPollIdleMs = 20;
 constexpr uint32_t kStoreSweepMs = 500;
@@ -37,6 +39,7 @@ constexpr uint32_t kStoreSweepMs = 500;
 void poll_task(void*)
 {
     for (;;) {
+        s_metronome.setLead(crosspad::RenderClock::main().leadFrames());
         s_sequencer.poll();
         const auto st = s_sequencer.state();
         const bool live = st == crosspad::SequencerState::Running ||

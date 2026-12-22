@@ -7,6 +7,7 @@
  *   audio_probe PORT, then a line at a time, answered by a line of JSON:
  *     notes N <note-on json> <TAB> <note-off json>
  *     tone SECONDS HZ
+ *     onsets SECONDS
  *
  * It is a sink itself, "latency_probe": no cable or second sound card is
  * needed, and what it takes it takes in the server's cycle that brought it (a
@@ -17,7 +18,9 @@
  * notes: sends the command to the simulator's control port at random moments
  *        and gives the ms from there to the first sample that is not silence.
  * tone:  a steady sine is playing; counts the places where it is broken and
- *        the silent samples.
+ *        the silent samples, and how often the server left a cycle out: that
+ *        breaks the sine too, and is not the program's.
+ * onsets: the samples at which something begins after 50 ms of silence.
  */
 
 #include <pipewire/pipewire.h>
@@ -45,6 +48,7 @@ namespace {
 
 struct Chunk {
     int64_t at;                 ///< ns, of its first sample
+    uint64_t position;          ///< the server's count of samples there, the ones of cycles it skipped too
     std::vector<float> left;
 };
 
@@ -85,7 +89,7 @@ void onProcess(void* self)
     const uint32_t n = d.chunk->size / (2 * sizeof(float));
     const auto* in = reinterpret_cast<const float*>(static_cast<const uint8_t*>(d.data) + d.chunk->offset);
     if (p.position && n) {
-        Chunk c{(int64_t)p.position->clock.nsec, std::vector<float>(n)};
+        Chunk c{(int64_t)p.position->clock.nsec, p.position->clock.position, std::vector<float>(n)};
         for (uint32_t i = 0; i < n; ++i) c.left[i] = in[2 * i];
         p.rate = p.position->clock.rate.denom;
         p.quantum = (uint32_t)p.position->clock.duration;
@@ -150,8 +154,8 @@ void report(const char* what, std::vector<double> ms, int lost)
 {
     std::sort(ms.begin(), ms.end());
     const auto at = [&](double q) { return ms.empty() ? 0.0 : ms[(size_t)(q * (ms.size() - 1) + 0.5)]; };
-    printf("{\"what\":\"%s\",\"n\":%zu,\"lost\":%d,\"min\":%.2f,\"median\":%.2f,\"p95\":%.2f,\"max\":%.2f",
-           what, ms.size(), lost, at(0), at(.5), at(.95), at(1));
+    printf("{\"what\":\"%s\",\"n\":%zu,\"lost\":%d,\"min\":%.2f,\"p5\":%.2f,\"median\":%.2f,\"p95\":%.2f,\"max\":%.2f",
+           what, ms.size(), lost, at(0), at(.05), at(.5), at(.95), at(1));
 }
 
 } // namespace
@@ -202,6 +206,21 @@ int main(int argc, char** argv)
                 sim.send(off);
             }
             report("notes", ms, lost);
+        } else if (mode == "onsets") {
+            std::this_thread::sleep_for(std::chrono::duration<double>(amount));
+            uint64_t quiet = 0;
+            printf("{\"what\":\"onsets\",\"at\":[");
+            const char* comma = "";
+            for (const Chunk& c : p.take()) {
+                uint64_t n = c.position;
+                for (const float x : c.left) {
+                    const bool on = std::fabs(x) > 0.02f;   // more than a resampler rings before an edge
+                    if (on && quiet > p.rate / 20) { printf("%s%llu", comma, (unsigned long long)n); comma = ","; }
+                    quiet = on ? 0 : quiet + 1;
+                    ++n;
+                }
+            }
+            printf("]");
         } else {
             std::this_thread::sleep_for(std::chrono::duration<double>(amount));
             double hz = 0;
@@ -209,8 +228,10 @@ int main(int argc, char** argv)
             // A sine follows from its last two samples; where it does not, it is broken.
             const double k = 2 * std::cos(2 * M_PI * hz / std::max(1u, p.rate.load()));
             double a = 0, b = 0, peak = 0;
-            uint64_t n = 0, silent = 0, run = 0, breaks = 0, last = 0;
-            for (const Chunk& c : p.take())
+            uint64_t n = 0, silent = 0, run = 0, breaks = 0, last = 0, skipped = 0, next = 0;
+            for (const Chunk& c : p.take()) {
+                if (next && c.position != next) ++skipped;
+                next = c.position + c.left.size();
                 for (const float x : c.left) {
                     peak = std::max(peak, (double)std::fabs(x));
                     run = x == 0 ? run + 1 : 0;       // one alone is the sine at zero
@@ -218,8 +239,9 @@ int main(int argc, char** argv)
                     if (n > 2 && std::fabs(x - (k * b - a)) > 0.02 * peak && n - last > 200) { ++breaks; last = n; }
                     a = b; b = x; ++n;
                 }
-            printf("{\"what\":\"tone\",\"samples\":%llu,\"silent\":%llu,\"breaks\":%llu,\"peak\":%.3f",
-                   (unsigned long long)n, (unsigned long long)silent, (unsigned long long)breaks, peak);
+            }
+            printf("{\"what\":\"tone\",\"samples\":%llu,\"silent\":%llu,\"breaks\":%llu,\"skipped\":%llu,\"peak\":%.3f",
+                   (unsigned long long)n, (unsigned long long)silent, (unsigned long long)breaks, (unsigned long long)skipped, peak);
         }
         printf(",\"rate\":%u,\"quantum\":%u}\n", p.rate.load(), p.quantum.load());
         fflush(stdout);

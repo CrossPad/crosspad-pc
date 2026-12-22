@@ -41,6 +41,7 @@ public:
 private:
     struct Envelope {
         EventType type;
+        uint32_t at;   ///< the frame a note made by the poster sounds at (NoteTime): the way here takes nothing from it
         alignas(8) uint8_t data[48];
     };
 

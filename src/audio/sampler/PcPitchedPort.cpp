@@ -24,6 +24,7 @@ namespace crosspad_pc {
 namespace {
 
 crosspad::PitchedInstrument s_instrument;
+crosspad::NoteQueue s_notes;
 std::atomic<crosspad::SampleBank*> s_bank{nullptr};
 crosspad::PitchedLoadReport s_report;
 uint32_t                    s_engineRate = 44100;
@@ -108,6 +109,7 @@ void install(crosspad::SampleBank* bank, const crosspad::KitInfo* kit) {
 
 crosspad::IAudioNode* pitched_port_init(uint32_t engineRate) {
     if (engineRate) s_engineRate = engineRate;
+    s_instrument.setNoteQueue(&s_notes);
     crosspad::getPlatformServices().setPitchedInstrument(&s_instrument);
     return &s_instrument;
 }

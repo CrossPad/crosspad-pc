@@ -33,10 +33,13 @@ streams come for free (PipeWire adds them automatically for any `Audio/Sink`
 node), which is what lets external tools like `qpwgraph` tap the same signal
 today (see [docs/audio-plugins.md](audio-plugins.md)).
 
-From a note to the sound server CrossPad adds 2-4 ms at the default block (128)
-and a server's block of 256, 4-6 ms with the engine at 44.1 kHz, 1-2 ms at a
-server's block of 64: `scripts/audio_latency.py` measures
-it. What another program plays into a virtual input waits in a ring besides.
+From a note to the sound server CrossPad takes 6 ms at the default block (64)
+and a server's block of 256, 8 ms with the engine at 44.1 kHz, 2-3 ms at a
+server's block of 64, and each note takes the same, to 0.2 ms: it waits as long
+as the unluckiest one would, so what was played evenly is heard evenly. A
+pattern is on the metronome's click to the sample. `scripts/audio_latency.py`
+measures it. What another program plays into a virtual input waits in a ring
+besides.
 
 ## Clocks and rates
 
