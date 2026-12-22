@@ -391,8 +391,8 @@ remote::Verbs remote::engineVerbs() {
         {"kit_list", kit_list},
         {"kit_status", kit_status},
         {"kit_load", kit_load},
-        {"midi_note_on", midi_note_on},
-        {"midi_note_off", midi_note_off},
+        {"midi_note_on", midi_note_on, true},
+        {"midi_note_off", midi_note_off, true},
         {"audio_level", audio_level},
 #ifdef USE_AUDIO
         {"audio_out_list", [](const Args&, Reply& r) { set_names(r, audio_devices::list().out); }, true},

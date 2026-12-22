@@ -8,7 +8,7 @@
 #include <fstream>
 #include <system_error>
 
-#include <ArduinoJson.h>
+#include "JsonFile.hpp"
 
 #include "crosspad/fw/FwCatalog.hpp"
 #include "twin/Follow.hpp"
@@ -141,13 +141,7 @@ void save() {
         o["state"] = stateName(r.state);
         o["attempts"] = r.attempts;
     }
-    const std::string tmp = slotsFile() + ".tmp";
-    {
-        std::ofstream f(tmp, std::ios::trunc);
-        serializeJsonPretty(doc, f);
-    }
-    fs::rename(tmp, slotsFile(), ec);
-    if (ec) std::printf("[Firmware] could not save %s: %s\n", slotsFile().c_str(), ec.message().c_str());
+    writeJsonFile(slotsFile(), doc);
 }
 
 void refreshInfo() {
@@ -297,6 +291,7 @@ bool switchTo(int slot, bool clearRollback, bool force) {
     }
     s_boot = slot;
     save();
+    pc_platform_flush_settings();
     copySettings(preferencesFile(), settingsFile(s_running));
     if (startSlot(slot)) return true;
     r = before;

@@ -59,6 +59,10 @@ void pc_http_client_init();
 /// Save current CrosspadSettings to ~/.crosspad/preferences.json
 void pc_platform_save_settings();
 
+/// Settings that were saved are in the file with the UI's next pass; this
+/// writes them now.
+void pc_platform_flush_settings();
+
 /// Read whether auto-update check is enabled (default: true)
 bool pc_platform_get_auto_check_updates();
 

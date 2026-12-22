@@ -31,10 +31,10 @@
 #endif
 #include "src/misc/lv_timer_private.h"
 
-#include <ArduinoJson.h>
 
 // crosspad-core interfaces (BEFORE Windows.h to avoid ERROR macro conflict)
 #include "crosspad/platform/CrosspadPlatformInit.hpp"
+#include "JsonFile.hpp"
 #include "pc_stubs/GuiThread.hpp"
 #include "crosspad_app.hpp"
 #include "crosspad/platform/PlatformServices.hpp"
@@ -188,44 +188,45 @@ public:
         return true;
     }
 
-    void saveBool(const char* ns, const char* key, bool value) override {
-        store_[makeKey(ns, key)] = value ? 1 : 0;
-        flush();
-    }
+    void saveBool(const char* ns, const char* key, bool value) override { save(ns, key, value); }
 
-    void saveU8(const char* ns, const char* key, uint8_t value) override {
-        store_[makeKey(ns, key)] = value;
-        flush();
-    }
+    void saveU8(const char* ns, const char* key, uint8_t value) override { save(ns, key, value); }
 
-    void saveI32(const char* ns, const char* key, int32_t value) override {
-        store_[makeKey(ns, key)] = value;
-        flush();
-    }
+    void saveI32(const char* ns, const char* key, int32_t value) override { save(ns, key, value); }
 
     bool readBool(const char* ns, const char* key, bool defaultVal) override {
-        auto it = store_.find(makeKey(ns, key));
-        return it != store_.end() ? (it->second != 0) : defaultVal;
+        return read(ns, key, defaultVal) != 0;
     }
 
     uint8_t readU8(const char* ns, const char* key, uint8_t defaultVal) override {
-        auto it = store_.find(makeKey(ns, key));
-        return it != store_.end() ? static_cast<uint8_t>(it->second) : defaultVal;
+        return static_cast<uint8_t>(read(ns, key, defaultVal));
     }
 
     int32_t readI32(const char* ns, const char* key, int32_t defaultVal) override {
-        auto it = store_.find(makeKey(ns, key));
-        return it != store_.end() ? it->second : defaultVal;
+        return read(ns, key, defaultVal);
     }
 
     void eraseAll() override {
+        std::lock_guard<std::mutex> lock(mutex_);
         store_.clear();
-        flush();
+        changed();
+    }
+
+    /// Any thread.
+    void flush() {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (!dirty_) return;
+        dirty_ = false;
+        JsonDocument doc;
+        for (const auto& [key, value] : store_) doc[key] = value;
+        writeJsonFile(filePath_, doc);
     }
 
     const std::string& getProfileDir() const { return profileDir_; }
 
 private:
+    std::mutex mutex_;   ///< the store and dirty_: workers save too
+    bool dirty_ = false;
     std::map<std::string, int32_t> store_;
     std::string profileDir_;
     std::string filePath_;
@@ -253,18 +254,26 @@ private:
         printf("[KVStore] Loaded %zu keys from %s\n", store_.size(), filePath_.c_str());
     }
 
-    void flush() {
-        JsonDocument doc;
-        for (auto it = store_.begin(); it != store_.end(); ++it) {
-            doc[it->first] = it->second;
-        }
+    void save(const char* ns, const char* key, int32_t value) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        const auto [it, isNew] = store_.try_emplace(makeKey(ns, key), value);
+        if (!isNew && it->second == value) return;
+        it->second = value;
+        changed();
+    }
 
-        std::ofstream f(filePath_);
-        if (!f.is_open()) {
-            printf("[KVStore] Failed to write %s\n", filePath_.c_str());
-            return;
-        }
-        serializeJsonPretty(doc, f);
+    int32_t read(const char* ns, const char* key, int32_t defaultVal) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        const auto it = store_.find(makeKey(ns, key));
+        return it != store_.end() ? it->second : defaultVal;
+    }
+
+    /// All the settings are saved one after another: one write for them, in
+    /// the UI's next pass.
+    void changed() {
+        if (dirty_) return;
+        dirty_ = true;
+        pc_gui::post([this] { flush(); });
     }
 };
 
@@ -603,6 +612,8 @@ crosspad::IAudioInput* pc_platform_get_audio_input(int index) {
 crosspad::ISynthEngine* pc_platform_get_synth_engine() {
     return crosspad::getPlatformServices().synthEngine;
 }
+
+void pc_platform_flush_settings() { s_kvStore.flush(); }
 
 // Save current settings to ~/.crosspad/preferences.json
 void pc_platform_save_settings() {

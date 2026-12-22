@@ -7,8 +7,10 @@ Per row a simulator plays into tests/latency/probe.cpp, which is the sink and
 reads the server's clock:
 
   synth   a note to the synth from the control port: the way of the audio alone
-  pad     a pad of a kit pressed: through the UI's thread and the pads too
+  pad     a pad of a kit pressed: the way of a note from MIDI too
   tone    a sine held; breaks and silent samples in it
+
+--busy: meanwhile the UI's thread opens one screen after another, sharp ones.
 
 --changes: instead, the outputs are taken away and given back while the sine
 plays, and what is heard a second later has to be whole; also with PulseAudio's
@@ -21,7 +23,7 @@ there can be: the note waits for the next one.
   python3 scripts/audio_latency.py                    # the usual cases
   python3 scripts/audio_latency.py --route default --frames 128 --quantum 64
 """
-import argparse, concurrent.futures, itertools, json, math, os, shutil, socket, struct, subprocess, sys, tempfile, time, wave
+import argparse, concurrent.futures, itertools, json, math, os, shutil, socket, struct, subprocess, sys, tempfile, threading, time, wave
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -113,7 +115,7 @@ class Sim:
             {"cfg_audio_eng/sr_idx": RATES.index(rate), "cfg_audio_eng/fc_idx": FRAMES.index(frames), "cfg_system/usb_autoconn": 0}))
         self.log = profile / "log"
         self.proc = subprocess.Popen(
-            [a.binary, "--lcd"], stdout=open(self.log, "w"), stderr=subprocess.STDOUT,
+            [a.binary, "--lcd", *(["--hires"] if a.busy else [])], stdout=open(self.log, "w"), stderr=subprocess.STDOUT,
             env=dict(os.environ, CROSSPAD_REMOTE_PORT=str(self.port), CROSSPAD_PROFILE_DIR=str(profile),
                      CROSSPAD_ASSETS=str(ROOT / "bin/assets"), CROSSPAD_AUDIO="isolated", CROSSPAD_NO_MIDI="1", CROSSPAD_NO_SPLASH="1",
                      SDL_VIDEODRIVER="dummy", SDL_RENDER_DRIVER="software"))
@@ -137,6 +139,15 @@ class Sim:
         with socket.create_connection(("127.0.0.1", self.port), timeout=10) as s:
             s.sendall((json.dumps(dict(args, cmd=cmd)) + "\n").encode())
             return json.loads(s.makefile().readline())
+
+    def keep_busy(self):
+        def screens():
+            for name in itertools.cycle(("Mixer", "Settings")):
+                try:
+                    self("app_start", name=name)
+                except (OSError, ValueError):
+                    return   # it has ended
+        threading.Thread(target=screens, daemon=True).start()
 
     def stop(self):
         self.proc.terminate()
@@ -228,6 +239,8 @@ def measure(a, route, rate, frames, quantum):
     sim = Sim(a, port, route, "latency_probe", rate, frames, own)
 
     try:
+        if a.busy:
+            sim.keep_busy()
         pad = probe("notes", a.notes, '{"cmd":"pad_press","pad":0,"velocity":127}\t{"cmd":"pad_release","pad":0}')
         synth = probe("notes", a.notes, '{"cmd":"midi_note_on","note":60,"velocity":127}\t{"cmd":"midi_note_off","note":60}')
         time.sleep(1.5)
@@ -255,6 +268,7 @@ def main():
     ap.add_argument("--seconds", type=float, default=8, help="of the sine")
     ap.add_argument("--json", help="the rows, into this file")
     ap.add_argument("--keep-log", help="the simulators' logs, into this file")
+    ap.add_argument("--busy", action="store_true")
     ap.add_argument("--changes", action="store_true")
     ap.add_argument("--way", nargs="*", default=["pipewire", "pulse"], help="of --changes")
     ap.add_argument("--jobs", type=int, default=4)

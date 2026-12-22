@@ -42,22 +42,20 @@ static bool              s_unplugged[2];     ///< [isOut] "nothing" was picked i
 static std::atomic<bool> s_looking{false};
 static std::atomic<bool> s_hearsCrossPad{false};   ///< the open input is a CrossPad's
 
-/* RtMidi and SimpleBLE call from threads of their own; the pads, their LEDs
- * and the event bus belong to the LVGL thread. */
+/* On RtMidi's or SimpleBLE's thread, as the board plays them on its MIDI task:
+ * a note does not wait for a picture. */
 static void play(const char* from, uint8_t channel, uint8_t note, uint8_t velocity)
 {
     printf("[%s IN] Note%s ch=%u note=%u vel=%u\n", from, velocity ? "On " : "Off", channel + 1, note, velocity);
-    pc_gui::post([=] {
-        auto& pads = crosspad::getPadManager();
-        const uint8_t pad = pads.getPadForMidiNote(note);
-        if (pad < 16) {
-            if (velocity) pads.handlePadPress(pad, velocity);
-            else          pads.handlePadRelease(pad);
-        } else {
-            if (velocity) pads.handleMidiNoteOn(channel, note, velocity);
-            else          pads.handleMidiNoteOff(channel, note);
-        }
-    });
+    auto& pads = crosspad::getPadManager();
+    const uint8_t pad = pads.getPadForMidiNote(note);
+    if (pad < 16) {
+        if (velocity) pads.handlePadPress(pad, velocity);
+        else          pads.handlePadRelease(pad);
+    } else {
+        if (velocity) pads.handleMidiNoteOn(channel, note, velocity);
+        else          pads.handleMidiNoteOff(channel, note);
+    }
 }
 
 /// Look what ports there are and open the right ones; true when that changed

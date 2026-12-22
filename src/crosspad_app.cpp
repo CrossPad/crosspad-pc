@@ -658,6 +658,7 @@ int crosspad_app_quit_code() { return s_quit; }
 
 void crosspad_app_shutdown()
 {
+    pc_platform_flush_settings();
 #ifdef USE_AUDIO
     static std::atomic<bool> s_ran{false};
     if (!s_ran.exchange(true)) audio_devices::shutdown(audio_engine::module());

@@ -18,6 +18,7 @@
 
 #include "freertos/task.h"
 
+#include <mutex>
 #include <cstdio>
 #include <string>
 
@@ -116,7 +117,10 @@ void sequencer_init(AudioMixerEngine& mixer, uint8_t audibleOutputs)
     crosspad::getPadManager().setInputTap([](void*, uint8_t pad, uint8_t vel) {
         /* A hit on the MODE map picks an app and plays nothing (the board's
          * tap, midiCallbacks.cpp). */
-        if (!crosspad_gui::mode_overlay_is_open()) s_sequencer.noteIn(pad, vel);
+        if (crosspad_gui::mode_overlay_is_open()) return;
+        static std::mutex one;   // a thread per way in; the sequencer's ring takes one writer
+        std::lock_guard<std::mutex> lock(one);
+        s_sequencer.noteIn(pad, vel);
     }, nullptr);
     s_controller.setSeqLength(crosspad::SequencerLimits::MAX_SEQ_LENGTH);
     s_controller.init(s_sequencer);

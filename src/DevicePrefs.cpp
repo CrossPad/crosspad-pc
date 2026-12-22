@@ -5,12 +5,10 @@
 
 #include "DevicePrefs.hpp"
 
+#include "JsonFile.hpp"
 #include "pc_stubs/pc_platform.h"
 
-#include <ArduinoJson.h>
-
 #include <cstdio>
-#include <filesystem>
 #include <fstream>
 
 DevicePreferences s_devicePrefs;
@@ -82,18 +80,5 @@ void saveDevicePrefs()
     JsonDocument doc;
     eachPref(s_devicePrefs, [&](const char* key, const auto& value) { doc[key] = value; });
 
-    // Beside it, then over it: a process killed mid-write leaves the old file.
-    const std::string path = prefsPath(), tmp = path + ".tmp";
-    {
-        std::ofstream f(tmp);
-        if (f.is_open()) serializeJsonPretty(doc, f);
-        if (!f.flush()) {
-            printf("[DevPrefs] Failed to write %s\n", tmp.c_str());
-            return;
-        }
-    }
-    std::error_code ec;
-    std::filesystem::rename(tmp, path, ec);
-    if (ec) printf("[DevPrefs] Failed to replace %s: %s\n", path.c_str(), ec.message().c_str());
-    else    printf("[DevPrefs] Saved to %s\n", path.c_str());
+    if (writeJsonFile(prefsPath(), doc)) printf("[DevPrefs] Saved to %s\n", prefsPath().c_str());
 }

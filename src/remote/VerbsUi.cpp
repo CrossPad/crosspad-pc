@@ -637,6 +637,7 @@ static void pad_input(PadInput what, int pad, int value) {
     crosspad::control::applyPadInput(crosspad::getPadManager(), what, (uint8_t)pad, (uint8_t)value);
 }
 
+// The pads' verbs run beside the LVGL thread, as a note from MIDI does.
 static void pad_press(const Args& a, Reply& r) {
     r["pad"]      = a.pad();
     r["velocity"] = a.num("velocity", 127);
@@ -741,10 +742,10 @@ remote::Verbs remote::uiVerbs() {
         {"power_hold", power_hold},
         {"power_press", power_press},
         {"power_release", power_release},
-        {"pad_press", pad_press},
-        {"pad_release", pad_release},
-        {"pad_pressure", pad_pressure},
-        {"pad_pan", pad_pan},
+        {"pad_press", pad_press, true},
+        {"pad_release", pad_release, true},
+        {"pad_pressure", pad_pressure, true},
+        {"pad_pan", pad_pan, true},
         {"encoder_rotate", encoder_rotate},
         {"encoder_press", [](const Args&, Reply&) { push_encoder(true); }},
         {"encoder_release", [](const Args&, Reply&) { push_encoder(false); }},

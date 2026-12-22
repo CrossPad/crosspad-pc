@@ -29,7 +29,7 @@ Sizes: S up to a day, M a few days, L weeks.
 | One of everything | `getPlatformServices()`, `getPadManager()`, `CrosspadSettings`, `getMixerEngine()`, `getSequencer()`, the file statics of `src/audio/sampler`, `src/song`, `src/sampletools`, the C globals of `lib/ml_synth`, LVGL | a second instance in one host |
 | Block size | Fixed at the start (`AudioModuleConfig::frameCount`), at least 128 | plugin, latency |
 | Sample rate | Fixed at the start; a change restarts the program | plugin |
-| Notes | MIDI goes through the LVGL thread to the PadManager: up to a frame late, not at its sample | both |
+| Notes | MIDI goes to the PadManager on its own thread: in the next block, not at its sample | both |
 | Files | Songs and kits live on a card folder, one per profile | both |
 
 ## Steps

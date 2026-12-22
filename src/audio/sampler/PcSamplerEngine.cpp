@@ -75,8 +75,11 @@ constexpr uint32_t kPreviewBlocks = crosspad::StreamWindow::kDefaultBlocks;
 /* The streaming pass runs once a millisecond, the board's audio_bg rate --
  * what kPreviewPrimeMaxPasses and the ring's lookahead are sized for. */
 constexpr uint32_t kIoPeriodMs      = 1;
+/* With nothing sounding: a note plays its resident head, 93 ms and more,
+ * before it needs the first pass. */
+constexpr uint32_t kIoRestPeriodMs  = 10;
 /* How often a sample the last kit no longer names is looked at again. */
-constexpr uint32_t kRetirePollPasses = 50;
+constexpr uint32_t kRetirePollMs    = 50;
 
 /* Bounds on a teardown's waits: the fades, one render call in flight, a
  * streaming pass to leave. Each is a wait for another thread, never a spin. */
@@ -487,8 +490,7 @@ void loop_led(uint8_t pad, uint8_t key) {
 
 void io_loop(void*) {
     State& s = st();
-    uint32_t passes = 0;
-    for (;;) {
+    for (uint32_t sinceRetire = 0;;) {
         if (s.node.active.load(std::memory_order_acquire) || s.node.engine.previewBusy()) {
             s.node.engine.serviceIo();
         }
@@ -497,11 +499,13 @@ void io_loop(void*) {
             if (r.on) crosspad_sampler::sampler_on_engine_note_on(r.pad, r.layer);
             else      crosspad_sampler::sampler_on_engine_note_off(r.pad, r.layer);
         });
-        if (++passes % kRetirePollPasses == 0) {
+        const uint32_t period = s.node.engine.voicesActive() || s.node.engine.previewBusy() ? kIoPeriodMs : kIoRestPeriodMs;
+        if ((sinceRetire += period) >= kRetirePollMs) {
+            sinceRetire = 0;
             std::unique_lock<std::recursive_mutex> lk(s.loader, std::try_to_lock);
             if (lk.owns_lock() && s.retired) settle_retired();
         }
-        vTaskDelay(pdMS_TO_TICKS(kIoPeriodMs));
+        vTaskDelay(pdMS_TO_TICKS(period));
     }
 }
 

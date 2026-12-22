@@ -296,7 +296,7 @@ crosspad-core defines portable interfaces; this repo provides PC implementations
 | `IMidiOutput` | core's `MidiInputHandler` → `PcMidi` / `PcBleMidi` | `MidiInputHandler` is what `setMidiOutput()` registers; it fans out to `PcMidi` (`setUsbOutput`) and `PcBleMidi` (`setBleOutput`) |
 | `IAudioOutput` | `PcAudioOutput` behind `PcAudioModule` | The module is registered with `getPlatformServices().setAudioModule()`; its output streams wrap `PcAudioOutput` (OUT1, OUT2). `setAudioOutput()` is not used on PC |
 | `ISynthEngine` | `MlPianoSynth` | FM synth, swappable via `getPlatformServices().setSynthEngine()` |
-| `IKeyValueStore` | `PcKeyValueStore` | `~/.crosspad/preferences.json` (`%USERPROFILE%\.crosspad\` on Windows) |
+| `IKeyValueStore` | `PcKeyValueStore` | `~/.crosspad/preferences.json` (`%USERPROFILE%\.crosspad\` on Windows), written once in the UI's next pass when a value changed |
 | `IGuiPlatform` | `PcGuiPlatform` | Display dimensions, update notifications |
 
 Singletons accessed via `crosspad::getPadManager()`, `crosspad::getEventBus()`, etc. — initialized in `pc_platform_init()`.
@@ -334,6 +334,11 @@ MIDI CC64 → encoder button press
 MIDI SysEx → Stm32MessageHandler → PadManager LED updates
 ```
 
+A note from MIDI (and the control port's pad verbs) is played on the thread it
+arrives on, as on the board: it does not wait for a picture. So a pad logic's
+callbacks run beside the LVGL thread; what they have for the screen goes through
+an atomic, a queue or `lv_async_call()`. CC and SysEx go to the LVGL thread.
+
 Host input (`src/stm32_emu/`): mouse click on a pad; mouse wheel turns the encoder, middle click presses it; the right mouse button, Space or Ctrl is the power button (tap = back, hold 0.5 s = drawer); U toggles the volume overlay; Escape goes to the home screen (in a `standalone` kit it is the power click). With keyboard capture on (always FOCUS with `--lcd`, `--fullscreen` or `--hires`, which draw no body and so no capture button), `1234 / QWER / ASDF / ZXCV` are the pad rows top to bottom (GLOBAL mode, system-wide, is Windows only). OFF turns only the pad keys off; the shortcuts still work. `docs/instructions.md` (the in-app Help text) has the user-facing version.
 
 **Encoder only.** Everything on the panel works without a mouse, as on the
@@ -361,7 +366,8 @@ from a ring (`AsyncResampler::read()`), and with none open a thread renders at
 the clock's pace. After a change to any of it run `scripts/audio_latency.py`
 (Linux with PipeWire, half a minute, silent: a sandbox with a sound server of
 its own): the ms from a note to the server and the breaks in a held tone;
-`--changes` takes the outputs away and gives them back meanwhile.
+`--busy` opens screen after screen meanwhile, `--changes` takes the outputs away
+and gives them back.
 
 The engine runs at one rate, `audioEngine.sampleRate` (44100/48000/96000; a
 change needs a restart), whatever the devices run at. Every device and virtual
@@ -430,7 +436,7 @@ This simulator must stay compatible with the ESP32-S3 firmware ([platform-idf](h
 
 ### Remote Control Server
 
-The simulator includes a built-in TCP server (`src/remote/RemoteControl.cpp`) on `localhost:19840` (`CROSSPAD_REMOTE_PORT` overrides) for external automation. Started automatically once the boot has built the launcher (the splash is up before it; a client connecting earlier gets refused, so poll `ping`). Protocol: newline-delimited JSON, one object with a `cmd` per line (anything else gets `malformed request`, and HTTP closes the connection: a web page must not get to post a command). It prints `[Remote] Listening on 127.0.0.1:<port>`. If the port cannot be bound (another simulator owns it) the window title reads `NO CONTROL PORT (<port> busy)` and stdout/stderr say `[Remote] !!! NO CONTROL PORT`; `CROSSPAD_REMOTE_REQUIRED=1` makes that exit code 3. Up to 8 clients at once, each on its own thread; the LVGL thread never waits on a socket (a command not answered in 10 s returns `timeout` and is skipped; `ping` and the `audio_*` list/set verbs run on the client's thread, never the LVGL one). `screenshot` reads LVGL's own framebuffer, not the SDL back buffer (which came back black now and then after a present).
+The simulator includes a built-in TCP server (`src/remote/RemoteControl.cpp`) on `localhost:19840` (`CROSSPAD_REMOTE_PORT` overrides) for external automation. Started automatically once the boot has built the launcher (the splash is up before it; a client connecting earlier gets refused, so poll `ping`). Protocol: newline-delimited JSON, one object with a `cmd` per line (anything else gets `malformed request`, and HTTP closes the connection: a web page must not get to post a command). It prints `[Remote] Listening on 127.0.0.1:<port>`. If the port cannot be bound (another simulator owns it) the window title reads `NO CONTROL PORT (<port> busy)` and stdout/stderr say `[Remote] !!! NO CONTROL PORT`; `CROSSPAD_REMOTE_REQUIRED=1` makes that exit code 3. Up to 8 clients at once, each on its own thread; the LVGL thread never waits on a socket (a command not answered in 10 s returns `timeout` and is skipped; `ping`, the pads', the synth's notes and the `audio_*` list/set verbs run on the client's thread, never the LVGL one). `screenshot` reads LVGL's own framebuffer, not the SDL back buffer (which came back black now and then after a present).
 
 `twin` reports a view's lock, counters and port (§ A view of a connected CrossPad), and `shot_at` (`tick`, `file`) draws one moment of the CrossPad's clock on either side, for `scripts/twin_check.py`.
 
