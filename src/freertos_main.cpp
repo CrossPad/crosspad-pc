@@ -38,6 +38,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#if !defined(_WIN32) && !defined(__EMSCRIPTEN__)
+#include <signal.h>
+#endif
 
 /* ── FreeRTOS hooks (required by kernel config) ───────────────────────── */
 
@@ -211,6 +214,19 @@ int main(int argc, char** argv)
         printf("Error creating LVGL task\n");
     }
 
+#if !defined(_WIN32) && !defined(__EMSCRIPTEN__)
+    // The port ticks by a signal to the running task's thread, 1000 a second,
+    // and installs it (with the first task) without SA_RESTART: a read() such
+    // a task waits in then fails with EINTR. Libraries are not written for it.
+    // PipeWire took its wait for the audio thread as done, and that thread
+    // wrote through a pointer on a stack already gone: a crash now and then
+    // as the outputs opened.
+    struct sigaction tick = {};
+    if (sigaction(SIGALRM, nullptr, &tick) == 0) {
+        tick.sa_flags |= SA_RESTART;
+        sigaction(SIGALRM, &tick, nullptr);
+    }
+#endif
     vTaskStartScheduler();
     return 0;
 }
