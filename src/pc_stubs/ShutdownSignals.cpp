@@ -93,10 +93,12 @@ void pc_install_shutdown_signals()
     sigemptyset(&ign.sa_mask);
     sigaction(SIGPIPE, &ign, nullptr);
 
-    if (pipe2(s_pipe, O_CLOEXEC) != 0) {
+    if (pipe(s_pipe) != 0) {   // not pipe2(): macOS has none
         perror("[PC] shutdown signal pipe");
         return;
     }
+    fcntl(s_pipe[0], F_SETFD, FD_CLOEXEC);
+    fcntl(s_pipe[1], F_SETFD, FD_CLOEXEC);
     std::thread(shutdown_thread).detach();
 
     struct sigaction sa = {};

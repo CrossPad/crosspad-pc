@@ -400,6 +400,7 @@ set(PC_STUB_SOURCES
     src/pc_stubs/ShutdownSignals.cpp
     src/pc_stubs/CrashHandler.cpp
     src/pc_stubs/PcSubprocess.cpp
+    src/pc_stubs/PcExePath.cpp
 )
 if(NOT EMSCRIPTEN)
     list(APPEND PC_STUB_SOURCES src/pc_stubs/PcPower.cpp src/pc_stubs/PcHostStats.cpp)
