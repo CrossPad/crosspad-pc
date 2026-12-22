@@ -46,7 +46,7 @@ static int sdlEventWatcher(void* userdata, SDL_Event* event)
     // Encoder: mouse wheel + middle click. Right button: the power button.
     switch (event->type) {
         case SDL_MOUSEWHEEL:
-            self->handleEncoderWheel(event->wheel.y);
+            self->turnKnob(event->wheel.y);   // the turn itself is hal/encoder.cpp's
             break;
         case SDL_MOUSEBUTTONDOWN:
             if (event->button.button == SDL_BUTTON_MIDDLE)
@@ -275,40 +275,4 @@ void Stm32EmuWindow::handleEncoderCC(uint8_t value, uint8_t ccRange, uint8_t ste
 void Stm32EmuWindow::handleEncoderPress(bool pressed)
 {
     front_.handleEncoderPress(pressed);
-}
-
-/// Find the deepest scrollable child under the LCD container.
-static lv_obj_t* findScrollable(lv_obj_t* obj)
-{
-    if (!obj) return nullptr;
-    uint32_t cnt = lv_obj_get_child_count(obj);
-    for (uint32_t i = 0; i < cnt; i++) {
-        lv_obj_t* child = lv_obj_get_child(obj, i);
-        if (lv_obj_has_flag(child, LV_OBJ_FLAG_HIDDEN)) continue;
-        lv_obj_t* found = findScrollable(child);
-        if (found) return found;
-    }
-    if (lv_obj_has_flag(obj, LV_OBJ_FLAG_SCROLLABLE) &&
-        lv_obj_get_scroll_top(obj) + lv_obj_get_scroll_bottom(obj) > 0) {
-        return obj;
-    }
-    return nullptr;
-}
-
-void Stm32EmuWindow::handleEncoderWheel(int dy)
-{
-    front_.handleWheelDelta(dy);
-
-    /* The encoder's indev (hal.c) already saw this event
-     * — moving focus inside whatever group crosspad-gui handed it. Scrolling on
-     * top of that would move two things at once, so the old scroll fallback now
-     * only runs for screens that never built a group. */
-    lv_indev_t* nav = crosspad_gui::getGuiPlatform().getNavigationEncoder();
-    lv_group_t* navGroup = nav ? lv_indev_get_group(nav) : nullptr;
-    if (navGroup && lv_group_get_obj_count(navGroup) > 0) return;
-
-    lv_obj_t* target = findScrollable(lcdContainer_);
-    if (target) {
-        lv_obj_scroll_by(target, 0, dy * 20, LV_ANIM_ON);
-    }
 }

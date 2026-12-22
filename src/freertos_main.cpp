@@ -27,6 +27,7 @@
 #include "fw/PcFirmware.hpp"
 #include "twin/Follow.hpp"
 #include "twin/SimBoard.hpp"
+#include "runtime/AppPackage.hpp"
 #endif
 #include "remote/RemoteControl.hpp"
 #include "crosspad-gui/components/touch_gesture.h"
@@ -205,6 +206,9 @@ int main(int argc, char** argv)
         freopen("CONOUT$", "w", stdout);
         freopen("CONOUT$", "w", stderr);
     }
+#else
+    // Line by line into a log file too: a hang or a kill keeps what was said.
+    setvbuf(stdout, nullptr, _IOLBF, 0);
 #endif
     // Report what this build was made of and exit — the simulator's equivalent
     // of the firmware's APP_VERSIONS over CDC, so the app manager can ask both
@@ -224,6 +228,11 @@ int main(int argc, char** argv)
         printf("APPVER: end count=%zu\n", crosspad::appVersionCount());
         return 0;
     }
+
+#ifndef __EMSCRIPTEN__
+    const int appsDone = pc_apps::runCommandLine(argc, argv);
+    if (appsDone >= 0) return appsDone;
+#endif
 
     for (int i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--lcd") == 0) crosspad_app_set_lcd_only(true);

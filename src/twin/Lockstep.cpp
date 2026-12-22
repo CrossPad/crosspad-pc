@@ -31,6 +31,7 @@
 #include "crosspad/status/CrosspadStatus.hpp"
 #include "crosspad-gui/components/app_orchestrator.h"
 #include "crosspad-gui/components/mode_overlay.h"
+#include "crosspad-gui/components/nav_group.h"
 #include "crosspad-gui/components/power_gesture.h"
 #include "crosspad-gui/theme/crosspad_theme.h"
 #include "crosspad-gui/design/cp_scale.h"
@@ -291,10 +292,7 @@ Desc parse(const char* s) {
     d.ok = !d.app.empty() && !d.focus.empty();
     return d;
 }
-lv_group_t* nav_group() {
-    lv_indev_t* e = crosspad_gui::getGuiPlatform().getNavigationEncoder();
-    return e ? lv_indev_get_group(e) : nullptr;
-}
+using crosspad_gui::nav_group;
 lv_obj_t* lcd_root() { lv_obj_t* a = crosspad_app_container(); return a ? lv_obj_get_parent(a) : nullptr; }
 
 /* The board's telemetry (TWIN_STATE st=, lvl=): what the status bar and the

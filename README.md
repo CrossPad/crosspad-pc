@@ -41,7 +41,7 @@ needs firmware v1.1.1 or newer; REPS itself is shown from its version 0.2.0.
 
 | | Linux | Windows | macOS |
 |---|---|---|---|
-| Apps, audio, MIDI | yes | yes | new: starts and draws in CI, see the [macOS notes](docs/building-macos.md) |
+| Apps, audio, MIDI | yes | yes | yes, checked in CI; [macOS notes](docs/building-macos.md) |
 | Serial ports (USB-C socket, Serial app) | yes | yes | yes, not tried on a Mac yet |
 | CrossPad as an audio device for other programs | yes (PipeWire, PulseAudio) | no | no |
 
@@ -50,6 +50,7 @@ needs firmware v1.1.1 or newer; REPS itself is shown from its version 0.2.0.
 - [PC simulator](https://crosspad.app/docs/start-here/pc-simulator/): build and run on Linux, macOS and Windows, and run the tests; [macOS notes](docs/building-macos.md)
 - [Write your first app](https://crosspad.app/docs/how-to/new-app/) · [Platform parity](https://crosspad.app/docs/concepts/platform-parity/) · [Troubleshooting](https://crosspad.app/docs/troubleshooting/#simulator)
 - [Virtual audio devices on Linux](docs/virtual-audio.md)
+- [Runtime apps](docs/runtime-apps.md): write an app in Python, or C++, and install it into a running CrossPad
 - [CLAUDE.md](CLAUDE.md): contributor notes (CMake options, architecture, app manager, remote-control port)
 
 ## License

@@ -31,7 +31,7 @@ Day to day: `cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug && cmake --build b
 - Windows: `build.bat` calls Visual Studio 2022 **Community**'s `vcvarsall.bat x64`, **wipes `build/` every time**, then configures with the vcpkg toolchain (`C:/vcpkg/scripts/buildsystems/vcpkg.cmake`). For incremental builds run the two cmake lines by hand from an x64 Native Tools prompt. A post-build step copies `SDL2.dll` (from the vcpkg tree) next to the exe.
 - Linux: `libdbus-1-dev` is only needed for `USE_BLE` (SimpleBLE); without it configure with `-DUSE_BLE=OFF`. `libpipewire-0.3-dev` is optional: without it CMake prints "PipeWire dev headers not found" and the virtual sinks fall back to `pactl` at runtime.
 - Platforms: the simulator runs on Linux, Windows and macOS. Serial ports (`src/uart/PcUart.cpp`: the virtual USB/UART jack, the serial monitor app, `Capability::Usb`) work on Windows (COM ports) and Linux (`/dev/ttyACM*` and `/dev/ttyUSB*` through termios; any tty path saved as `uart_port` in `device_preferences.json`, a `socat` pty pair for instance, opens too) and macOS (`/dev/cu.usb*`, the same termios code). On macOS, MIDI (CoreMIDI) and audio (CoreAudio) are not well tested; `docs/building-macos.md` lists what works there and what is missing.
-- `ctest -LE gui` skips the tests that need a display (`gui_integration`, and `gui_audio_citest`, which is also labelled `flaky`); `ctest -L gui -LE flaky` runs the stable GUI one.
+- `ctest -LE gui` skips the tests that need a display (`gui_integration`, and `gui_audio_citest`, which is also labelled `flaky`); `ctest -L gui -LE flaky` runs the stable GUI ones: `gui_integration` and `gui_encoder_walk` (a minute).
 
 ### CMake Options
 
@@ -147,13 +147,26 @@ read-only, silent, no serial port, no BLE, its settings (the board's) in
   tcp:127.0.0.1:19912` is its view. `python3 scripts/twin_check.py` does both
   headless and compares them picture by picture.
 
+### Runtime apps
+
+Apps installed and removed while CrossPad runs, from `<profile>/apps/<id>/`
+(`docs/runtime-apps.md`: writing one, the messages, trust). `src/runtime/`:
+`AppPackage` (the folder, the manifest, `--install-app` / `--remove-app` /
+`--list-apps`), `RuntimeApps` (the registry and the launcher follow the folder,
+looked at once a second), `Coprocess` + `AppLink` + `AppProtocol` (a process and
+its JSON lines on stdin/stdout), `ProcessApp` (its screen), `NativeApp`
+(`dlopen`, not on Windows). `sdk/python` is staged into `bin/assets/python`,
+where a process app finds it: a package that ships the assets ships the SDK.
+`cmake/plugin_sdk.cmake` makes the native SDK and the hash of the headers a
+library is checked by. Tests: `ctest -R runtime`.
+
 ### Compile Defines
 
-The `CrossPad` target gets: `PLATFORM_PC=1`, `USE_LVGL=1`, `USE_FREERTOS=1`, `CP_LCD_HOR_RES=320`, `CP_LCD_VER_RES=240`, `CROSSPAD_REGISTER_APP_NAMED_FUNCTIONS=1`, the build's `CROSSPAD_CORE_REV` / `CROSSPAD_GUI_REV` / `CROSSPAD_PC_VERSION` and the kit's `CROSSPAD_FW_KIT_*` / `CROSSPAD_FW_STANDALONE_APP` / `CROSSPAD_FW_TOP_BAR`, plus `USE_MIDI=1`, `USE_AUDIO=1`, `USE_BLE=1`, `USE_VIRTUAL_AUDIO=1` when those options are ON, and `CROSSPAD_DEV_BUILD=1` when `BUILD_TESTING` is ON. On Linux and macOS `lv_async_call` is the simulator's (`GuiThread.cpp`; LVGL's is compiled as `lv_async_call_direct`).
+The `CrossPad` target gets: `PLATFORM_PC=1`, `USE_LVGL=1`, `USE_FREERTOS=1`, `CP_LCD_HOR_RES=320`, `CP_LCD_VER_RES=240`, `CROSSPAD_REGISTER_APP_NAMED_FUNCTIONS=1`, `CROSSPAD_MAX_APPS=64`, the build's `CROSSPAD_CORE_REV` / `CROSSPAD_GUI_REV` / `CROSSPAD_PC_VERSION` and the kit's `CROSSPAD_FW_KIT_*` / `CROSSPAD_FW_STANDALONE_APP` / `CROSSPAD_FW_TOP_BAR`, plus `USE_MIDI=1`, `USE_AUDIO=1`, `USE_BLE=1`, `USE_VIRTUAL_AUDIO=1` when those options are ON, and `CROSSPAD_DEV_BUILD=1` when `BUILD_TESTING` is ON. On Linux and macOS `lv_async_call` is the simulator's (`GuiThread.cpp`; LVGL's is compiled as `lv_async_call_direct`).
 
 ### Core / GUI version gate
 
-`src/crosspad_deps.hpp` declares the crosspad-core / crosspad-gui versions this simulator was written against (today core 2.61.0, gui 2.25.0; major mismatch is `#error`, minor/patch drift a `#warning`). Bump it together with the `lib/` submodules, after building and running against them. Keep the pins in step with what platform-idf's `main` uses.
+`src/crosspad_deps.hpp` declares the crosspad-core / crosspad-gui versions this simulator was written against (today core 2.62.0, gui 2.25.0; major mismatch is `#error`, minor/patch drift a `#warning`). Bump it together with the `lib/` submodules, after building and running against them. Keep the pins in step with what platform-idf's `main` uses.
 
 ## Architecture
 
@@ -177,7 +190,8 @@ src/
   freertos_main.cpp             — entry point (LVGL task + scheduler)
   crosspad_app.cpp              — shared init (MIDI, audio, apps, launcher)
   crosspad_deps.hpp             — required crosspad-core / crosspad-gui versions
-  hal/hal.c                     — SDL2 HAL (display, mouse as the touch panel -- its own driver, so crosspad-gui's touch_gesture can wrap it --, keyboard, mousewheel)
+  hal/hal.c                     — SDL2 HAL (display, mouse as the touch panel -- its own driver, so crosspad-gui's touch_gesture can wrap it --, keyboard)
+  hal/encoder.cpp               — the encoder (wheel, middle button, control port), read on LVGL's timer like the board's, with its speed-up
   freertos/                     — FreeRTOS port glue (POSIX, Win32)
   stm32_emu/                    — the default window: DeviceFront (a render of the device's front, `front/*.png`, with LEDs, pressed pads,
                                   knob and power button over it), jack panel (a cable per connected socket, an outline per
@@ -190,6 +204,7 @@ src/
   sequencer/, song/             — PC ports of the pattern sequencer and core's song engine
   sampletools/                  — the Recorder's and the Slicer's platform port
   fw/                           — firmware kits, the card's library and slots A/B (§ Firmware kits)
+  runtime/                      — apps installed while it runs (§ Runtime apps)
   uart/, updater/               — PcUart (serial ports, Windows COM API; stub elsewhere) and the self-updater
   twin/                         — the view of a connected CrossPad (§ A view of a connected CrossPad)
   remote/RemoteControl.cpp      — TCP server (localhost:19840, `CROSSPAD_REMOTE_PORT`) for MCP integration
@@ -212,6 +227,7 @@ scripts/
   app_manager.py                — Python app manager (wrapper for crosspad-apps core)
   run.sh                        — Smart build+run script
   sim_start_stress.py           — start an isolated instance N times, classify each start
+  encoder_walk.py               — every screen with the encoder and the power button alone: what is unreachable, unseen, a trap
   make_fw_package.py            — a kit's binary as a firmware package on the card
   device_front/                 — remakes src/stm32_emu/front/ from the enclosure model (not in this repo): `blender -b --factory-startup
                                   --python render_glb.py -- <crosspad.glb> <out.png>`, then `python3 compose.py <out.png>`; positions in geometry.py
@@ -304,6 +320,13 @@ MIDI SysEx → Stm32MessageHandler → PadManager LED updates
 
 Host input (`src/stm32_emu/`): mouse click on a pad; mouse wheel turns the encoder, middle click presses it; the right mouse button, Space or Ctrl is the power button (tap = back, hold 0.5 s = drawer); U toggles the volume overlay; Escape goes to the home screen (in a `standalone` kit it is the power click). With keyboard capture on (always FOCUS with `--lcd`, `--fullscreen` or `--hires`, which draw no body and so no capture button), `1234 / QWER / ASDF / ZXCV` are the pad rows top to bottom (GLOBAL mode, system-wide, is Windows only). OFF turns only the pad keys off; the shortcuts still work. `docs/instructions.md` (the in-app Help text) has the user-facing version.
 
+**Encoder only.** Everything on the panel works without a mouse, as on the
+board; the rule is at the top of crosspad-gui's `components/nav_group.h`.
+After a change to a screen run `scripts/encoder_walk.py --apps <App> -v`
+(headless, its own profile and card; `--shots DIR` for pictures, `--mode
+wide|hires` for the other layouts). A control it lists as unreachable goes
+into the app's group; one with another way in goes into its `OTHER_WAY`.
+
 ### Audio Pipeline
 
 ```
@@ -376,17 +399,17 @@ This simulator must stay compatible with the ESP32-S3 firmware ([platform-idf](h
 - **PadManager is the single source of truth** for pad state, note mapping, and LED coordination. Always route pad events through PadManager, not directly to apps.
 - **Settings persistence** uses `IKeyValueStore` abstraction — ESP32 uses NVS, PC uses filesystem. `CrosspadSettings` singleton must be loaded/saved through this interface.
 - **crosspad-gui components** are shared — launcher, status bar, styles. The PC simulator sets `IGuiPlatform` for display dimensions and hooks.
-- **LCD resolution** is 320x240 (`CP_LCD_HOR_RES`/`CP_LCD_VER_RES`), matching hardware. The SDL window is larger (800x942, `Stm32EmuWindow::WIN_W/WIN_H`): the device's front with the cables in its sockets round it; the LCD is at (260,155), 1:1.
+- **LCD resolution** is 320x240 (`CP_LCD_HOR_RES`/`CP_LCD_VER_RES`), matching hardware. The SDL window is larger (800x942, `Stm32EmuWindow::WIN_W/WIN_H`): the device's front with the cables in its sockets round it; the LCD is at (260,155), 1:1. A screen without the room for it gets the whole window scaled down (`sdl_hal_fit_window()`), which the mouse and the control port follow; the screenshot then has the window's size.
 
 ### Remote Control Server
 
-The simulator includes a built-in TCP server (`src/remote/RemoteControl.cpp`) on `localhost:19840` (`CROSSPAD_REMOTE_PORT` overrides) for external automation. Started automatically once the boot has built the launcher (the splash is up before it; a client connecting earlier gets refused, so poll `ping`). Protocol: newline-delimited JSON, one object with a `cmd` per line (anything else gets `malformed request`). It prints `[Remote] Listening on 127.0.0.1:<port>`. If the port cannot be bound (another simulator owns it) the window title reads `NO CONTROL PORT (<port> busy)` and stdout/stderr say `[Remote] !!! NO CONTROL PORT`; `CROSSPAD_REMOTE_REQUIRED=1` makes that exit code 3. Up to 8 clients at once, each on its own thread; the LVGL thread never waits on a socket (a command not answered in 10 s returns `timeout` and is skipped; `ping` and the `audio_*` list/set verbs run on the client's thread, never the LVGL one). `screenshot` reads LVGL's own framebuffer, not the SDL back buffer (which came back black now and then after a present).
+The simulator includes a built-in TCP server (`src/remote/RemoteControl.cpp`) on `localhost:19840` (`CROSSPAD_REMOTE_PORT` overrides) for external automation. Started automatically once the boot has built the launcher (the splash is up before it; a client connecting earlier gets refused, so poll `ping`). Protocol: newline-delimited JSON, one object with a `cmd` per line (anything else gets `malformed request`, and HTTP closes the connection: a web page must not get to post a command). It prints `[Remote] Listening on 127.0.0.1:<port>`. If the port cannot be bound (another simulator owns it) the window title reads `NO CONTROL PORT (<port> busy)` and stdout/stderr say `[Remote] !!! NO CONTROL PORT`; `CROSSPAD_REMOTE_REQUIRED=1` makes that exit code 3. Up to 8 clients at once, each on its own thread; the LVGL thread never waits on a socket (a command not answered in 10 s returns `timeout` and is skipped; `ping` and the `audio_*` list/set verbs run on the client's thread, never the LVGL one). `screenshot` reads LVGL's own framebuffer, not the SDL back buffer (which came back black now and then after a present).
 
 `twin` reports a view's lock, counters and port (§ A view of a connected CrossPad), and `shot_at` (`tick`, `file`) draws one moment of the CrossPad's clock on either side, for `scripts/twin_check.py`.
 
 Clicks and drags draw a pointer in the window for 1.5 s, so a person sees what the client does (`src/remote/RemoteCursor.cpp`); `screenshot` leaves it out unless `"cursor": true`. The person's own pointer is the system's, in every window mode.
 
-Commands include `ping`, `screenshot`, `click`, `drag` (`x1`,`y1`,`x2`,`y2` in `lcd` space by default, `ms`, optional `steps`, `rest_ms` held still before release -- longer than LVGL's momentum window lets go without a flick; the reply comes at once, the drag takes `ms`+`rest_ms`), `top_bar` (which of the transport/status bars is the page, the row's scroll, the drawer, the encoder's focus and where, the last screen-wide swipe), `pad_press`/`pad_release`, `pad_pressure` (`pad`, `pressure` 0-255, the board's `PAD_PRESSURE`), `pad_pan` (`pad`, `value` 0 left .. 64 centred .. 127 right, the board's `PAD_PAN`; the reply's `pan` is what `onPadPan()` got, -64..63), `app_start` (`name`, case-insensitive, the board's `APP_START`), `app_list`, `power_click`/`power_hold`/`power_press`/`power_release`, `encoder_rotate`/`encoder_press`/`encoder_release`, `key`, `stats`, `settings_get`/`settings_set`, `midi_note_on`/`midi_note_off`, `kit_list`/`kit_load`/`kit_status`, `audio_level`, `audio_out_list`/`audio_in_list`/`audio_out_set`/`audio_in_set`, `mix_lvl`, `led_state`, `pitched_status`, `wave_status`, `smpl_peak`, `smpl_loops`, `seq`, `enc_group`, `ui_find`, `citest_run`/`citest_status` — the dispatch in `RemoteControl.cpp` is the full list. The verbs the board answers too (kit_*, led_state, mix_lvl, pitched_status, wave_status, audio_level, pad_*, app_start) read their state through crosspad-core `crosspad/control/`, the same readers the board's CDC verbs use; their JSON is rendered in `src/remote/ControlJson.cpp` and pinned by `tests/test_control_json.cpp` — a reply change there is a protocol change for the MCP.
+Commands include `ping`, `screenshot` (`"format":"raw"` with `x`,`y`,`w`,`h`: BGRA bytes), `click`, `drag` (`x1`,`y1`,`x2`,`y2` in `lcd` space by default, `ms`, optional `steps`, `rest_ms` held still before release -- longer than LVGL's momentum window lets go without a flick; the reply comes at once, the drag takes `ms`+`rest_ms`), `top_bar` (which of the transport/status bars is the page, the row's scroll, the drawer, the encoder's focus and where, the last screen-wide swipe), `pad_press`/`pad_release`, `pad_pressure` (`pad`, `pressure` 0-255, the board's `PAD_PRESSURE`), `pad_pan` (`pad`, `value` 0 left .. 64 centred .. 127 right, the board's `PAD_PAN`; the reply's `pan` is what `onPadPan()` got, -64..63), `app_start` (`name`, case-insensitive, the board's `APP_START`), `app_list`, `runtime_apps` (installed runtime apps, their error and last log lines; no verb installs one, § Runtime apps), `power_click`/`power_hold`/`power_press`/`power_release`, `encoder_rotate`/`encoder_press`/`encoder_release`, `key`, `stats`, `settings_get`/`settings_set`, `midi_note_on`/`midi_note_off`, `kit_list`/`kit_load`/`kit_status`, `audio_level`, `audio_out_list`/`audio_in_list`/`audio_out_set`/`audio_in_set`, `mix_lvl`, `led_state`, `pitched_status`, `wave_status`, `smpl_peak`, `smpl_loops`, `seq`, `enc_group` (the encoder's group in order, its focus, what LVGL's walk skips), `ui_tree` (every visible widget: place, text, what a press and what the encoder reaches; the board's `UI_TREE`, crosspad-gui `ui_probe.h`), `ui_find`, `citest_run`/`citest_status` — the dispatch in `RemoteControl.cpp` is the full list. The verbs the board answers too (kit_*, led_state, mix_lvl, pitched_status, wave_status, audio_level, pad_*, app_start) read their state through crosspad-core `crosspad/control/`, the same readers the board's CDC verbs use; their JSON is rendered in `src/remote/ControlJson.cpp` and pinned by `tests/test_control_json.cpp` — a reply change there is a protocol change for the MCP.
 
 Used by the [crosspad-mcp](https://github.com/CrossPad/crosspad-mcp) simulator tools.
 

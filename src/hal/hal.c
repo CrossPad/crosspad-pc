@@ -84,40 +84,6 @@ static int touch_watch(void * user, SDL_Event * e)
   return 0;
 }
 
-/* The wheel turns the rotary encoder, the middle button pushes it. Its own
- * driver like the mouse's: LVGL's finds its indev by the read callback, which
- * a wrapper (twin_mirror) replaces. */
-static struct { int32_t diff; bool down; } s_wheel;
-
-static void encoder_read(lv_indev_t * indev, lv_indev_data_t * data)
-{
-  (void)indev;
-  data->enc_diff = (int16_t)s_wheel.diff;
-  data->state = s_wheel.down ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
-  s_wheel.diff = 0;
-}
-
-static int encoder_watch(void * user, SDL_Event * e)
-{
-  (void)user;
-  if (!s_encoder || !s_disp || s_ignore_pointer) return 0;
-  if (e->type == SDL_MOUSEWHEEL) {
-#ifdef __EMSCRIPTEN__
-    s_wheel.diff += e->wheel.y < 0 ? 1 : e->wheel.y > 0 ? -1 : 0;   /* a page's steps come in pixels */
-#else
-    if (e->wheel.windowID != SDL_GetWindowID(sdl_hal_window(s_disp))) return 0;
-    s_wheel.diff += -e->wheel.y;
-#endif
-  }
-  else if ((e->type == SDL_MOUSEBUTTONDOWN || e->type == SDL_MOUSEBUTTONUP) &&
-           e->button.button == SDL_BUTTON_MIDDLE) {
-    s_wheel.down = e->type == SDL_MOUSEBUTTONDOWN;
-  }
-  else return 0;
-  lv_indev_read(s_encoder);
-  return 0;
-}
-
 lv_indev_t * sdl_hal_get_encoder(void)
 {
   return s_encoder;
@@ -174,18 +140,22 @@ static void cursor_auto_hide(lv_display_t * disp)
 static void cursor_auto_hide(lv_display_t * disp) { (void)disp; }
 #endif
 
-/* How much larger than its pixels a window holding a w x h picture is to be.
+/* How many times its pixels a window holding a w x h picture is to be.
  * Windows with the process DPI aware (crosspad.manifest) sizes windows in real
  * pixels, so the monitor's scaling is applied here; the other desktops size in
  * the scaled units already. Never larger than the screen has room for, title
- * bar included (a 1080p laptop at 150 %, a 768-line screen). */
+ * bar included (a 1080p laptop at 150 %, a 768-line screen, a 13" MacBook).
+ * Only on a desktop: a test's dummy screen and a page's canvas stay as asked. */
 static float window_zoom(SDL_Window * win, int32_t w, int32_t h)
 {
   const char * driver = SDL_GetCurrentVideoDriver();
-  if (!driver || SDL_strcmp(driver, "windows") != 0) return 1.0f;
+  const bool windows = driver && SDL_strcmp(driver, "windows") == 0;
+  if (!driver || (!windows && SDL_strcmp(driver, "cocoa") != 0 && SDL_strcmp(driver, "x11") != 0
+                  && SDL_strcmp(driver, "wayland") != 0))
+    return 1.0f;
   const int display = SDL_GetWindowDisplayIndex(win);
   float zoom = 1.0f, dpi = 0.0f;
-  if (SDL_GetDisplayDPI(display, NULL, &dpi, NULL) == 0 && dpi > 96.0f) zoom = dpi / 96.0f;
+  if (windows && SDL_GetDisplayDPI(display, NULL, &dpi, NULL) == 0 && dpi > 96.0f) zoom = dpi / 96.0f;
   SDL_Rect room;
   if (SDL_GetDisplayUsableBounds(display, &room) == 0) {
     const float fit_w = (float)room.w / (float)w;
@@ -209,19 +179,6 @@ static void center(SDL_Window * win)
   SDL_SetWindowPosition(win, room.x + (room.w - w) / 2, y > room.y + top ? y : room.y + top);
 }
 
-void sdl_hal_fit_window(lv_display_t * disp)
-{
-  SDL_Window * win = sdl_hal_window(disp);
-  if (!win) return;
-  const float zoom = window_zoom(win, lv_display_get_horizontal_resolution(disp),
-                                 lv_display_get_vertical_resolution(disp));
-  if (zoom == 1.0f) return;
-  /* Smooth between whole multiples; nearest keeps a whole one exact. */
-  if (zoom != (float)(int)zoom) SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "linear");
-  lv_sdl_window_set_zoom(disp, zoom);
-  center(win);
-}
-
 /* LVGL's SDL driver takes the window's RESIZED event as a new display
  * resolution (window size / zoom). Fullscreen keeps the LCD's resolution and
  * lets the renderer's logical size scale it, and a resizable hi-res window
@@ -234,6 +191,22 @@ static int resized_filter(void * user, SDL_Event * e)
       s_disp && e->window.windowID == SDL_GetWindowID(sdl_hal_window(s_disp)))
     return 0;
   return 1;
+}
+
+void sdl_hal_fit_window(lv_display_t * disp)
+{
+  SDL_Window * win = sdl_hal_window(disp);
+  if (!win) return;
+  const float zoom = window_zoom(win, lv_display_get_horizontal_resolution(disp),
+                                 lv_display_get_vertical_resolution(disp));
+  if (zoom == 1.0f) return;
+  /* Smooth between whole multiples; nearest keeps a whole one exact. */
+  if (zoom != (float)(int)zoom) SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "linear");
+  /* The driver would take the new size back as a resolution, a pixel short
+   * where the division does not come out whole. */
+  SDL_SetEventFilter(resized_filter, NULL);
+  lv_sdl_window_set_zoom(disp, zoom);
+  center(win);
 }
 
 void sdl_hal_fullscreen(lv_display_t * disp)
@@ -338,14 +311,8 @@ lv_display_t * sdl_hal_init(int32_t w, int32_t h)
   lv_indev_set_display(mouse, disp);
   lv_display_set_default(disp);
   /* The rotary encoder. Left without a group on purpose: crosspad-gui hands it
-   * one per screen (launcher, settings, the quick-settings drawer), the same
-   * way indev_encoderTop is wired on the board. */
-  s_encoder = lv_indev_create();
-  lv_indev_set_type(s_encoder, LV_INDEV_TYPE_ENCODER);
-  lv_indev_set_read_cb(s_encoder, encoder_read);
-  lv_indev_set_mode(s_encoder, LV_INDEV_MODE_EVENT);
-  SDL_AddEventWatch(encoder_watch, NULL);
-  lv_indev_set_display(s_encoder, disp);
+   * one per screen and window (components/nav_group.h). */
+  s_encoder = sdl_encoder_create(disp);
 
   lv_indev_t * kb = lv_sdl_keyboard_create();
   lv_indev_set_display(kb, disp);
