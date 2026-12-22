@@ -19,6 +19,7 @@ cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug && cmake --build build
 
 - [PC simulator](https://crosspad.app/docs/start-here/pc-simulator/): build and run on Linux, macOS and Windows (Visual Studio 2022 + vcpkg), and run the tests
 - [Troubleshooting → Simulator](https://crosspad.app/docs/troubleshooting/#simulator) · [Platform parity](https://crosspad.app/docs/concepts/platform-parity/) · [Write your first app](https://crosspad.app/docs/how-to/new-app/)
+- [Runtime apps](docs/runtime-apps.md): write an app in Python, or C++, and install it into a running CrossPad
 - [CLAUDE.md](CLAUDE.md): contributor notes (CMake options, architecture, app manager, remote-control port)
 
 ## License

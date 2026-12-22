@@ -36,6 +36,6 @@ install(FILES "${CMAKE_BINARY_DIR}/generated/crosspad_plugin_abi.h" "${_sdk_src}
         DESTINATION ${_to}/include COMPONENT sdk EXCLUDE_FROM_ALL)
 install(DIRECTORY "${CP_CORE_DIR}/include/" "${CP_GUI_DIR}/include/" "${arduinojson_SOURCE_DIR}/src/"
         DESTINATION ${_to}/include COMPONENT sdk EXCLUDE_FROM_ALL)
-install(FILES "${CP_LVGL_DIR}/lvgl.h" DESTINATION ${_to}/include/lvgl COMPONENT sdk EXCLUDE_FROM_ALL)
+install(FILES "${CP_LVGL_DIR}/lvgl.h" "${CP_LVGL_DIR}/lv_version.h" DESTINATION ${_to}/include/lvgl COMPONENT sdk EXCLUDE_FROM_ALL)
 install(DIRECTORY "${CP_LVGL_DIR}/src" DESTINATION ${_to}/include/lvgl COMPONENT sdk EXCLUDE_FROM_ALL
         FILES_MATCHING PATTERN "*.h")
