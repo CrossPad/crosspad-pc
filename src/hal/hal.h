@@ -19,14 +19,9 @@ extern "C" {
  *      DEFINES
  *********************/
 
-/* The `which` of the wheel and button events the control port pushes, so that
- * they are told from the person's own (remote/RemoteCursor.hpp). */
+/* The `which` of the mouse events the control port pushes, so that they are
+ * told from the person's own (remote/RemoteCursor.hpp). */
 #define CROSSPAD_REMOTE_MOUSE_ID 0x43505243u
-
-/** The control port's finger on the touch panel, at a display point: what the
- * mouse does, without an SDL event -- whose window coordinates SDL2 and
- * sdl2-compat treat differently when pushed. LVGL thread only. */
-void sdl_hal_remote_touch(int32_t x, int32_t y, bool down);
 
 /**********************
  *      TYPEDEFS

@@ -34,9 +34,9 @@ SDL_Window * cp_sdl_create_window(const char * title, int x, int y, int w, int h
  * handler finds its indev by comparing read_cb against its own, so the
  * moment crosspad-gui's touch_gesture wraps read_cb -- as it does the panel's
  * on the board -- the mouse stops reaching LVGL at all. This one is fed from
- * an SDL event watch, which sees mouse events when they are pumped, and reads
- * in LVGL's event mode, one read per event, like the driver it replaces. The
- * control port's finger comes in beside it (sdl_hal_remote_touch()). */
+ * an SDL event watch, which sees real mouse events when they are pumped and
+ * the control port's SDL_PushEvent ones as they are pushed, and reads in
+ * LVGL's event mode, one read per event, like the driver it replaces. */
 static struct {
   int32_t x, y;
   bool down;
@@ -48,15 +48,6 @@ static void touch_read(lv_indev_t * indev, lv_indev_data_t * data)
   data->point.x = s_touch.x;
   data->point.y = s_touch.y;
   data->state = s_touch.down ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
-}
-
-void sdl_hal_remote_touch(int32_t x, int32_t y, bool down)
-{
-  if (!s_mouse) return;
-  s_touch.x = x;
-  s_touch.y = y;
-  s_touch.down = down;
-  lv_indev_read(s_mouse);
 }
 
 #ifdef _WIN32
@@ -99,7 +90,8 @@ static int touch_watch(void * user, SDL_Event * e)
   /* An event watch runs on whichever thread pushes the event -- SDL's own
    * signal and hotplug paths included -- so nothing of LVGL is touched for an
    * event this driver does not take. The ones it takes come from the LVGL
-   * thread: SDL_PollEvent() in the SDL driver's timer. */
+   * thread: SDL_PollEvent() in the SDL driver's timer, and the control
+   * port's SDL_PushEvent() inside remote::process_pending(). */
   if (e->type != SDL_MOUSEBUTTONDOWN && e->type != SDL_MOUSEBUTTONUP &&
       e->type != SDL_MOUSEMOTION && e->type != SDL_WINDOWEVENT) return 0;
 #ifdef __EMSCRIPTEN__

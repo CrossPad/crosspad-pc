@@ -184,7 +184,7 @@ try:
                 time.sleep(1.5)
                 print(what, "before:", cmd({"cmd": "app_list"})["running"])
                 it = cmd({"cmd": "ui_find", "text": "Help"})["items"][0]
-                print(what, "port click:", cmd({"cmd": "click", "x": it["x"] + it["w"] // 2, "y": it["y"] + it["h"] // 2}))
+                print(what, "port click:", cmd({"cmd": "click", "space": "lcd", "x": it["x"] + it["w"] // 2, "y": it["y"] + it["h"] // 2}))
                 time.sleep(1.5)
                 print(what, "running after it:", cmd({"cmd": "app_list"})["running"])
             port_click("fullscreen")

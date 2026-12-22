@@ -352,25 +352,38 @@ static void twin_status(const Args&, Reply& r) {
 
 /* ── Mouse ────────────────────────────────────────────────────────────── */
 
-/// The control port's finger on the panel: down (and moving), or lifted.
-static void touch(const Point& p, bool down) {
-    sdl_hal_remote_touch(p.lx, p.ly, down);
-    if (down) remote::cursor_move(p.lx, p.ly);
-    else remote::cursor_release();
-}
-
-static void press(const Point& p) {
-    sdl_hal_remote_touch(p.lx, p.ly, true);
-    remote::cursor_press(p.lx, p.ly);
+/// Move the control port's mouse, or its left button, as a real one's event.
+static void push_mouse(Uint32 type, const Point& p) {
+    SDL_Event ev = {};
+    ev.type = type;
+    const Uint32 window = SDL_GetWindowID(sdl_hal_window(s_disp));
+    if (type == SDL_MOUSEMOTION) {
+        ev.motion.windowID = window;
+        ev.motion.which = CROSSPAD_REMOTE_MOUSE_ID;
+        ev.motion.x = p.wx;
+        ev.motion.y = p.wy;
+    } else {
+        ev.button.windowID = window;
+        ev.button.which = CROSSPAD_REMOTE_MOUSE_ID;
+        ev.button.button = SDL_BUTTON_LEFT;
+        ev.button.state = type == SDL_MOUSEBUTTONDOWN ? SDL_PRESSED : SDL_RELEASED;
+        ev.button.x = p.wx;
+        ev.button.y = p.wy;
+        ev.button.clicks = 1;
+    }
+    SDL_PushEvent(&ev);
+    if (type == SDL_MOUSEBUTTONDOWN) remote::cursor_press(p.lx, p.ly);
+    else if (type == SDL_MOUSEBUTTONUP) remote::cursor_release();
+    else remote::cursor_move(p.lx, p.ly);
 }
 
 /// Let go at @p p after @p ms. The button is held so that LVGL sees it: a down
-/// and an up back to back are never a press.
+/// and an up pushed back to back are never a press.
 static void release_after(const Point& p, int ms) {
-    if (ms <= 0) return touch(p, false);
+    if (ms <= 0) return push_mouse(SDL_MOUSEBUTTONUP, p);
     lv_timer_t* t = lv_timer_create([](lv_timer_t* timer) {
         auto* at = static_cast<Point*>(lv_timer_get_user_data(timer));
-        touch(*at, false);
+        push_mouse(SDL_MOUSEBUTTONUP, *at);
         delete at;
     }, (uint32_t)ms, new Point(p));
     lv_timer_set_repeat_count(t, 1);
@@ -413,7 +426,8 @@ static void click(const Args& a, Reply& r) {
         set_box(to, hit, panel_x(), panel_y());
     }
 
-    press(p);
+    push_mouse(SDL_MOUSEMOTION, p);
+    push_mouse(SDL_MOUSEBUTTONDOWN, p);
     release_after(p, holdMs);
 }
 
@@ -432,13 +446,14 @@ static void drag(const Args& a, Reply& r) {
     job.restMs = std::clamp(a.num("rest_ms"), 0, 5000);
 
     const Point from = point_of(job.x1, job.y1, job.space);
-    press(from);
+    push_mouse(SDL_MOUSEMOTION, from);
+    push_mouse(SDL_MOUSEBUTTONDOWN, from);
     lv_timer_create([](lv_timer_t* t) {
         auto* j = static_cast<Job*>(lv_timer_get_user_data(t));
         j->step++;
         const Point p = point_of(j->x1 + (j->x2 - j->x1) * j->step / j->steps,
                                  j->y1 + (j->y2 - j->y1) * j->step / j->steps, j->space);
-        touch(p, true);
+        push_mouse(SDL_MOUSEMOTION, p);
         if (j->step < j->steps) return;
         release_after(p, j->restMs);
         lv_timer_delete(t);
