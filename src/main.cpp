@@ -228,7 +228,7 @@ int main(int argc, char** argv)
     pc_fw::parseArgs(argc, argv);
     if (pc_fw::runBootloader()) return 0;
 
-    // Before the first thread: every thread inherits the mask it leaves.
+    // Before SDL, which would install its own.
     pc_install_shutdown_signals();
     pc_install_crash_handler((pc_platform_resolve_profile_dir() + "/crash.log").c_str());
 #endif
