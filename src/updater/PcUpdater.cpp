@@ -671,7 +671,7 @@ static void cacheCurrentExe()
 
     if (fs::exists(cachedExe)) return; // already cached
 
-    std::string curExe = PcUpdater::pc_exe_path();
+    std::string curExe = pc_exe_path();
     std::error_code ec;
     fs::copy_file(curExe, cachedExe, fs::copy_options::none, ec);
     if (!ec) {
@@ -996,7 +996,7 @@ static void cacheCurrentExe()
 
     if (fs::exists(cachedPath)) return;
 
-    std::string curExe = PcUpdater::pc_exe_path();
+    std::string curExe = pc_exe_path();
     std::error_code ec;
     fs::copy_file(curExe, cachedPath, fs::copy_options::none, ec);
     if (!ec) {

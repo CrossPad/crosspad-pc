@@ -6,8 +6,8 @@
  *
  * Provides OTG-like functionality: the simulator can act as either a UART
  * host (reading data from a connected device) or device (writing data out),
- * or both simultaneously over the same port. Windows COM ports and Linux
- * ttys (termios); other platforms get a stub that finds no port.
+ * or both simultaneously over the same port. Windows COM ports, and Linux and
+ * macOS ttys (termios); other platforms get a stub that finds no port.
  *
  * Received data is stored in a thread-safe ring buffer and can be polled
  * by the Serial Monitor app or other consumers.
@@ -93,7 +93,6 @@ public:
     static std::string describePort(const std::string& portName);
 
     /// Find COM ports matching a specific USB VID:PID.
-    /// Uses Windows SetupAPI to query device hardware IDs.
     /// @return vector of matching port names
     static std::vector<std::string> findPortsByVidPid(uint16_t vid, uint16_t pid);
 
@@ -107,7 +106,7 @@ private:
 
 #ifdef _WIN32
     HANDLE hSerial_ = INVALID_HANDLE_VALUE;
-#elif defined(__linux__)
+#elif defined(__linux__) || defined(__APPLE__)
     int fd_ = -1;
 #endif
 
