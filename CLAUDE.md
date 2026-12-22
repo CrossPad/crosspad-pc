@@ -172,7 +172,7 @@ The `CrossPad` target gets: `PLATFORM_PC=1`, `USE_LVGL=1`, `CP_LCD_HOR_RES=320`,
 
 ### Core / GUI version gate
 
-`src/crosspad_deps.hpp` declares the crosspad-core / crosspad-gui versions this simulator was written against (today core 2.62.0, gui 2.25.0; major mismatch is `#error`, minor/patch drift a `#warning`). Bump it together with the `lib/` submodules, after building and running against them. Keep the pins in step with what platform-idf's `main` uses.
+`src/crosspad_deps.hpp` declares the crosspad-core / crosspad-gui versions this simulator was written against (today core 2.63.0, gui 2.25.0; major mismatch is `#error`, minor/patch drift a `#warning`). Bump it together with the `lib/` submodules, after building and running against them. Keep the pins in step with what platform-idf's `main` uses.
 
 ## Architecture
 
@@ -243,6 +243,7 @@ scripts/
   app_manager.py                — Python app manager (wrapper for crosspad-apps core)
   run.sh                        — Smart build+run script
   sim_start_stress.py           — start an isolated instance N times, classify each start
+  audio_latency.py              — ms from a note to the sound server, breaks in a tone, silent (§ Audio Pipeline)
   encoder_walk.py               — every screen with the encoder and the power button alone: what is unreachable, unseen, a trap
   make_fw_package.py            — a kit's binary as a firmware package on the card
   device_front/                 — remakes src/stm32_emu/front/ from the enclosure model (not in this repo): `blender -b --factory-startup
@@ -346,12 +347,21 @@ into the app's group; one with another way in goes into its `OTHER_WAY`.
 
 ```
 App noteOn/noteOff → MlPianoSynth (ISynthEngine, registered via PlatformServices::setSynthEngine)
-  → PcAudioModule thread: process() → AudioMixerEngine (Input 1, Input 2, Synth, Sampler, Pitched, Click, Song, Preview channels; buses OUT1, OUT2 and the "Rec (pads)" capture bus)
+  → PcAudioModule: process(), called by the device → AudioMixerEngine (Input 1, Input 2, Synth, Sampler, Pitched, Click, Song, Preview channels; buses OUT1, OUT2 and the "Rec (pads)" capture bus)
       (without the crosspad-mixer app: a plain node chain of synth, sampler and pitched nodes)
-  → PcAudioOutput::write() (AsyncResampler ring)
-  → RtAudio callback: ring, at the device's rate → output device (WASAPI on Windows)
+  → PcAudioOutput::write() (AsyncResampler)
+  → the device's callback, at the device's rate: PipeWire's own stream on Linux (PwProducer), else RtAudio (WASAPI, CoreAudio, ALSA)
   → VU meter timer: pcAudio.getOutputLevel() → crosspad_gui::vu_set_levels()
 ```
+
+The device pulls: the first output that is playing has the engine render, on its
+own thread, what it is asked for (`PcAudioModule::renderFor()`), so nothing
+waits in a ring on the way. Another output at the same time takes its sound
+from a ring (`AsyncResampler::read()`), and with none open a thread renders at
+the clock's pace. After a change to any of it run `scripts/audio_latency.py`
+(Linux with PipeWire, half a minute, silent: a sandbox with a sound server of
+its own): the ms from a note to the server and the breaks in a held tone;
+`--changes` takes the outputs away and gives them back meanwhile.
 
 The engine runs at one rate, `audioEngine.sampleRate` (44100/48000/96000; a
 change needs a restart), whatever the devices run at. Every device and virtual

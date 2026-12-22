@@ -350,6 +350,7 @@ static void stats(const Args&, Reply& r) {
     const uint32_t passes = module.diagCycles_.load();
     r["audio"]["rate"]       = module.getConfig().sampleRate;
     r["audio"]["frames"]     = module.getConfig().frameCount;
+    r["audio"]["blocks"]     = passes;
     r["audio"]["render_us"]  = passes ? module.diagProcessUsSum_.load() / passes : 0;
     r["audio"]["missed"]     = module.missedBlocks();
     for (int slot = 0; slot < audio_devices::kSlots; ++slot)

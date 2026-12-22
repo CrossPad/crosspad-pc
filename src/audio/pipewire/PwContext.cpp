@@ -23,7 +23,11 @@ bool PwContext::init()
         pw_thread_loop_destroy(loop_); loop_ = nullptr; return false;
     }
     pw_thread_loop_lock(loop_);
-    context_ = pw_context_new(pw_thread_loop_get_loop(loop_), nullptr, 0);
+    // Its streams' thread is then a real-time one; where that configuration is
+    // not installed, the plain one.
+    context_ = pw_context_new(pw_thread_loop_get_loop(loop_),
+                              pw_properties_new(PW_KEY_CONFIG_NAME, "client-rt.conf", nullptr), 0);
+    if (!context_) context_ = pw_context_new(pw_thread_loop_get_loop(loop_), nullptr, 0);
     if (context_)
         core_ = pw_context_connect(context_, nullptr, 0);
     pw_thread_loop_unlock(loop_);

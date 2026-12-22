@@ -33,14 +33,17 @@ streams come for free (PipeWire adds them automatically for any `Audio/Sink`
 node), which is what lets external tools like `qpwgraph` tap the same signal
 today (see [docs/audio-plugins.md](audio-plugins.md)).
 
-End-to-end latency target: **~15 ms** with default settings.
+From a note to the sound server CrossPad adds 2-5 ms at the default block (128)
+and a server's block of 256, 1-2 ms at 64: `scripts/audio_latency.py` measures
+it. What another program plays into a virtual input waits in a ring besides.
 
 ## Clocks and rates
 
 The engine renders at one rate, the `audioEngine.sampleRate` setting
-(44.1, 48 or 96 kHz; 48 kHz in the browser), paced by the system clock. Every
-edge with a clock of its own (each output, each capture input, the two virtual
-sinks and CrossPad Out) goes through a `crosspad::AsyncResampler`: a ring whose
+(44.1, 48 or 96 kHz; 48 kHz in the browser), when the first output that is
+playing asks for sound, or at the system clock's pace when none is. Every
+other edge with a clock of its own (the second output, each capture input, the
+two virtual sinks and CrossPad Out) goes through a `crosspad::AsyncResampler`: a ring whose
 reader converts the rate and steers its fill level, so two clocks that drift
 apart never run it dry or over. `[AudioHealth]` in the log names an edge only
 when its ring ran dry, overflowed or threw a backlog away.
@@ -57,6 +60,8 @@ when its ring ran dry, overflowed or threw a backlog away.
   atomics — no allocation, locking, or logging on the RT thread.
 - **`PwVirtualSinkManager`** — `IVirtualSinkManager` impl wrapping two
   `PwVirtualSinkCapture` instances (`crosspad_vin1`/`crosspad_vin2`).
+- **`PwProducer`** — a stream the graph pulls sound from. OUT 1/2 and OUT 3/4
+  are one each, onto a sink or the default one; `CrossPad Out` is one.
 - **`PwVirtualSource`** — the `Audio/Source` stream backing
   `crosspad_out`; `pushSamples()` is called from the audio thread via the
   mixer's aux-stream tap.
@@ -154,10 +159,10 @@ lives on its `pw_thread_loop`.
 
 ### Latency & realtime
 
-Each pw_stream requests `node.latency = 256/<engine rate>` (~5.3 ms per graph hop at 48 kHz)
-and sets `PW_STREAM_FLAG_RT_PROCESS`; PipeWire's `module-rt` promotes the
-graph thread to a realtime scheduling class when the session is configured
-for it (standard on desktop distros with `pipewire.conf`'s default RT rules).
+Each stream asks for `node.latency` = its block (256/48000 unless the engine's
+block is larger) and sets `PW_STREAM_FLAG_RT_PROCESS`; the context is made with
+`client-rt.conf`, whose `module-rt` makes the streams' thread a real-time one
+where the session allows it. A stream without that flag is a block later.
 
 ## Fallback matrix
 

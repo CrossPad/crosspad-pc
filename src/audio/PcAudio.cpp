@@ -17,6 +17,10 @@
 #include <thread>
 #include <pulse/error.h>
 #include <pulse/simple.h>
+#ifdef USE_PIPEWIRE
+#include "InstanceEnv.hpp"
+#include "pipewire/PwProducer.hpp"
+#endif
 #endif
 
 int pcAudioRtPriority()
@@ -49,7 +53,7 @@ void PcAudioOutput::startBridge() {
     bridge_.configure(cfg);
     watch_.restart();
     served_ = false;
-    diagCallbacks_.store(0);
+    diagFrames_.store(0);
     streamOpen_ = true;
     gate_.open();
 }
@@ -93,15 +97,36 @@ struct PcSinkStream {
 
 bool PcAudioOutput::beginOnSink(const std::string& sinkName, uint32_t engineRate,
                                 uint32_t bufferFrames) {
-    if (sinkName.empty()) return false;
     end();
-    // The stream is at the engine's rate (the server converts to the sink's);
-    // the ring takes up the drift between the two clocks.
+    // The stream is at the engine's rate; the server converts to the sink's.
     sampleRate_   = engineRate;
     deviceRate_   = engineRate;
     bufferFrames_ = bufferFrames;
     deviceFrames_ = std::max<uint32_t>(
         bufferFrames, static_cast<uint32_t>(uint64_t(bufferFrames) * engineRate / 48000));
+    if (!openOnSink(sinkName)) return false;
+    currentDeviceName_ = sinkName.empty() ? "System default" : sinkName;
+    printf("[Audio] Stream started on %s, %u Hz, %u frames/buffer (%s)\n", currentDeviceName_.c_str(),
+           sampleRate_, deviceFrames_, pw_ ? "PipeWire" : "PulseAudio");
+    return true;
+}
+
+bool PcAudioOutput::openOnSink(const std::string& sinkName) {
+#ifdef USE_PIPEWIRE
+    {
+        startBridge();
+        pw_ = std::make_shared<crosspad_pc::PwProducer>();
+        crosspad_pc::PwProducer::Config stream{crosspad_pc::instance::nodeName("crosspad_play"), "CrossPad"};
+        stream.sink   = sinkName;
+        stream.rate   = deviceRate_;
+        stream.frames = deviceFrames_;
+        if (pw_->start(stream, [this](int16_t* out, uint32_t frames) { handleCallback(out, frames, 0); })) return true;
+        pw_.reset();
+        gate_.close();
+        streamOpen_ = false;
+    }
+#endif
+    if (sinkName.empty()) return false;
 
     // Naming the sink here makes the server create the stream on it (its
     // target), instead of on the default and moved afterwards: no moment on
@@ -122,7 +147,6 @@ bool PcAudioOutput::beginOnSink(const std::string& sinkName, uint32_t engineRate
         return false;
     }
 
-    currentDeviceName_ = sinkName;
     startBridge();
     sink_ = std::make_shared<PcSinkStream>();
     sink_->pa = pa;
@@ -140,8 +164,6 @@ bool PcAudioOutput::beginOnSink(const std::string& sinkName, uint32_t engineRate
         pa_simple_free(st->pa);
         st->done.store(true);
     }).detach();
-    printf("[Audio] Stream started on sink '%s', %u Hz, %u frames/buffer\n",
-           sinkName.c_str(), sampleRate_, deviceFrames_);
     return true;
 }
 #else
@@ -152,6 +174,9 @@ void PcAudioOutput::end() {
     if (!device_.rt && !streamOpen_) return;
     gate_.close();
 #ifdef CP_SINK_OUTPUT
+#ifdef USE_PIPEWIRE
+    pw_.reset();
+#endif
     if (sink_) {
         // The feeding thread stops after its write returns; a sink that
         // stopped playing may hold that write, so wait a while, then leave
@@ -182,7 +207,7 @@ uint32_t PcAudioOutput::write(const int16_t* interleavedSamples, uint32_t frameC
 
 bool PcAudioOutput::failed() {
     if (!streamOpen_) return false;
-    return watch_.dead(diagCallbacks_.load(std::memory_order_relaxed),
+    return watch_.dead(static_cast<uint32_t>(diagFrames_.load(std::memory_order_relaxed) / deviceFrames_),
                        static_cast<double>(deviceRate_) / deviceFrames_);
 }
 
@@ -218,14 +243,17 @@ int PcAudioOutput::rtAudioCallback(void* outputBuffer, void* /*inputBuffer*/,
 
 int PcAudioOutput::handleCallback(int16_t* outputBuffer, unsigned int nFrames,
                                    RtAudioStreamStatus status) {
-    diagCallbacks_.fetch_add(1, std::memory_order_relaxed);
+    diagFrames_.fetch_add(nFrames, std::memory_order_relaxed);
     if (status & RTAUDIO_OUTPUT_UNDERFLOW) {
         // ALSA/device-level xrun reported by RtAudio. Counter only — no
         // printf on the RT callback thread; the module thread reports.
         diagAlsaUnderflows_.fetch_add(1, std::memory_order_relaxed);
     }
 
-    if (bridge_.read(outputBuffer, nFrames, audioNowNs()) == nFrames)
+    // Rendered here and now, or taken from the ring another clock fills.
+    IRenderOnDemand* renderer = renderer_.load(std::memory_order_acquire);
+    const bool pulled = renderer && renderer->renderFor(*this, nFrames);
+    if ((pulled ? bridge_.readPulled(outputBuffer, nFrames) : bridge_.read(outputBuffer, nFrames, audioNowNs())) == nFrames)
         served_ = true;
     else if (served_)
         diagRingShortfalls_.fetch_add(1, std::memory_order_relaxed);

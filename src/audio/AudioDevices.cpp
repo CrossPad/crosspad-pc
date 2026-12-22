@@ -260,7 +260,9 @@ bool openExactly(Out& out, Route r)
         if (!out.device.beginOnSink(r.id, s_rate, frames)) return false;
     } else {
         if (r.followsDefault() && defaultIsCrossPads()) return false;
-        if (!out.device.begin(r.id, s_rate, frames)) return false;
+        // The sound server's own way to its default first, where there is one.
+        if (!(r.kind == Route::Kind::Default && out.device.beginOnSink({}, s_rate, frames)) &&
+            !out.device.begin(r.id, s_rate, frames)) return false;
         r.label = out.device.getCurrentDeviceName();
     }
     out.open = r;
@@ -696,6 +698,7 @@ void shutdown(crosspad_pc::PcAudioModule& module)
     // to end.
     platform::detachVirtualCaptureForShutdown();
     for (In& in : s_in) in.device.end();
+    for (Out& out : s_out) out.device.end();
 #ifdef USE_PIPEWIRE
     // Last: everything above lives on its loop.
     crosspad_pc::PwContext::instance().shutdown();

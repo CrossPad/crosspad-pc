@@ -142,6 +142,7 @@ if(CROSSPAD_PIPEWIRE_OK)
         ${PROJECT_SOURCE_DIR}/src/audio/pipewire/PwVirtualSinkCapture.cpp
         ${PROJECT_SOURCE_DIR}/src/audio/pipewire/PwVirtualSinkManager.cpp
         ${PROJECT_SOURCE_DIR}/src/audio/pipewire/PwDefaultSinkGuard.cpp
+        ${PROJECT_SOURCE_DIR}/src/audio/pipewire/PwProducer.cpp
         ${PROJECT_SOURCE_DIR}/src/audio/pipewire/PwVirtualSource.cpp
         ${PROJECT_SOURCE_DIR}/src/audio/pipewire/PwSinkEnumerator.cpp
     )
@@ -192,6 +193,9 @@ endif()
 # top-level include_directories() call in the USE_VIRTUAL_AUDIO block.
 if(CROSSPAD_PIPEWIRE_OK)
     target_link_libraries(crosspad_tests PRIVATE ${CROSSPAD_PW_LIBS})
+    # What scripts/audio_latency.py measures with.
+    add_executable(audio_probe latency/probe.cpp)
+    target_link_libraries(audio_probe PRIVATE ${CROSSPAD_PW_LIBS})
 endif()
 
 include(CTest)

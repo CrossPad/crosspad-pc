@@ -523,6 +523,7 @@ if(USE_AUDIO)
                 src/audio/pipewire/PwVirtualSinkCapture.cpp
                 src/audio/pipewire/PwVirtualSinkManager.cpp
                 src/audio/pipewire/PwDefaultSinkGuard.cpp
+                src/audio/pipewire/PwProducer.cpp
                 src/audio/pipewire/PwVirtualSource.cpp
                 src/audio/pipewire/PwSinkEnumerator.cpp
             )
