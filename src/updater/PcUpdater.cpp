@@ -466,8 +466,13 @@ static bool downloadExtractAndCache(const ReleaseInfo& release,
     // Extract
     if (progressCb) progressCb(UpdateState::Extracting, 0, "Extracting...");
     fs::create_directories(extractDir);
-    std::string cmd = "powershell -NoProfile -Command \"Expand-Archive -Path '"
-        + zipPath + "' -DestinationPath '" + extractDir + "' -Force\"";
+    // In a PowerShell '...' string an apostrophe (O'Brien) is written twice.
+    auto quoted = [](std::string s) {
+        for (size_t at = 0; (at = s.find('\'', at)) != std::string::npos; at += 2) s.insert(at, 1, '\'');
+        return "'" + s + "'";
+    };
+    std::string cmd = "powershell -NoProfile -Command \"Expand-Archive -LiteralPath "
+        + quoted(zipPath) + " -DestinationPath " + quoted(extractDir) + " -Force\"";
     if (system(cmd.c_str()) != 0) {
         if (progressCb) progressCb(UpdateState::Error, 0, "Extraction failed");
         return false;
@@ -573,6 +578,7 @@ static void writeBatchScript(std::ofstream& bat, const std::string& sourceExe,
                               const std::string& tempDir, DWORD pid)
 {
     bat << "@echo off\r\n";
+    bat << "chcp 65001 >nul\r\n";   // the paths below are UTF-8, a user's name in them
     bat << "echo Updating CrossPad...\r\n";
 
     // Wait for the process to exit by PID (up to 30 seconds)

@@ -44,10 +44,18 @@ uint64_t stampOf(const fs::path& file)
 
 bool unzip(const fs::path& zip, const fs::path& to)
 {
+    std::vector<std::vector<std::string>> unpackers;
+#ifdef _WIN32
+    // Windows' own tar reads zips: no Python needed to install one.
+    unpackers.push_back({"tar", "-xf", fs::absolute(zip).string(), "-C", to.string()});
+#endif
     for (auto cmd : pythonCommands()) {
         for (const char* a : {"-m", "zipfile", "-e"}) cmd.emplace_back(a);
         cmd.push_back(fs::absolute(zip).string());
         cmd.push_back(to.string());
+        unpackers.push_back(std::move(cmd));
+    }
+    for (const auto& cmd : unpackers) {
         auto child = Coprocess::start(cmd, to.string(), {});
         if (!child) continue;
         child->closeInput();
