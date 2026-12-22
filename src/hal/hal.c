@@ -5,6 +5,8 @@
 
 #include <SDL.h>
 #include <stdbool.h>
+#include <stdio.h>
+#include <stdlib.h>
 
 #include "lvgl/src/display/lv_display_private.h"   /* flush_cb */
 
@@ -334,6 +336,10 @@ lv_display_t * sdl_hal_init(int32_t w, int32_t h)
 #endif
 
   lv_display_t * disp = lv_sdl_window_create(w, h);
+  if (!disp) {
+    fprintf(stderr, "CrossPad has no window: %s\n", SDL_GetError());
+    exit(1);
+  }
 #ifndef __EMSCRIPTEN__
   set_window_icon(disp);
 #endif
