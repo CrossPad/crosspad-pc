@@ -47,6 +47,7 @@
 #  include <arpa/inet.h>
 #  include <unistd.h>
 #  include <signal.h>
+#  include <sys/wait.h>
 #  ifdef __linux__
 #    include <sys/prctl.h>
 #  endif
@@ -330,6 +331,8 @@ static bool launchSimulator() {
 static void killSimulator() {
     if (s_simPid > 0) {
         kill(s_simPid, SIGTERM);
+        // Until it has gone: the next run would connect to this one.
+        waitpid(s_simPid, nullptr, 0);
         s_simPid = 0;
         printf("[GUI Test] Simulator killed\n");
     }
