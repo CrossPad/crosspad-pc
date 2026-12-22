@@ -8,6 +8,7 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
+#include "pc_stubs/PcExePath.hpp"
 #else
 #include "pc_stubs/PcSubprocess.hpp"
 #include <cerrno>
@@ -154,6 +155,8 @@ std::wstring environmentWith(const std::vector<std::string>& add)
 std::unique_ptr<Coprocess> Coprocess::start(const std::vector<std::string>& argv, const std::string& dir,
                                             const std::vector<std::string>& env)
 {
+    const std::wstring program = argv.empty() ? std::wstring() : pc_find_program(wide(argv[0]));
+    if (program.empty()) return nullptr;
     auto os = std::make_unique<Os>();
     SECURITY_ATTRIBUTES inherit{sizeof inherit, nullptr, TRUE};
     HANDLE childIn = nullptr, childOut = nullptr;
@@ -178,7 +181,7 @@ std::unique_ptr<Coprocess> Coprocess::start(const std::vector<std::string>& argv
     si.hStdOutput = si.hStdError = childOut;
     PROCESS_INFORMATION pi{};
     // Suspended until it is in the job: what it starts is in there too.
-    const BOOL started = CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, TRUE,
+    const BOOL started = CreateProcessW(program.c_str(), cmd.data(), nullptr, nullptr, TRUE,
                                         CREATE_SUSPENDED | CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT,
                                         block.data(), wide(dir).c_str(), &si, &pi);
     CloseHandle(childIn);

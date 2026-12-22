@@ -32,6 +32,8 @@ constexpr int kMessagesPerTick = 64;
 constexpr uint32_t kEndGraceMs = 2000;      // from the end of its stdin to the kill
 constexpr size_t kMaxWidgets = 64;
 constexpr size_t kEndLogLines = 12;
+constexpr const char* kNoPython =
+    "There is no Python 3 on this computer. Install it from python.org, then start this app again.";
 
 lv_indev_t* encoder() { return crosspad_gui::getGuiPlatform().getNavigationEncoder(); }
 
@@ -224,8 +226,7 @@ void Screen::launch()
     link_ = nullptr;
     for (size_t i = 0; i < commands.size() && !link_; i++) link_ = AppLink::start(commands[i], p.dir.string(), env);
     if (!link_) {
-        showEnd(python ? "There is no Python 3 on this computer. Install it from python.org, then start this app again."
-                       : "Its program does not start: " + p.manifest.entry);
+        showEnd(python ? std::string(kNoPython) : "Its program does not start: " + p.manifest.entry);
         return;
     }
 
@@ -255,6 +256,8 @@ void Screen::tick()
     link_ = nullptr;
     releaseNotes();
     if (code == 0) owner_.destroyAppAsync();
+    // 9009: Windows' "python" without a Python, a stub that points at the Store.
+    else if (code == 9009 && std::filesystem::path(app_.package.manifest.entry).extension() == ".py") showEnd(kNoPython);
     else showEnd(code < 0 ? "It was killed." : "It ended with exit status " + std::to_string(code) + ".");
 }
 

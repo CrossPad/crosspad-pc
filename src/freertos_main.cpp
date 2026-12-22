@@ -224,6 +224,7 @@ int main(int argc, char** argv)
     if (!GetStdHandle(STD_OUTPUT_HANDLE) && AttachConsole(ATTACH_PARENT_PROCESS)) {
         freopen("CONOUT$", "w", stdout);
         freopen("CONOUT$", "w", stderr);
+        SetConsoleOutputCP(CP_UTF8);   // or a path with "Ł" prints as two signs
     }
 #else
     // Line by line into a log file too: a hang or a kill keeps what was said.
@@ -264,6 +265,12 @@ int main(int argc, char** argv)
 #ifndef __EMSCRIPTEN__
     // --follow [port]: a view of a connected CrossPad.
     twin_view::parseArgs(argc, argv);
+
+#ifdef _WIN32
+    // Held while running: the installer and the uninstaller see it and ask to
+    // close CrossPad, whose files they could not replace (packaging/package.cmake).
+    CreateMutexW(nullptr, FALSE, L"CrossPad.Running");
+#endif
 
     // --fw-slot / --recovery: which firmware slot a switch started us in.
     // --boot: the power button -- start the slot that boots, and end here.

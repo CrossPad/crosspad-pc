@@ -105,6 +105,7 @@ elseif(WIN32)
     set(CPACK_INNOSETUP_SETUP_AppId "app.crosspad.pc")
     set(CPACK_INNOSETUP_SETUP_UninstallDisplayIcon "{app}\\\\CrossPad.exe")
     set(CPACK_INNOSETUP_SETUP_CloseApplications yes)
+    set(CPACK_INNOSETUP_SETUP_AppMutex "CrossPad.Running")   # src/freertos_main.cpp
     set(CPACK_INNOSETUP_ICON_FILE "${CMAKE_SOURCE_DIR}/logo.ico")
     set(CPACK_INNOSETUP_USE_MODERN_WIZARD ON)
     set(CPACK_INNOSETUP_IGNORE_LICENSE_PAGE ON)
