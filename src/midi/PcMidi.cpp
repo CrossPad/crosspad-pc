@@ -9,9 +9,17 @@
 #include "PcMidi.hpp"
 
 #include <cstdlib>
+#include <type_traits>
 #include <cstdio>
 #include <algorithm>
 #include <cctype>
+
+static bool containsIgnoreCase(std::string h, std::string n)
+{
+    std::transform(h.begin(), h.end(), h.begin(), ::tolower);
+    std::transform(n.begin(), n.end(), n.begin(), ::tolower);
+    return h.find(n) != std::string::npos;
+}
 
 // ── Construction / Destruction ───────────────────────────────────────────
 
@@ -38,6 +46,7 @@ bool PcMidi::begin(unsigned int outPort, unsigned int inPort)
     }
     std::lock_guard<std::recursive_mutex> life(lifeMutex_);
     bool anyOpen = false;
+    holdsCrossPad_ = false;
 
     // --- Output ---
     std::unique_lock<std::mutex> out(outMutex_);
@@ -65,6 +74,7 @@ bool PcMidi::begin(unsigned int outPort, unsigned int inPort)
             try {
                 midiOut_->openPort(outPort);
                 outputOpen_ = true;
+                if (containsIgnoreCase(midiOut_->getPortName(outPort), "crosspad")) holdsCrossPad_ = true;
                 anyOpen = true;
                 printf("[MIDI] Output opened: [%u] %s\n", outPort, midiOut_->getPortName(outPort).c_str());
             } catch (RtMidiError& e) {
@@ -104,6 +114,7 @@ bool PcMidi::begin(unsigned int outPort, unsigned int inPort)
                 // Ignore SysEx by default (can be changed by user via setHandleSystemExclusive)
                 midiIn_->ignoreTypes(true, true, true);
                 inputOpen_ = true;
+                if (containsIgnoreCase(midiIn_->getPortName(inPort), "crosspad")) holdsCrossPad_ = true;
                 anyOpen = true;
                 printf("[MIDI] Input opened: [%u] %s\n", inPort, midiIn_->getPortName(inPort).c_str());
             } catch (RtMidiError& e) {
@@ -126,6 +137,13 @@ bool PcMidi::begin(unsigned int outPort, unsigned int inPort)
     return anyOpen;
 }
 
+/* Windows' built-in synthesizer is an output port on every computer: taken as a
+ * fallback it would play every pad a second time, as a General MIDI piano. */
+static bool fallbackOutput(const std::string& name)
+{
+    return name.find("Microsoft GS Wavetable") == std::string::npos;
+}
+
 bool PcMidi::beginAutoConnect(const std::string& keyword)
 {
     /* A scripted run (Mucha, a HIL workflow) must not open any MIDI port:
@@ -141,16 +159,6 @@ bool PcMidi::beginAutoConnect(const std::string& keyword)
     std::lock_guard<std::recursive_mutex> life(lifeMutex_);
     autoConnectKeyword_ = keyword;
     autoConnectFound_   = false;
-
-    // Case-insensitive substring search helper
-    auto containsIgnoreCase = [](const std::string& haystack, const std::string& needle) -> bool {
-        if (needle.empty()) return true;
-        std::string h = haystack;
-        std::string n = needle;
-        std::transform(h.begin(), h.end(), h.begin(), ::tolower);
-        std::transform(n.begin(), n.end(), n.begin(), ::tolower);
-        return h.find(n) != std::string::npos;
-    };
 
     // Find best matching output port
     unsigned int outPort = 0;
@@ -169,8 +177,11 @@ bool PcMidi::beginAutoConnect(const std::string& keyword)
                 break;
             }
         }
-        if (!outFound && count > 0)
-            printf("[MIDI] Auto-connect: no '%s' output found, falling back to port 0\n", keyword.c_str());
+        if (!outFound) {
+            while (outPort < count && !fallbackOutput(probe.getPortName(outPort))) outPort++;
+            if (outPort < count)
+                printf("[MIDI] Auto-connect: no '%s' output found, falling back to port %u\n", keyword.c_str(), outPort);
+        }
     } catch (const RtMidiError& e) {
         printf("[MIDI] Auto-connect: cannot list output ports: %s\n", e.what());
     }
@@ -209,31 +220,24 @@ bool PcMidi::reconnect()
 
     // Check if port list changed since last connect — if not, skip the
     // expensive teardown/reopen cycle to avoid spamming logs.
-    auto probeOutputs = [&]() {
-        std::vector<std::string> ports;
+    // One pair of probes for every poll: a new RtMidiIn on a computer with no
+    // MIDI input prints a warning, and is a new client to ALSA.
+    auto ports = [](auto& probe) {
+        std::vector<std::string> names;
         try {
-            RtMidiOut probe;
-            for (unsigned int i = 0; i < probe.getPortCount(); i++)
-                ports.push_back(probe.getPortName(i));
+            if (!probe) probe.reset(new typename std::decay_t<decltype(probe)>::element_type);
+            for (unsigned int i = 0; i < probe->getPortCount(); i++)
+                names.push_back(probe->getPortName(i));
         } catch (...) {}
-        return ports;
-    };
-    auto probeInputs = [&]() {
-        std::vector<std::string> ports;
-        try {
-            RtMidiIn probe;
-            for (unsigned int i = 0; i < probe.getPortCount(); i++)
-                ports.push_back(probe.getPortName(i));
-        } catch (...) {}
-        return ports;
+        return names;
     };
 
-    auto currentOut = probeOutputs();
-    auto currentIn  = probeInputs();
+    auto currentOut = ports(probeOut_);
+    auto currentIn  = ports(probeIn_);
 
     std::lock_guard<std::recursive_mutex> life(lifeMutex_);
     bool portsChanged = (currentOut != lastOutputPorts_) || (currentIn != lastInputPorts_);
-    bool outputLost   = !outputOpen_;
+    bool outputLost   = !outputOpen_ && std::any_of(currentOut.begin(), currentOut.end(), fallbackOutput);
 
     // Nothing changed and output still works — skip reconnect
     if (!portsChanged && !outputLost)
@@ -251,6 +255,7 @@ bool PcMidi::reconnect()
 void PcMidi::end()
 {
     std::lock_guard<std::recursive_mutex> life(lifeMutex_);
+    holdsCrossPad_ = false;
     if (midiIn_) {
         if (inputOpen_) {
             midiIn_->cancelCallback();

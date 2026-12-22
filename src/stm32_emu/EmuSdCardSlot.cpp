@@ -218,10 +218,10 @@ std::string EmuSdCardSlot::openFolderDialog()
 
     return result;
 }
-#elif defined(__linux__)
+#elif defined(__linux__) || defined(__APPLE__)
 #include <cstdlib>
 #include "pc_stubs/PcSubprocess.hpp"
-/* ── Linux folder picker: zenity → kdialog fallback ─────────────────────
+/* ── Folder picker: osascript on macOS, zenity → kdialog on Linux ───────
  * Blocking, same modality as the Win32 IFileDialog path. Both tools are
  * spawned with stderr silenced (GTK/Qt warnings) and their trailing newline
  * stripped. Empty result = cancelled or neither tool installed. pc_proc
@@ -230,6 +230,9 @@ std::string EmuSdCardSlot::openFolderDialog()
  * first tick interrupted closed the stream under the picker (SIGPIPE, status
  * 141) -- every selection looked cancelled. */
 
+#ifdef __APPLE__
+static pc_proc::Options pickerOptions() { return {}; }
+#else
 /* A simulator started from a snap-packaged IDE (VS Code) inherits the snap's
  * LD_LIBRARY_PATH, GTK_* and glib schema/pixbuf paths; the host's zenity then
  * dies with "symbol lookup error ... GLIBC_PRIVATE" (status 127) before any
@@ -255,6 +258,7 @@ static pc_proc::Options pickerOptions()
     };
     return opt;
 }
+#endif
 
 static std::string runPicker(const std::vector<std::string>& argv)
 {
@@ -269,6 +273,13 @@ static std::string runPicker(const std::vector<std::string>& argv)
 std::string EmuSdCardSlot::openFolderDialog()
 {
     static const char* kTitle = "Select SD Card Working Directory";
+#ifdef __APPLE__
+    std::string dir = runPicker({"osascript", "-e", "activate", "-e",
+                                 std::string("POSIX path of (choose folder with prompt \"") + kTitle + "\")"});
+    if (dir.size() > 1 && dir.back() == '/') dir.pop_back();
+    if (dir.empty()) printf("[SDCard] Folder picker: cancelled\n");
+    return dir;
+#else
     std::string dir = runPicker({"zenity", "--file-selection", "--directory",
                                  std::string("--title=") + kTitle});
     if (!dir.empty()) return dir;
@@ -281,6 +292,7 @@ std::string EmuSdCardSlot::openFolderDialog()
     printf("[SDCard] Folder picker: cancelled, or neither 'zenity' nor 'kdialog' "
            "runs here; set sdcard_path in device_preferences.json\n");
     return "";
+#endif
 }
 #else
 std::string EmuSdCardSlot::openFolderDialog()

@@ -23,10 +23,11 @@ public:
     virtual std::string name() const = 0;
 };
 
-/// The CrossPad's own USB MIDI port ("Crosspad MIDI 1", not the "MIDI+Serial"
-/// of its second USB) whose name contains @p match, any case; null when there
-/// is none.
-std::unique_ptr<Port> openMidiPort(const std::string& match, Port::Receive receive);
+/// The CrossPad's own USB MIDI port ("Crosspad", "Crosspad MIDI 1"; not the
+/// "MIDI+Serial" of its second USB) whose name contains @p match, any case.
+/// Null when there is none, or with @p busy set when it does not open: Windows
+/// gives a port to one program.
+std::unique_ptr<Port> openMidiPort(const std::string& match, Port::Receive receive, bool& busy);
 
 /// SysEx messages over a socket, F0 to F7 one after another: a simulator that
 /// plays the CrossPad (SimBoard.hpp). @p address "<host>:<port>".

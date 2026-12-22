@@ -16,6 +16,7 @@
 #include "crosspad-gui/components/boot_splash.h"
 #include "crosspad-gui/components/ui_toast.h"
 #include "crosspad-gui/platform/IGuiPlatform.h"
+#include "pc_stubs/PcExePath.hpp"
 #include "pc_stubs/PcSubprocess.hpp"
 #include "pc_stubs/pc_platform.h"
 #include "updater/PcUpdater.hpp"
@@ -189,7 +190,7 @@ bool slotBootable(int slot) {
  * was told itself passes it on through the environment. */
 void shareAssets() {
     if (std::getenv("CROSSPAD_ASSETS")) return;
-    const fs::path dir = fs::path(PcUpdater::getCurrentExePath()).parent_path() / "assets";
+    const fs::path dir = fs::path(pc_exe_path()).parent_path() / "assets";
     std::error_code ec;
     if (!fs::is_directory(dir, ec)) return;
 #ifdef _WIN32
@@ -218,7 +219,7 @@ bool launch(const std::vector<std::string>& argv) {
     PROCESS_INFORMATION pi = {};
     // A slot's copy has no SDL2.dll beside it: started in this binary's
     // directory, the DLL search finds this one's.
-    const std::wstring cwd = wide(fs::path(PcUpdater::getCurrentExePath()).parent_path().string());
+    const std::wstring cwd = wide(fs::path(pc_exe_path()).parent_path().string());
     if (!CreateProcessW(wide(argv[0]).c_str(), cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, cwd.c_str(), &si,
                         &pi))
         return false;
@@ -423,7 +424,7 @@ void boot() {
     } else {
         // Started by hand: flashed over USB into slot A, which boots.
         s_running = 0;
-        s_slots[0].exe = PcUpdater::getCurrentExePath();
+        s_slots[0].exe = pc_exe_path();
         s_slots[0].package.clear();
         s_slots[0].state = FwSlotState::Confirmed;
     }
@@ -431,7 +432,7 @@ void boot() {
     SlotRec& r = s_slots[s_running];
     r.kit = own.kit;
     r.version = own.version;
-    if (r.exe.empty()) r.exe = PcUpdater::getCurrentExePath();
+    if (r.exe.empty()) r.exe = pc_exe_path();
     if (r.state == FwSlotState::Empty) r.state = FwSlotState::Confirmed;
     s_boot = s_running;
     save();
@@ -596,13 +597,13 @@ bool installAndSwitch(const std::string& pkg, bool allowUnknownBuild) {
 bool switchToOther(bool clearRollback) { return switchTo(other(s_running), clearRollback, false); }
 
 bool launchSelf(std::vector<std::string> args) {
-    args.insert(args.begin(), PcUpdater::getCurrentExePath());
+    args.insert(args.begin(), pc_exe_path());
     shareAssets();
     return launch(args);
 }
 
 bool restartSelf(const char* from, const char* to) {
-    std::vector<std::string> argv{PcUpdater::getCurrentExePath()};
+    std::vector<std::string> argv{pc_exe_path()};
     argv.insert(argv.end(), s_args.begin(), s_args.end());
     if (from && to) std::replace(argv.begin() + 1, argv.end(), std::string(from), std::string(to));
     shareAssets();

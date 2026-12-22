@@ -96,17 +96,24 @@ public:
     /// Set the keyword used by reconnect() without triggering a connection.
     void setAutoConnectKeyword(const std::string& keyword);
 
+    /// A port of a CrossPad is open.
+    bool holdsCrossPad() const { return holdsCrossPad_; }
+
     /// Returns true if the last beginAutoConnect() found a port matching the keyword.
     bool isKeywordConnected() const;
 
 private:
     std::unique_ptr<RtMidiOut> midiOut_;
     std::unique_ptr<RtMidiIn>  midiIn_;
+    std::unique_ptr<RtMidiOut> probeOut_;   // reconnect()'s, for listing
+    std::unique_ptr<RtMidiIn>  probeIn_;
 
     /* Read on the LVGL thread (the reconnect timer, the jack panel) while the
      * reconnect thread opens and closes the ports. */
     std::atomic<bool> outputOpen_{false};
     std::atomic<bool> inputOpen_{false};
+
+    std::atomic<bool> holdsCrossPad_{false};
 
     std::string autoConnectKeyword_;
     std::atomic<bool> autoConnectFound_{false};   // true when keyword match was found

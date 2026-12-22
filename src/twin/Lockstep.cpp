@@ -11,7 +11,6 @@
 #include <cstring>
 #include <deque>
 #include <mutex>
-#include <strings.h>
 
 #include "crosspad_app.hpp"
 #ifdef USE_AUDIO
@@ -20,6 +19,7 @@
 #ifdef __EMSCRIPTEN__
 #include "wasm/board/twin_board.h"
 #endif
+#include "crosspad/control/AppName.hpp"
 #include "crosspad/midi/MidiInputHandler.hpp"
 #include "crosspad/pad/PadManager.hpp"
 #include "crosspad/platform/IClock.hpp"
@@ -47,6 +47,10 @@ lv_indev_t* s_enc = nullptr;     // the navigation encoder
 
 double now_ms() {
     return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+bool sameApp(const std::string& a, const std::string& b) {
+    return crosspad::control::appNameMatches(a.c_str(), b.c_str());
 }
 
 /* ── time ───────────────────────────────────────────────────────────────
@@ -184,7 +188,7 @@ void take_feed(const Frame& f) {
     if (left > 0) return;
     const std::string app = s_feed.c_str();   // up to its NUL
     if (app.size() >= s_feed.size()) { ++s_st.feedsLost; return; }
-    auto here = [&] { return !strcasecmp(app.c_str(), twin::appName().c_str()); };
+    auto here = [&] { return sameApp(app, twin::appName()); };
     if (!here()) twin::openApp(app, -1);
     if (!here() || !crosspad_gui::app_feed::deliver(reinterpret_cast<const uint8_t*>(s_feed.data()) + app.size() + 1,
                                                     s_feed.size() - app.size() - 1, f.tick + s_k)) return;
@@ -421,12 +425,12 @@ void check(const Desc& b, uint32_t boardTick) {
     ++s_st.checks;
     if ((int32_t)(s_now - (boardTick + s_k)) > 0) ++s_st.late;
     // An app that sends its state is put right by that, whatever its widgets.
-    if (now_ms() - s_feedAt < kFeedAliveMs && !strcasecmp(b.app.c_str(), t.app.c_str())) {
+    if (now_ms() - s_feedAt < kFeedAliveMs && sameApp(b.app, t.app)) {
         ++s_st.same;
         s_resync = false;
         return;
     }
-    const bool dApp = strcasecmp(b.app.c_str(), t.app.c_str()) != 0;
+    const bool dApp = !sameApp(b.app, t.app);
     const bool dCfg = !b.cfg.empty() && b.cfg != t.cfg;
     const bool dHash = s_sameSources && b.hash != t.hash, dFocus = b.focus != t.focus, dScroll = b.scroll != t.scroll;
     const bool dGeo = b.geo != t.geo, dOvl = b.ovl != t.ovl;
@@ -630,9 +634,9 @@ void openApp(const std::string& app, int launcher) {
     const std::string cur = appName();
     const bool halfOpen = cur == "-" && crosspad_gui::AppOrchestrator::getInstance().getForegroundApp();
     if (app == "-" || app.empty() || halfOpen) crosspad_gui::mode_overlay_go_home();
-    if (app == "-" || app.empty() || (!strcasecmp(cur.c_str(), app.c_str()) && !rebuild)) return;
+    if (app == "-" || app.empty() || (sameApp(cur, app) && !rebuild)) return;
     for (const auto& a : crosspad_gui::AppOrchestrator::getInstance().getApps()) {
-        if (!a || strcasecmp(a->getName(), app.c_str()) != 0) continue;
+        if (!a || !sameApp(a->getName(), app)) continue;
         printf("[twin] following the board into %s\n", a->getName());
         crosspad_gui::mode_overlay_open_app(a->getName());
         return;

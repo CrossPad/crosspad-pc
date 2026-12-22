@@ -1836,11 +1836,17 @@ static void boot_finish()
         // Reconnect if output died, OR if we don't have a keyword match
         // (a new CrossPad device may have appeared). reconnect() itself
         // short-circuits if nothing changed, so this is cheap.
-        bool needsReconnect = !midi.isOutputOpen() || !midi.isKeywordConnected();
-        if (needsReconnect && !s_midiReconnecting.load()) {
+        bool act = !midi.isOutputOpen() || !midi.isKeywordConnected();
+        // On Windows a view of the CrossPad gets its port for as long as it is open.
+        bool yield = false;
+#ifndef __EMSCRIPTEN__
+        yield = twin_view::needsMidiPort();
+        if (yield) act = midi.holdsCrossPad();
+#endif
+        if (act && !s_midiReconnecting.load()) {
             s_midiReconnecting.store(true);
-            std::thread([]() {
-                midi.reconnect();
+            std::thread([yield]() {
+                if (yield) midi.end(); else midi.reconnect();
                 s_midiReconnecting.store(false);
             }).detach();
         }

@@ -30,7 +30,7 @@ Day to day: `cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug && cmake --build b
 - `bin/CrossPad --versions` prints one `APPVER: <component> id=… commit=… ref=… dirty=…` line per core / gui / app it was built with, then `APPVER: end count=N`, and exits — the simulator's answer to the firmware's APP_VERSIONS, used by the app manager.
 - Windows: `build.bat` calls Visual Studio 2022 **Community**'s `vcvarsall.bat x64`, **wipes `build/` every time**, then configures with the vcpkg toolchain (`C:/vcpkg/scripts/buildsystems/vcpkg.cmake`). For incremental builds run the two cmake lines by hand from an x64 Native Tools prompt. A post-build step copies `SDL2.dll` (from the vcpkg tree) next to the exe.
 - Linux: `libdbus-1-dev` is only needed for `USE_BLE` (SimpleBLE); without it configure with `-DUSE_BLE=OFF`. `libpipewire-0.3-dev` is optional: without it CMake prints "PipeWire dev headers not found" and the virtual sinks fall back to `pactl` at runtime.
-- Platforms: the simulator runs on Linux, Windows and macOS. Serial ports (`src/uart/PcUart.cpp`: the virtual USB/UART jack, the serial monitor app, `Capability::Usb`) work on Windows (COM ports) and Linux (`/dev/ttyACM*` and `/dev/ttyUSB*` through termios; any tty path saved as `uart_port` in `device_preferences.json`, a `socat` pty pair for instance, opens too); macOS gets an empty stub. On macOS, MIDI (CoreMIDI) and audio (CoreAudio) are not well tested; `docs/building-macos.md` lists what works there and what is missing.
+- Platforms: the simulator runs on Linux, Windows and macOS. Serial ports (`src/uart/PcUart.cpp`: the virtual USB/UART jack, the serial monitor app, `Capability::Usb`) work on Windows (COM ports) and Linux (`/dev/ttyACM*` and `/dev/ttyUSB*` through termios; any tty path saved as `uart_port` in `device_preferences.json`, a `socat` pty pair for instance, opens too) and macOS (`/dev/cu.usb*`, the same termios code). On macOS, MIDI (CoreMIDI) and audio (CoreAudio) are not well tested; `docs/building-macos.md` lists what works there and what is missing.
 - `ctest -LE gui` skips the tests that need a display (`gui_integration`, and `gui_audio_citest`, which is also labelled `flaky`); `ctest -L gui -LE flaky` runs the stable GUI one.
 
 ### CMake Options
@@ -138,8 +138,10 @@ read-only, silent, no serial port, no BLE, its settings (the board's) in
 - What inputs do not carry is not followed: the files on the board's card
   (kits, songs, the tempo of a loaded scene), audio meters, the Settings pages
   only the board or only the simulator has.
-- On Windows a MIDI port serves one program: a simulator connected to the
-  CrossPad's port has to let go of it (MIDI IN and OUT on the jacks) first.
+- On Windows a MIDI port serves one program: a simulator that holds the
+  CrossPad's lets go of it within 3 s while a view is open, and takes it back
+  after (a named event, `twin_view::needsMidiPort()`). Another program that
+  holds it is named as the reason on the picture.
 - Without a board: `CROSSPAD_TWIN_LISTEN=19912 bin/CrossPad --lcd` plays the
   CrossPad with the firmware's own mirror, `bin/CrossPad --follow
   tcp:127.0.0.1:19912` is its view. `python3 scripts/twin_check.py` does both
@@ -147,11 +149,11 @@ read-only, silent, no serial port, no BLE, its settings (the board's) in
 
 ### Compile Defines
 
-The `CrossPad` target gets: `PLATFORM_PC=1`, `USE_LVGL=1`, `USE_FREERTOS=1`, `CP_LCD_HOR_RES=320`, `CP_LCD_VER_RES=240`, `CROSSPAD_REGISTER_APP_NAMED_FUNCTIONS=1`, the build's `CROSSPAD_CORE_REV` / `CROSSPAD_GUI_REV` / `CROSSPAD_PC_VERSION` and the kit's `CROSSPAD_FW_KIT_*` / `CROSSPAD_FW_STANDALONE_APP` / `CROSSPAD_FW_TOP_BAR`, plus `USE_MIDI=1`, `USE_AUDIO=1`, `USE_BLE=1`, `USE_VIRTUAL_AUDIO=1` when those options are ON, and `CROSSPAD_DEV_BUILD=1` when `BUILD_TESTING` is ON. On Linux the link wraps `lv_async_call` (`CROSSPAD_WRAP_LV_ASYNC=1`).
+The `CrossPad` target gets: `PLATFORM_PC=1`, `USE_LVGL=1`, `USE_FREERTOS=1`, `CP_LCD_HOR_RES=320`, `CP_LCD_VER_RES=240`, `CROSSPAD_REGISTER_APP_NAMED_FUNCTIONS=1`, the build's `CROSSPAD_CORE_REV` / `CROSSPAD_GUI_REV` / `CROSSPAD_PC_VERSION` and the kit's `CROSSPAD_FW_KIT_*` / `CROSSPAD_FW_STANDALONE_APP` / `CROSSPAD_FW_TOP_BAR`, plus `USE_MIDI=1`, `USE_AUDIO=1`, `USE_BLE=1`, `USE_VIRTUAL_AUDIO=1` when those options are ON, and `CROSSPAD_DEV_BUILD=1` when `BUILD_TESTING` is ON. On Linux and macOS `lv_async_call` is the simulator's (`GuiThread.cpp`; LVGL's is compiled as `lv_async_call_direct`).
 
 ### Core / GUI version gate
 
-`src/crosspad_deps.hpp` declares the crosspad-core / crosspad-gui versions this simulator was written against (today core 2.61.0, gui 2.26.0; major mismatch is `#error`, minor/patch drift a `#warning`). Bump it together with the `lib/` submodules, after building and running against them. Keep the pins in step with what platform-idf's `main` uses.
+`src/crosspad_deps.hpp` declares the crosspad-core / crosspad-gui versions this simulator was written against (today core 2.61.0, gui 2.25.0; major mismatch is `#error`, minor/patch drift a `#warning`). Bump it together with the `lib/` submodules, after building and running against them. Keep the pins in step with what platform-idf's `main` uses.
 
 ## Architecture
 
@@ -354,8 +356,17 @@ which starts that slot's binary (`--fw-slot=A|B`) and ends this process.
 - A kit with `standalone` starts into that app with no launcher (Escape is the
   power click there); `"top_bar": false` gives it the whole panel.
 
-Switching on Windows goes through `CreateProcessW` and is not tried on a
-Windows machine yet.
+On Windows a switch and a restart (`pc_fw::restartSelf()`) go through
+`CreateProcessW`.
+
+### Windows
+
+`crosspad.manifest` makes the process per-monitor DPI aware (so window sizes are
+real pixels: `hal.c` zooms the plain window by the monitor's scaling and keeps
+it on the screen), sets the UTF-8 code page (every `char*` path, `getenv` and
+`argv` is UTF-8) and allows long paths. The program is a GUI-subsystem one; run
+from a console it writes there. A crash leaves `crash.log` and `crash.dmp` in
+the profile. The Visual C++ runtime is copied beside the exe unless linked in.
 
 ## Compatibility with ESP32-S3
 
@@ -397,6 +408,7 @@ Used by the [crosspad-mcp](https://github.com/CrossPad/crosspad-mcp) simulator t
 - crosspad-core and crosspad-gui use `idf_component_register()` in their own CMakeLists.txt (ESP-IDF build system). This project bypasses that by globbing their sources in the top-level CMakeLists.txt.
 - Third-party code (LVGL, RtMidi, RtAudio, ml_synth) is compiled with warnings suppressed (`/w` on MSVC). Project code uses default warning levels.
 - `LV_USE_FS_WIN32` is enabled with driver letter `'C'` for Windows file system access (`LV_USE_FS_POSIX` with `'C'` elsewhere).
+- Windows: a crash writes the exception and module+offset to `<profile>/crash.log` and a minidump `crash.dmp` beside it.
 - Linux: a crash prints the signal, the thread and a backtrace to stderr and appends it to `<profile>/crash.log` (`src/pc_stubs/CrashHandler.cpp`; off under ASan). LVGL's built-in heap hides use-after-free from ASan: for such a hunt set `LV_USE_STDLIB_MALLOC` to `LV_STDLIB_CLIB` locally.
 - FreeRTOS heap is 32 MB (`config/FreeRTOSConfig.h`). The MSVC-MingW port uses Windows threads under the hood.
 - FetchContent pulls ArduinoJson 7.3.0 (required by crosspad-core settings), RtMidi 6.0.0, RtAudio 6.0.0, SimpleBLE v0.7.3 with fmt 11.0.2 (when `USE_BLE`), and Catch2 v3.5.0 (tests).

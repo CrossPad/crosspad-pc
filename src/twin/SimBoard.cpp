@@ -57,6 +57,8 @@ void answer(const std::string& verb) {
     }
 }
 
+void send(const uint8_t* f, size_t n) { s_port->send(f, n); }
+
 void receive(const uint8_t* d, size_t n) {
     if (n < 6 || d[1] != 0x7D || d[2] != 0x1F) return;
     const std::string verb(reinterpret_cast<const char*>(d + 4), n - 5);
@@ -89,7 +91,7 @@ void start() {
     // The firmware's MIDI task: a millisecond a turn.
     std::thread([] {
         for (;;) {
-            twin_mirror_pump(s_port->alive() ? +[](const uint8_t* f, size_t n) { s_port->send(f, n); } : nullptr);
+            twin_mirror_pump(s_port->alive() ? send : nullptr);
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
         }
     }).detach();

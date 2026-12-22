@@ -71,6 +71,7 @@
 #ifndef __EMSCRIPTEN__
 #include "pc_stubs/PcPower.hpp"
 #include "pc_stubs/PcHostStats.hpp"
+#include "pc_stubs/PcExePath.hpp"
 #endif
 
 // crosspad-gui interfaces
@@ -411,26 +412,8 @@ private:
         namespace fs = std::filesystem;
         fs::path exeDir;
 
-#ifdef _MSC_VER
-        char buf[MAX_PATH];
-        DWORD len = GetModuleFileNameA(NULL, buf, MAX_PATH);
-        if (len > 0 && len < MAX_PATH) {
-            exeDir = fs::path(buf).parent_path();
-        }
-#elif defined(__linux__)
-        char buf[4096];
-        ssize_t len = readlink("/proc/self/exe", buf, sizeof(buf) - 1);
-        if (len > 0) {
-            buf[len] = '\0';
-            exeDir = fs::path(buf).parent_path();
-        }
-#elif defined(__APPLE__)
-        char buf[4096];
-        uint32_t size = sizeof(buf);
-        if (_NSGetExecutablePath(buf, &size) == 0) {
-            exeDir = fs::path(buf).parent_path();
-        }
-#endif
+        const std::string exe = pc_exe_path();
+        if (!exe.empty()) exeDir = fs::u8path(exe).parent_path();
 
         if (!exeDir.empty()) {
             // Try exe-relative: exe_dir/assets/ (distribution bundle)

@@ -39,6 +39,9 @@ void escape();
 /// Opens a view in a process of its own; Settings, the USB jack, and a
 /// CrossPad that asks for it.
 bool open();
+/// Windows, where a MIDI port serves one program: a view is open, in any
+/// process, and wants the CrossPad's. False elsewhere.
+bool needsMidiPort();
 /// A CrossPad's "show me on the computer" (twin_mirror.h). Any thread.
 bool isRequest(const uint8_t* d, size_t n);
 

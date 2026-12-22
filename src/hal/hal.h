@@ -55,6 +55,12 @@ struct SDL_Window;
 struct SDL_Window * sdl_hal_window(lv_display_t * disp);
 
 /**
+ * A window that shows a picture of one size (the device, --lcd): at the
+ * monitor's scaling, and no larger than the screen. After sdl_hal_init().
+ */
+void sdl_hal_fit_window(lv_display_t * disp);
+
+/**
  * The window over the whole monitor (desktop fullscreen), the display scaled
  * up by the largest whole factor that fits, nearest pixel: a 480x270 display
  * fills a 1920x1080 monitor at 4x. The display's resolution stays what it was

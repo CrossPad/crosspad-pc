@@ -95,7 +95,7 @@ def studio(device, tap, compare):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    binary = os.path.join(ROOT, "bin", "CrossPad")
+    binary = os.path.join(ROOT, "bin", "CrossPad" + (".exe" if os.name == "nt" else ""))
     ap.add_argument("--device", default=binary, help="the simulator that plays the CrossPad")
     ap.add_argument("--view", default=binary)
     ap.add_argument("--port", type=int, default=19850, help="four ports from here on are used")

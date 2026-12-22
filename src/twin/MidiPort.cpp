@@ -23,8 +23,9 @@ std::string lower(std::string s) {
 int findPort(RtMidi& midi, const std::string& match) {
     for (unsigned i = 0; i < midi.getPortCount(); ++i) {
         const std::string n = lower(midi.getPortName(i));
-        if (n.find("crosspad midi") != std::string::npos && n.find("midi+serial") == std::string::npos &&
-            n.find(lower(match)) != std::string::npos)
+        auto has = [&](const std::string& s) { return n.find(s) != std::string::npos; };
+        // Not its second USB, nor what the hub, the simulator's BLE or a view opens here.
+        if (has("crosspad") && !has("midi+serial") && !has(" hub") && !has(" ble") && !has(" view") && has(lower(match)))
             return (int)i;
     }
     return -1;
@@ -34,17 +35,19 @@ class MidiPort final : public Port {
 public:
     MidiPort(std::string match, Receive receive) : match_(std::move(match)), receive_(std::move(receive)) {}
 
-    bool open() {
+    bool open(bool& busy) {
         const int in = findPort(in_, match_), out = findPort(out_, match_);
         if (in < 0 || out < 0) return false;
         name_ = in_.getPortName((unsigned)in);
+        busy = true;
         in_.setCallback([](double, std::vector<unsigned char>* m, void* self) {
             if (m && !m->empty()) static_cast<MidiPort*>(self)->receive_(m->data(), m->size());
         }, this);
         in_.ignoreTypes(false, true, true);
         in_.openPort((unsigned)in, "CrossPad view in");
         out_.openPort((unsigned)out, "CrossPad view out");
-        return in_.isPortOpen() && out_.isPortOpen();
+        busy = !in_.isPortOpen() || !out_.isPortOpen();
+        return !busy;
     }
     void send(const uint8_t* d, size_t n) override {
         try { out_.sendMessage(d, n); } catch (RtMidiError&) { broken_ = true; }
@@ -72,10 +75,11 @@ private:
 
 } // namespace
 
-std::unique_ptr<Port> openMidiPort(const std::string& match, Port::Receive receive) {
+std::unique_ptr<Port> openMidiPort(const std::string& match, Port::Receive receive, bool& busy) {
+    busy = false;
     try {
         auto p = std::make_unique<MidiPort>(match, std::move(receive));
-        if (p->open()) return p;
+        if (p->open(busy)) return p;
     } catch (RtMidiError& e) {
         static std::string said;                      // asked every second: once is enough
         if (said != e.what()) printf("[follow] MIDI: %s\n", (said = e.what()).c_str());
@@ -86,6 +90,6 @@ std::unique_ptr<Port> openMidiPort(const std::string& match, Port::Receive recei
 } // namespace twin
 #else
 namespace twin {
-std::unique_ptr<Port> openMidiPort(const std::string&, Port::Receive) { return nullptr; }
+std::unique_ptr<Port> openMidiPort(const std::string&, Port::Receive, bool&) { return nullptr; }
 } // namespace twin
 #endif

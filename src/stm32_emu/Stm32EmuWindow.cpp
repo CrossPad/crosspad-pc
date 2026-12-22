@@ -27,6 +27,8 @@ static int sdlEventWatcher(void* userdata, SDL_Event* event)
     if (event->type == SDL_KEYDOWN || event->type == SDL_KEYUP) {
         bool pressed = (event->type == SDL_KEYDOWN);
         bool isRepeat = (event->key.repeat != 0);
+        // Cmd+Q, Cmd+W: the system's shortcuts, not pads
+        if (pressed && (event->key.keysym.mod & KMOD_GUI)) return 0;
         if (self->getKeyboardCapture().handleKey(event->key.keysym.sym, pressed, isRepeat))
             return 0;  // consumed — don't pass to LVGL
     }
@@ -212,8 +214,8 @@ void Stm32EmuWindow::buildKeyboardButton(lv_obj_t* parent)
     lv_obj_set_style_text_font(kbModeLabel_, &lv_font_montserrat_10, 0);
     lv_obj_set_style_text_color(kbModeLabel_, lv_color_hex(0x555555), 0);
     lv_obj_set_style_text_align(kbModeLabel_, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_set_width(kbModeLabel_, 40);
-    lv_obj_set_pos(kbModeLabel_, KB_BTN_CX - 20, KB_BTN_CY + KB_BTN_DIA / 2 + 2);
+    lv_obj_set_width(kbModeLabel_, 60);   // "GLOBAL" is the longest
+    lv_obj_set_pos(kbModeLabel_, KB_BTN_CX - 30, KB_BTN_CY + KB_BTN_DIA / 2 + 2);
 
     // Click callback
     lv_obj_add_event_cb(kbButton_, onKbButtonClicked, LV_EVENT_CLICKED, this);

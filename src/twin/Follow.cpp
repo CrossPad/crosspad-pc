@@ -5,6 +5,10 @@
 #include "twin/Follow.hpp"
 
 #include <SDL.h>
+#ifdef _WIN32
+#define NOMINMAX
+#include <windows.h>
+#endif
 
 #include <chrono>
 #include <cstdlib>
@@ -29,6 +33,9 @@ namespace {
 
 constexpr const char* kArg = "--follow";
 constexpr const char* kTcp = "tcp:";
+#ifdef _WIN32
+constexpr const char* kViewEvent = "Local\\CrossPad.view";
+#endif
 constexpr double kPortEveryMs = 1000;     // looking for the port, and whether it is still there
 constexpr double kSilentMs = 3000;        // a port that says nothing by then has no mirror
 constexpr double kHelloMs = 3000;         // the name on the picture, after each connection
@@ -41,7 +48,7 @@ lv_display_t* s_disp = nullptr;
 std::unique_ptr<twin::Port> s_port;
 twin::BoardLink s_link([](const uint8_t* d, size_t n) { if (s_port) s_port->send(d, n); });
 double s_lookAt = -1e9, s_openedAt = 0, s_lockedAt = 0;
-bool s_wasLocked = false, s_seen = false;
+bool s_wasLocked = false, s_seen = false, s_busy = false;
 std::string s_title, s_name;              // the port's name outlives it
 
 lv_obj_t* s_note = nullptr;               // the words over the picture
@@ -96,7 +103,7 @@ void lookForPort(double now) {
     auto receive = [](const uint8_t* d, size_t n) { s_link.onMessage(d, n); };
     s_link.restart();
     s_port = s_match.rfind(kTcp, 0) == 0 ? twin::openTcpPort(s_match.substr(strlen(kTcp)), receive)
-                                         : twin::openMidiPort(s_match, receive);
+                                         : twin::openMidiPort(s_match, receive, s_busy);
     if (!s_port) return;
     s_openedAt = now;
     s_name = s_port->name();
@@ -124,6 +131,10 @@ void parseArgs(int argc, char** argv) {
     env("CROSSPAD_AUDIO", "off");
     env("CROSSPAD_NO_MIDI", "1");
     env("CROSSPAD_NO_SPLASH", "1");
+#ifdef _WIN32
+    // Kept to the end of the process: needsMidiPort() of the others sees it.
+    if (s_match.rfind(kTcp, 0) != 0) CreateEventA(nullptr, TRUE, FALSE, kViewEvent);
+#endif
 }
 
 bool active() { return s_active; }
@@ -154,6 +165,9 @@ void poll() {
     } else if (s_port) {
         say(s_name + "\ndoes not answer.\nIt needs firmware v1.1.1 or newer.");
         title("CrossPad live: no answer");
+    } else if (s_busy) {
+        say("Another program holds the CrossPad's\nMIDI port. Close it there.");
+        title("CrossPad live: port in use");
     } else {
         say(s_seen ? "The CrossPad is gone.\nThis is its last picture; it goes on\nonce it is connected again."
                    : "No CrossPad here.\nConnect it with USB: the port by the\npower button.");
@@ -172,6 +186,13 @@ bool open() {
     const bool ok = pc_fw::launchSelf({kArg, "--no-remote"});
     if (!ok) ui_toast_show("Could not open the view", 3000, UI_TOAST_ERROR);
     return ok;
+}
+
+bool needsMidiPort() {
+#ifdef _WIN32
+    if (HANDLE e = OpenEventA(SYNCHRONIZE, FALSE, kViewEvent)) { CloseHandle(e); return true; }
+#endif
+    return false;
 }
 
 bool isRequest(const uint8_t* d, size_t n) {
