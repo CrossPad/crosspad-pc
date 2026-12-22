@@ -23,8 +23,8 @@ ctest --test-dir build --output-on-failure -LE gui
 After `git pull`: `git submodule update --init --recursive`, then build.
 `scripts/run.sh` builds when a source is newer than the binary, and runs.
 
-The device window is 800x942 points, taller than a laptop's screen may be:
-`bin/CrossPad --lcd` (the panel alone) or `bin/CrossPad --fullscreen` then.
+The device window is 800x942 points and is drawn smaller, as a whole, where
+the screen has less room.
 
 ## Permissions macOS asks for
 
