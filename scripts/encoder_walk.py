@@ -522,14 +522,14 @@ class Walk:
         """The display with the focus on @p n, kept for one_mark()."""
         i = s.focus
         below = lambda s: [m for m in s.nodes if m["y"] > s.bar_h]   # the bar's figures never rest
-        p = Picture(self.sim, s.lcd)
-        for _ in range(6):                 # at rest, and the widgets those of the picture
-            now, q = Screen(self.sim), Picture(self.sim, s.lcd)
-            rests = q.px == p.px and below(now) == below(s)
-            s, p = now, q
-            if rests:
-                break
+        p, still = Picture(self.sim, s.lcd), 0
+        for _ in range(40):                # at rest, a list scrolling to the focus too, and the widgets of the picture
             self.sim.wait(0.04)
+            now, q = Screen(self.sim), Picture(self.sim, s.lcd)
+            still = still + 1 if q.px == p.px and below(now) == below(s) else 0
+            s, p = now, q
+            if still == 2:
+                break
         shown = set()                      # what a press reaches, what is in it and the boxes it is in
         for m in s.nodes:
             if m["hit"]:
@@ -541,7 +541,7 @@ class Walk:
                  if id(m) in shown and m["w"] * m["h"] < 0.4 * s.lcd[2] * s.lcd[3] and s.visible(m) == 1]
         p.scale = s.scale
         n = s.node.get(i) if s.focus == i else None   # where it is in this picture: the list may have scrolled
-        if n and n["w"] * n["h"] > 16 * s.scale ** 2:   # a hidden knob object has its cursor elsewhere
+        if still == 2 and n and n["w"] * n["h"] > 16 * s.scale ** 2:   # a hidden knob object has its cursor elsewhere
             self.looks.append((s.name(n), n, p, boxes))
         return p
 
