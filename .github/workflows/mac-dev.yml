@@ -48,8 +48,9 @@ jobs:
         if: success() || failure()
         run: |
           brew install cliclick
-          swift .github/workflows/mac_hidpi.swift
-          sleep 5
+          clang -fobjc-arc -framework Foundation -framework CoreGraphics .github/workflows/mac_hidpi.m -o mac_hidpi
+          ./mac_hidpi > hidpi.log 2>&1 &
+          sleep 8; cat hidpi.log
           python3 .github/workflows/mac_probe.py hires
       - uses: actions/upload-artifact@v4
         if: success() || failure()

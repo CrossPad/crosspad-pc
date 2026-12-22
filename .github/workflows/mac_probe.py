@@ -88,6 +88,8 @@ def real_click(label):
     shot = cmd({"cmd": "screenshot"})
     wx, wy, ww, wh = window(p.pid)
     ratio = shot["width"] / ww
+    global ratio_seen
+    ratio_seen = round(ratio)
     bar = wh - shot["height"] / ratio
     x = wx + (item["x"] + item["w"] / 2) / ratio
     y = wy + bar + (item["y"] + item["h"] / 2) / ratio
@@ -172,7 +174,7 @@ try:
             front(p.pid)
             item = cmd({"cmd": "ui_find", "text": "Help"})["items"][0]
             x, y = item["x"] + item["w"] // 2, item["y"] + item["h"] // 2
-            ratio = 2 if s["width"] > 1200 else 1
+            ratio = ratio_seen
             subprocess.run(["cliclick", "c:%d,%d" % (x // ratio, y // ratio)])
             time.sleep(2)
             print("fullscreen: running after the real click:", cmd({"cmd": "app_list"})["running"])
