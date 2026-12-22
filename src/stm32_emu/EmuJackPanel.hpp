@@ -38,6 +38,7 @@ public:
     /// Callback: (jackId, deviceIndex) where deviceIndex is index into the
     /// device list set via setDeviceList (0 = "(None)").
     using DeviceSelectedCb = std::function<void(int jackId, unsigned int deviceIndex)>;
+    using ListOpeningCb    = std::function<void(int jackId)>;
 
     EmuJackPanel() = default;
 
@@ -54,20 +55,31 @@ public:
     /// Values are int16 amplitude (0-32767). Only meaningful for audio jacks.
     void setLevel(JackId id, int16_t left, int16_t right);
 
-    /// Populate a jack's dropdown device list.
+    /// The devices a jack's list offers.
     /// @param devices  List of device names (index 0 should be "(None)")
     /// @param currentIndex  Currently selected index (-1 for none)
+    /// @param details  What is written small beside each name; without it, what
+    ///                 the name ends with: "(HDMI 1)", an ALSA MIDI "32:0"
     void setDeviceList(JackId id,
                        const std::vector<std::string>& devices,
-                       int currentIndex);
+                       int currentIndex,
+                       const std::vector<std::string>& details = {});
 
-    /// Set callback for when user selects a device from a dropdown.
+    /// Set callback for when user selects a device from a list.
     void setOnDeviceSelected(DeviceSelectedCb cb);
+
+    /// Called before a jack's list is shown: the time to set a fresh one.
+    void setOnListOpening(ListOpeningCb cb);
 
     /// Periodic update (called from Stm32EmuWindow timer).
     void update();
 
 private:
+    struct Device {
+        std::string name;
+        std::string detail;
+    };
+
     struct Jack {
         lv_obj_t* cable      = nullptr;   // the plug and its cable, while connected
         lv_obj_t* ghost      = nullptr;   // the plug's outline, while not
@@ -77,7 +89,9 @@ private:
         lv_obj_t* name       = nullptr;
         lv_obj_t* label      = nullptr;   // the device
         lv_obj_t* hit        = nullptr;   // what is clicked
-        lv_obj_t* dropdown   = nullptr;
+        std::vector<Device> devices;      // its list; empty: nothing to pick
+        int       current    = 0;
+        int32_t   at         = 0;         // the socket's middle along its wall
         bool      connected  = false;
         bool      side       = false;     // on the left wall
         JackId    id         = AUDIO_OUT1;
@@ -88,6 +102,10 @@ private:
     Jack jacks_[JACK_COUNT] = {};
     lv_obj_t* parent_ = nullptr;
     DeviceSelectedCb deviceSelectedCb_;
+    ListOpeningCb    listOpeningCb_;
+
+    lv_obj_t* shield_ = nullptr;   // over the window while a list is open
+    int       openJack_ = -1;      // whose list it is
 
     /// @param at  the socket's middle along its wall, window pixels
     void createJack(lv_obj_t* parent, JackId id, int32_t at, const char* name,
@@ -95,11 +113,12 @@ private:
 
     void applyConnected(Jack& jack);
     void updateVu(Jack& jack);
-    void createDropdown(Jack& jack, lv_obj_t* parent, int32_t at);
-    void closeAllDropdowns(int exceptJackId = -1);
+    void createHitArea(Jack& jack, lv_obj_t* parent, int32_t at);
+    void openList(int jackId);
+    void closeList();
+    static Device split(JackId id, const std::string& name);
 
     static void onJackClicked(lv_event_t* e);
-    static void onDropdownChanged(lv_event_t* e);
-    static void onScreenClicked(lv_event_t* e);
-    static void onDropdownListCreated(lv_event_t* e);
+    static void onRowClicked(lv_event_t* e);
+    static void onShieldClicked(lv_event_t* e);
 };

@@ -49,6 +49,9 @@ std::vector<std::string> PcUart::findPortsByVidPid(uint16_t vid, uint16_t pid) {
     return out;
 }
 
+/// The page's name for a port is all there is.
+std::string PcUart::describePort(const std::string&) { return {}; }
+
 bool PcUart::open(const std::string& portName, BaudRate baud) {
     close();
     const auto ports = enumeratePorts();

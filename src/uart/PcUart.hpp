@@ -88,6 +88,10 @@ public:
     /// @return vector of port names (e.g., "COM3", "COM4")
     static std::vector<std::string> enumeratePorts();
 
+    /// What the device on @p portName calls itself ("CrossPad MIDI+Serial"),
+    /// from the system's USB data: the port is not opened. Empty when unknown.
+    static std::string describePort(const std::string& portName);
+
     /// Find COM ports matching a specific USB VID:PID.
     /// Uses Windows SetupAPI to query device hardware IDs.
     /// @return vector of matching port names

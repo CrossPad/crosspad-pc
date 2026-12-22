@@ -11,6 +11,7 @@
 #ifdef _WIN32
 #include <setupapi.h>
 #include <devguid.h>
+#include <devpropdef.h>
 #pragma comment(lib, "setupapi.lib")
 
 /* ── Enumerate COM ports ─────────────────────────────────────────────── */
@@ -103,6 +104,50 @@ std::vector<std::string> PcUart::findPortsByVidPid(uint16_t vid, uint16_t pid)
 
     SetupDiDestroyDeviceInfoList(devInfo);
     return result;
+}
+
+/* ── The device's own name ───────────────────────────────────────────── */
+
+std::string PcUart::describePort(const std::string& portName)
+{
+    // DEVPKEY_Device_BusReportedDeviceDesc: the string the USB device gives,
+    // where the friendly name says "USB Serial Device (COM3)" for every one
+    static const DEVPROPKEY kBusName = {
+        {0x540b947e, 0x8b40, 0x45bc, {0xa8, 0xa2, 0x6a, 0x0b, 0x89, 0x4c, 0xbd, 0xa2}}, 4};
+
+    HDEVINFO devInfo = SetupDiGetClassDevsA(&GUID_DEVCLASS_PORTS, nullptr, nullptr, DIGCF_PRESENT);
+    if (devInfo == INVALID_HANDLE_VALUE) return {};
+
+    std::string name;
+    SP_DEVINFO_DATA dev = {};
+    dev.cbSize = sizeof(SP_DEVINFO_DATA);
+    for (DWORD i = 0; SetupDiEnumDeviceInfo(devInfo, i, &dev); i++) {
+        HKEY devKey = SetupDiOpenDevRegKey(devInfo, &dev, DICS_FLAG_GLOBAL, 0, DIREG_DEV, KEY_READ);
+        if (devKey == INVALID_HANDLE_VALUE) continue;
+        char port[64] = {};
+        DWORD size = sizeof(port) - 1, type = 0;
+        const bool here = RegQueryValueExA(devKey, "PortName", nullptr, &type, (LPBYTE)port, &size)
+                              == ERROR_SUCCESS && portName == port;
+        RegCloseKey(devKey);
+        if (!here) continue;
+
+        wchar_t wide[256] = {};
+        DEVPROPTYPE propType = 0;
+        char text[768] = {};
+        if (SetupDiGetDevicePropertyW(devInfo, &dev, &kBusName, &propType, (PBYTE)wide,
+                                      sizeof(wide) - sizeof(wchar_t), nullptr, 0) && wide[0]) {
+            WideCharToMultiByte(CP_UTF8, 0, wide, -1, text, sizeof(text) - 1, nullptr, nullptr);
+            name = text;
+        } else if (SetupDiGetDeviceRegistryPropertyA(devInfo, &dev, SPDRP_FRIENDLYNAME, nullptr,
+                                                     (PBYTE)text, sizeof(text) - 1, nullptr)) {
+            name = text;
+            const size_t com = name.rfind(" (" + portName + ")");
+            if (com != std::string::npos) name.erase(com);
+        }
+        break;
+    }
+    SetupDiDestroyDeviceInfoList(devInfo);
+    return name;
 }
 
 /* ── Open / Close ────────────────────────────────────────────────────── */
@@ -327,23 +372,43 @@ static bool readHexId(const std::string& path, uint16_t& out)
     return true;
 }
 
+/// The sysfs directory of the USB device behind a tty, empty when it has none.
+static std::string usbDeviceDir(const std::string& port)
+{
+    // /sys/class/tty/<tty>/device is the USB interface; its USB device, the
+    // one with idVendor/idProduct, is a directory or two above.
+    const std::string link = "/sys/class/tty/" + port.substr(port.find_last_of('/') + 1) + "/device";
+    char real[PATH_MAX];
+    if (!realpath(link.c_str(), real)) return {};
+    std::string dir = real;
+    for (int up = 0; up < 3 && !dir.empty(); up++) {
+        uint16_t id = 0;
+        if (readHexId(dir + "/idVendor", id)) return dir;
+        dir = dir.substr(0, dir.find_last_of('/'));
+    }
+    return {};
+}
+
+std::string PcUart::describePort(const std::string& portName)
+{
+    const std::string dir = usbDeviceDir(portName);
+    std::string name;
+    if (!dir.empty()) {
+        std::ifstream f(dir + "/product");
+        std::getline(f, name);
+    }
+    return name;
+}
+
 std::vector<std::string> PcUart::findPortsByVidPid(uint16_t vid, uint16_t pid)
 {
     std::vector<std::string> result;
     for (const auto& port : enumeratePorts()) {
-        // /sys/class/tty/<tty>/device is the USB interface; its USB device,
-        // the one with idVendor/idProduct, is a directory or two above.
-        const std::string link = "/sys/class/tty/" + port.substr(5) + "/device";
-        char real[PATH_MAX];
-        if (!realpath(link.c_str(), real)) continue;
-        std::string dir = real;
-        for (int up = 0; up < 3 && !dir.empty(); up++) {
-            uint16_t v = 0, p = 0;
-            if (readHexId(dir + "/idVendor", v) && readHexId(dir + "/idProduct", p)) {
-                if (v == vid && p == pid) result.push_back(port);
-                break;
-            }
-            dir = dir.substr(0, dir.find_last_of('/'));
+        const std::string dir = usbDeviceDir(port);
+        uint16_t v = 0, p = 0;
+        if (!dir.empty() && readHexId(dir + "/idVendor", v) && readHexId(dir + "/idProduct", p)
+            && v == vid && p == pid) {
+            result.push_back(port);
         }
     }
     return result;
@@ -531,6 +596,7 @@ std::vector<std::string> PcUart::readLines()
 
 std::vector<std::string> PcUart::enumeratePorts() { return {}; }
 std::vector<std::string> PcUart::findPortsByVidPid(uint16_t, uint16_t) { return {}; }
+std::string PcUart::describePort(const std::string&) { return {}; }
 bool PcUart::open(const std::string&, BaudRate) { return false; }
 void PcUart::close() {}
 PcUart::~PcUart() {}

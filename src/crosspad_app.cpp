@@ -416,6 +416,33 @@ void crosspad_app_toggle_fullscreen() {
 #endif
 }
 
+/* ── The USB jack ───────────────────────────────────────────────────── */
+
+/// The ports the USB jack's list shows, in its order; LVGL thread.
+static std::vector<std::string> s_usbShown;
+
+/// Bring the USB jack up to date: its cable, its device and the list of ports,
+/// each by the name its device gives, the port beside it. LVGL thread.
+static void showUsbJack() {
+    auto& jp = stm32Emu.getJackPanel();
+    const std::string open = pcUart.isOpen() ? pcUart.getPortName() : std::string{};
+    auto nameOf = [](const std::string& port) {
+        std::string name = PcUart::describePort(port);
+        return name.empty() ? port : name;
+    };
+    s_usbShown = PcUart::enumeratePorts();
+    std::vector<std::string> names{"(None)"}, details{""};
+    int current = 0;
+    for (const auto& port : s_usbShown) {
+        names.push_back(nameOf(port));
+        details.push_back(names.back() == port ? std::string{} : port.substr(port.find_last_of('/') + 1));
+        if (port == open) current = static_cast<int>(names.size()) - 1;
+    }
+    jp.setDeviceList(EmuJackPanel::USB, names, current, details);
+    jp.setDeviceName(EmuJackPanel::USB, open.empty() ? open : nameOf(open));
+    jp.setConnected(EmuJackPanel::USB, !open.empty());
+}
+
 /* ── Audio/MIDI device enumeration helpers ───────────────────────────── */
 
 #ifdef USE_AUDIO
@@ -1992,19 +2019,8 @@ static void boot_finish()
         }
 #endif
 
-        // USB/UART — enumerate COM ports and auto-connect
+        // USB/UART — auto-connect
         {
-            auto comPorts = PcUart::enumeratePorts();
-            std::vector<std::string> usbPorts;
-            usbPorts.push_back("(None)");
-            int currentIdx = 0;
-            for (size_t i = 0; i < comPorts.size(); i++) {
-                usbPorts.push_back(comPorts[i]);
-                if (comPorts[i] == s_devicePrefs.uartPort)
-                    currentIdx = (int)(i + 1);
-            }
-            jp.setDeviceList(EmuJackPanel::USB, usbPorts, currentIdx);
-
             // Auto-connect: saved port first, then VID/PID detection
             bool connected = false;
             auto baud = static_cast<PcUart::BaudRate>(s_devicePrefs.uartBaud);
@@ -2027,12 +2043,13 @@ static void boot_finish()
                 }
             }
 
-            if (connected) {
-                jp.setConnected(EmuJackPanel::USB, true);
-                jp.setDeviceName(EmuJackPanel::USB, pcUart.getPortName());
-                crosspad::addPlatformCapability(crosspad::Capability::Usb);
-            }
+            if (connected) crosspad::addPlatformCapability(crosspad::Capability::Usb);
+            showUsbJack();
         }
+        // ports come and go: listed anew each time
+        jp.setOnListOpening([](int jackId) {
+            if (jackId == EmuJackPanel::USB) showUsbJack();
+        });
 
         // Device selection callback — handles all jack types
         jp.setOnDeviceSelected([](int jackId, unsigned int deviceIndex) {
@@ -2118,30 +2135,18 @@ static void boot_finish()
 #endif
 
             case EmuJackPanel::USB: {
-                if (deviceIndex == 0) {
+                pcUart.close();
+                std::string port;
+                if (deviceIndex > 0 && deviceIndex <= s_usbShown.size()) port = s_usbShown[deviceIndex - 1];
+                if (port.empty()) {
                     printf("[JackPanel] USB/UART disconnected\n");
-                    pcUart.close();
-                    jp.setConnected(EmuJackPanel::USB, false);
-                    jp.setDeviceName(EmuJackPanel::USB, "");
                     setDevicePrefs([&](DevicePreferences& p) { p.uartPort.clear(); });
                     crosspad::removePlatformCapability(crosspad::Capability::Usb);
-                } else {
-                    auto comPorts = PcUart::enumeratePorts();
-                    unsigned int portIdx = deviceIndex - 1;
-                    if (portIdx < comPorts.size()) {
-                        pcUart.close();
-                        auto baud = static_cast<PcUart::BaudRate>(s_devicePrefs.uartBaud);
-                        if (pcUart.open(comPorts[portIdx], baud)) {
-                            jp.setConnected(EmuJackPanel::USB, true);
-                            jp.setDeviceName(EmuJackPanel::USB, comPorts[portIdx]);
-                            setDevicePrefs([&](DevicePreferences& p) { p.uartPort = comPorts[portIdx]; });
-                            crosspad::addPlatformCapability(crosspad::Capability::Usb);
-                        } else {
-                            jp.setConnected(EmuJackPanel::USB, false);
-                            jp.setDeviceName(EmuJackPanel::USB, "");
-                        }
-                    }
+                } else if (pcUart.open(port, static_cast<PcUart::BaudRate>(s_devicePrefs.uartBaud))) {
+                    setDevicePrefs([&](DevicePreferences& p) { p.uartPort = port; });
+                    crosspad::addPlatformCapability(crosspad::Capability::Usb);
                 }
+                showUsbJack();
                 saveDevicePrefs();
                 break;
             }
@@ -2269,9 +2274,7 @@ static void boot_finish()
         auto baud = static_cast<PcUart::BaudRate>(s_devicePrefs.uartBaud);
         for (auto& port : crosspadPorts) {
             if (pcUart.open(port, baud)) {
-                auto& jp = stm32Emu.getJackPanel();
-                jp.setConnected(EmuJackPanel::USB, true);
-                jp.setDeviceName(EmuJackPanel::USB, port);
+                showUsbJack();
                 setDevicePrefs([&](DevicePreferences& p) { p.uartPort = port; });
                 saveDevicePrefs();
                 crosspad::addPlatformCapability(crosspad::Capability::Usb);
