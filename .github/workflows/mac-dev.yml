@@ -36,7 +36,7 @@ jobs:
         run: |
           brew install blackhole-2ch
           sudo killall coreaudiod || true
-          python3 -m venv venv && venv/bin/pip install -q python-rtmidi
+          python3 -m venv venv && venv/bin/pip install -q python-rtmidi sounddevice numpy
           system_profiler SPAudioDataType
       - name: Run with Cocoa
         if: success() || failure()

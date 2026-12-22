@@ -34,66 +34,125 @@ def cmd(d):
     return json.loads(buf)
 
 
-ok = False
-try:
-    for _ in range(80):
-        if p.poll() is not None:
-            break
+
+
+def wait_up(seconds):
+    end = time.time() + seconds
+    while time.time() < end:
         try:
             cmd({"cmd": "ping"})
-            ok = True
-            break
-        except OSError:
+            return True
+        except (OSError, ValueError):
             time.sleep(0.5)
+    return False
+
+
+def pids():
+    return [int(x) for x in subprocess.run(["pgrep", "-f", "bin/CrossPad"], capture_output=True, text=True).stdout.split()]
+
+
+def front(pid):
+    r = subprocess.run(["osascript", "-e", 'tell application "System Events" to set frontmost of (first process whose unix id is %d) to true' % pid,
+                        "-e", 'delay 1', "-e", 'tell application "System Events" to name of first process whose frontmost is true'],
+                       capture_output=True, text=True, timeout=60)
+    print("frontmost:", r.stdout.strip(), r.stderr.strip())
+
+
+def key_cmd(ch):
+    r = subprocess.run(["osascript", "-e", 'tell application "System Events" to keystroke "%s" using command down' % ch],
+                       capture_output=True, text=True, timeout=60)
+    print("Cmd+" + ch, "sent", r.returncode, r.stderr.strip())
+
+
+def ended(seconds, what):
+    try:
+        p.wait(seconds)
+        print(what, "ended it, exit", p.returncode)
+    except subprocess.TimeoutExpired:
+        print(what, "did NOT end it")
+
+
+def sound():
+    import numpy, sounddevice
+    hole = next(i for i, d in enumerate(sounddevice.query_devices()) if "BlackHole" in d["name"])
+    print(cmd({"cmd": "app_start", "name": "MLPiano"}))
+    time.sleep(2)
+    rec = sounddevice.rec(int(2 * 48000), samplerate=48000, channels=2, device=hole)
+    time.sleep(0.4)
+    cmd({"cmd": "pad_press", "pad": 4})
+    time.sleep(0.6)
+    print("level while held:", cmd({"cmd": "audio_level"}))
+    cmd({"cmd": "pad_release", "pad": 4})
+    sounddevice.wait()
+    print("recorded back from BlackHole: peak", float(numpy.abs(rec).max()), "rms", float(numpy.sqrt((rec ** 2).mean())))
+
+
+def midi_out_from_pads():
+    for app in ("DawControl", "Settings", "MLPiano", "Sampler"):
+        cmd({"cmd": "app_start", "name": app})
+        time.sleep(1.5)
+        while midi_in.get_message():
+            pass
+        cmd({"cmd": "pad_press", "pad": 1})
+        time.sleep(0.2)
+        cmd({"cmd": "pad_release", "pad": 1})
+        time.sleep(0.5)
+        got = []
+        while (m := midi_in.get_message()):
+            got.append(m[0])
+        print("MIDI out from a pad in", app, got[:6])
+
+
+ok = False
+try:
+    ok = wait_up(40)
     if ok:
         time.sleep(3)
-        for name in ("app_list", "stats"):
-            print(name, json.dumps(cmd({"cmd": name}))[:1500])
         shot = cmd({"cmd": "screenshot"})
         open(f"out/{mode}-port.png", "wb").write(base64.b64decode(shot["data"]))
-        if mode == "lcd":   # F11 restarts the simulator with --fullscreen
-            cmd({"cmd": "key", "keycode": 0x40000044})
-            p.wait(30)
-            time.sleep(6)
-            print("restarted, answers", cmd({"cmd": "ping"}))
-            subprocess.run(["pgrep", "-fl", "bin/CrossPad"])
-            subprocess.run(["screencapture", "-x", "out/lcd-fullscreen.png"])
-            subprocess.run(["pkill", "-f", "bin/CrossPad"])
         if mode == "cocoa":
+            front(p.pid)
             subprocess.run(["screencapture", "-x", "out/cocoa-screen.png"])
             outs, ins = cmd({"cmd": "audio_out_list"}), cmd({"cmd": "audio_in_list"})
             print("outs", outs, "\nins", ins)
-            for slot_cmd, lst in (("audio_out_set", outs), ("audio_in_set", ins)):
-                for i, n in enumerate(lst.get("devices", [])):
-                    if "BlackHole" in n:
-                        print(cmd({"cmd": slot_cmd, "slot": 0, "index": i}))
-            print(cmd({"cmd": "app_start", "name": "Piano"}))
-            time.sleep(2)
+            for i, n in enumerate(outs.get("devices", [])):
+                if "BlackHole" in n:
+                    print(cmd({"cmd": "audio_out_set", "slot": 0, "index": i}))
             midi_out.send_message([0x90, 36, 110])
             time.sleep(0.5)
             print("pad after MIDI NoteOn:", cmd({"cmd": "stats"})["pads"][0])
-            print("level", cmd({"cmd": "audio_level"}), cmd({"cmd": "audio_level", "stream": 1}))
             midi_out.send_message([0x80, 36, 0])
-            while midi_in.get_message():
-                pass
-            cmd({"cmd": "pad_press", "pad": 1})
-            time.sleep(0.2)
-            cmd({"cmd": "pad_release", "pad": 1})
-            time.sleep(0.5)
-            got = []
-            while (m := midi_in.get_message()):
-                got.append(m[0])
-            print("MIDI out from a pad:", got[:6])
-            time.sleep(3)
-            print("still answers", cmd({"cmd": "ping"}))
-            r = subprocess.run(["osascript", "-e", 'tell application "System Events" to keystroke "q" using command down'],
-                               capture_output=True, text=True, timeout=60)
-            print("Cmd+Q sent", r.returncode, r.stderr)
-            try:
-                p.wait(15)
-                print("Cmd+Q ended it")
-            except subprocess.TimeoutExpired:
-                print("Cmd+Q did NOT end it")
+            for step in (sound, midi_out_from_pads):
+                try:
+                    step()
+                except Exception as e:
+                    print(step.__name__, "failed:", repr(e))
+            front(p.pid)
+            key_cmd("q")
+            ended(15, "Cmd+Q")
+        if mode == "lcd":
+            # F11 restarts the simulator with the other flag, both ways
+            for turn in ("to fullscreen", "back"):
+                before = pids()
+                cmd({"cmd": "key", "keycode": 0x40000044})
+                end = time.time() + 30
+                while time.time() < end and any(x in pids() for x in before):
+                    time.sleep(0.3)
+                up = wait_up(40)
+                print("F11", turn, "old", before, "now", pids(), "answers", up)
+                subprocess.run(["ps", "-o", "pid,stat,command", "-p", ",".join(map(str, pids() or [1]))])
+                if not up:
+                    for x in pids():
+                        subprocess.run(["sample", str(x), "3", "-file", f"out/restart-{x}-sample.txt"])
+                    ok = False
+                    break
+                time.sleep(3)
+                subprocess.run(["screencapture", "-x", f"out/lcd-{turn[0]}.png"])
+            if ok and pids():
+                front(pids()[0])
+                key_cmd("w")
+                time.sleep(5)
+                print("after Cmd+W alive:", pids())
 finally:
     if p.poll() is None:
         p.terminate()
@@ -103,6 +162,7 @@ finally:
             print("did not end on SIGTERM; sampling")
             subprocess.run(["sample", str(p.pid), "2", "-file", f"out/{mode}-sample.txt"])
             p.kill()
+    subprocess.run(["pkill", "-f", "bin/CrossPad"])
     log.close()
     print("exit", p.returncode)
     print(open(f"out/{mode}.log").read()[-8000:])
