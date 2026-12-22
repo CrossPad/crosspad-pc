@@ -719,8 +719,7 @@ static std::string handle_enc_group() {
 
 /* Every label on screen whose text holds "text" (case-insensitive), on the
  * active screen and the layers above it, with the box of the nearest
- * clickable widget around it -- a journey taps a button by its name, encoder
- * group or not (the apps build theirs on the board only). */
+ * clickable widget around it -- a journey taps a button by its name. */
 static void find_labels(lv_obj_t* obj, const std::string& want, std::string& out, int& n) {
     if (!obj || lv_obj_has_flag(obj, LV_OBJ_FLAG_HIDDEN)) return;
     if (lv_obj_check_type(obj, &lv_label_class)) {

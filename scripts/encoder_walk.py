@@ -53,9 +53,11 @@ PAD_FIELD = 12
 OTHER_WAY = [
     ("Sequencer", r"^obj 0,\d+ \d+x\d+$"),          # the bar strip: POS, held, opens the scene window
     ("Sampler", r"^(obj|button) .*\d{3}x\d+"),       # the wave: FILE beside it; the editor's: START and END
+    ("Arrange|Song", r"^obj \d+,\d+ \d+x(14|26)$"),   # the ruler: POS; the song's strip: the rows under it
     ("Recorder|Slicer", r"^obj \d+,\d+ 3\d\dx"),     # the wave: START and END, SEL and MOVE
     (".*", r"^list_(button|text)"),                 # the explorer's other pane: into a folder and back
-]
+]# What opens when the encoder is held on an item instead of clicked.
+HOLD = [("home", r"^obj '\w "), ("Sequencer", r"'POS ")]
 
 Finding = collections.namedtuple("Finding", "app screen kind what")
 
@@ -241,7 +243,7 @@ class Screen:
 
     def field(self, n):
         """One of a grid of pads."""
-        like = [m for m in self.nodes if m["acts"] and (m["w"], m["h"]) == (n["w"], n["h"])]
+        like = [m for m in self.nodes if m["acts"] and abs(m["w"] - n["w"]) < 3 and m["h"] == n["h"]]
         return len(like) >= PAD_FIELD and len({m["x"] for m in like}) >= 4
 
     def unreachable(self):
@@ -342,15 +344,18 @@ class Walk:
             like[s.group[i]["w"], s.group[i]["h"]].append(i)
         pads = [i for same in like.values() for i in same[1:]
                 if len(same) >= PAD_FIELD and len({s.group[k]["x"] for k in same}) >= 4]
-        skip = set(s.items() if self.app == "home" else pads)
+        skip = set(pads)
+        if self.app == "home" and not self.path:   # its tiles start the apps: More is a page of its own
+            skip = {i for i in s.items() if "More" not in s.label(i)}
         for i in s.items():
             if i in skip:
                 continue
             if time.time() > self.end:
                 self.note("budget", "not everything was pressed in the time given")
                 return False
-            if not self.press_item(app, shape, i, route):
-                return False
+            for held in (0, 0.7):
+                if not self.press_item(app, shape, i, route, held):
+                    return False
         return True
 
     def ring(self, s):
@@ -424,7 +429,9 @@ class Walk:
             r[0] += o["x"] - n["x"]
             r[1] += o["y"] - n["y"]
             if differ(lit, self.sim.picture(r)) < 12:
-                self.note("invisible", s.name(n))
+                time.sleep(0.3)            # a busy computer draws late
+                if differ(lit, self.sim.picture(r)) < 12:
+                    self.note("invisible", s.name(n))
         else:                              # the step scrolled it away: step back, and compare with its like
             self.sim.rotate(-1)
             back = Screen(self.sim)
@@ -464,7 +471,8 @@ class Walk:
 
     def leave_edit(self, s):
         """A press ends an edit, a power click at the latest. A scrolled page is left by turning."""
-        if s.focus is not None and s.focus in s.node and s.node[s.focus]["cls"] in ("obj", "image"):
+        n = s.node.get(s.focus)
+        if n and (n["cls"] in ("obj", "image") or n["w"] * n["h"] <= 16 * s.scale ** 2):   # or a hidden knob object
             for _ in range(30):
                 self.sim.rotate(4)
                 t = Screen(self.sim)
@@ -487,35 +495,40 @@ class Walk:
             return False
         return True
 
-    def press_item(self, app, shape, i, route):
+    def press_item(self, app, shape, i, route, held=0):
         """Press one item, look at what came of it, return to the screen. False: the screen is gone."""
+        if held and not any(a == self.app for a, _ in HOLD):
+            return True
         s = self.go(i)
         if s is None or not self.same(s, app, shape):
             if self.verbose:
                 print("     again", i, s and s.app, app, s and alike(s.shape(), shape), flush=True)
             return self.again(app, shape, route)
         label = s.label(i)
-        what = (tuple(self.path), re.sub(r"[\d.+-]+", "#", label))
+        what = (tuple(self.path), re.sub(r"[\d.+-]+", "#", label), held)
         if NEVER.search(label) or what in self.pressed:
+            return True
+        if held and not any(a == self.app and re.search(like, label) for a, like in HOLD):
             return True
         self.pressed.add(what)
         if self.verbose:
             print("     press", label, flush=True)
-        self.sim.press()
+        self.sim.press(held)
         t = Screen(self.sim)
         if self.same(t, app, shape):
             if t.editing:
                 self.sim.rotate(1)
                 t = Screen(self.sim)
                 self.sim.rotate(-1)
-            time.sleep(0 if t.focus is not None else 0.4)
-            t = Screen(self.sim)
+            if t.focus is None or t.focus not in t.node or t.visible(t.node[t.focus]) < 0.5:
+                time.sleep(0.5)            # the net's turn (nav_watch_start())
+                t = Screen(self.sim)
             if t.focus is None:
                 self.note("lost", f"after pressing {label}")
             elif t.focus in t.node and t.visible(t.node[t.focus]) < 0.5 or t.focus not in t.node:
                 self.note("off-screen", f"{t.label(t.focus)} after pressing {label}")
             return not t.editing or self.leave_edit(t) or self.again(app, shape, route)
-        self.path.append(re.sub(r"^\w+ ", "", label).strip("'"))
+        self.path.append(("hold " if held else "") + re.sub(r"^\w+ ", "", label).strip("'"))
         time.sleep(0.3)
         t = Screen(self.sim)
         if not any(a == t.app and alike(t.shape(), old) > 0.6 for a, old in self.seen) and t.app == app:
