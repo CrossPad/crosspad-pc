@@ -19,6 +19,17 @@ static lv_display_t * s_disp = NULL;
 extern void crosspad_platform_start(lv_display_t * disp);
 #endif
 
+#ifdef __APPLE__
+/* A window of real pixels on a Retina screen: without the flag macOS draws it
+ * at half of them and scales up. LVGL's SDL driver passes no flags, so it is
+ * compiled with SDL_CreateWindow renamed to this (CMakeLists.txt). The window
+ * and the mouse stay in points; the renderer's output is what has the pixels. */
+SDL_Window * cp_sdl_create_window(const char * title, int x, int y, int w, int h, Uint32 flags)
+{
+  return SDL_CreateWindow(title, x, y, w, h, flags | SDL_WINDOW_ALLOW_HIGHDPI);
+}
+#endif
+
 /* The mouse as the board's touch panel. Not LVGL's lv_sdl_mouse: its event
  * handler finds its indev by comparing read_cb against its own, so the
  * moment crosspad-gui's touch_gesture wraps read_cb -- as it does the panel's

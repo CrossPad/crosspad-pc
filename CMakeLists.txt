@@ -333,6 +333,9 @@ if(NOT CP_LVGL_DIR STREQUAL "${CMAKE_SOURCE_DIR}/lvgl")
 endif()
 add_subdirectory(${CP_LVGL_DIR} lvgl)
 target_include_directories(lvgl PUBLIC ${PROJECT_SOURCE_DIR} ${SDL2_INCLUDE_DIRS})
+if(APPLE)
+    target_compile_definitions(lvgl PRIVATE SDL_CreateWindow=cp_sdl_create_window)   # src/hal/hal.c
+endif()
 
 # Montserrat with European diacritics comes from crosspad-gui (src/fonts/,
 # compiled with the gui sources below); LVGL's own copies leave its build.
