@@ -520,6 +520,7 @@ class Walk:
 
     def look(self, s, n):
         """The display with the focus on @p n, kept for one_mark()."""
+        name = s.name(n)
         below = lambda s: [m for m in s.nodes if m["y"] > s.bar_h]   # the bar's figures never rest
         p = Picture(self.sim, s.lcd)
         for _ in range(6):                 # at rest, and the widgets those of the picture
@@ -540,7 +541,7 @@ class Walk:
                  if id(m) in shown and m["w"] * m["h"] < 0.4 * s.lcd[2] * s.lcd[3] and s.visible(m) == 1]
         p.scale = s.scale
         if n["w"] * n["h"] > 16 * s.scale ** 2:   # a hidden knob object has its cursor elsewhere
-            self.looks.append((s.name(n), n, p, boxes))
+            self.looks.append((name, n, p, boxes))
         return p
 
     def one_mark(self):
