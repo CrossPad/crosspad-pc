@@ -1119,11 +1119,11 @@ if(WIN32)
         )
     endif()
 
-    # A clean Windows has no Visual C++ runtime (MSVCP140.dll): it ships beside
-    # the exe, as SDL2.dll does.
+    # A clean Windows has no Visual C++ runtime (MSVCP140.dll): unless it is
+    # linked in, it ships beside the exe, as SDL2.dll does.
     set(CMAKE_INSTALL_SYSTEM_RUNTIME_LIBS_SKIP ON)
     include(InstallRequiredSystemLibraries)
-    if(CMAKE_INSTALL_SYSTEM_RUNTIME_LIBS)
+    if(CMAKE_INSTALL_SYSTEM_RUNTIME_LIBS AND NOT CMAKE_MSVC_RUNTIME_LIBRARY STREQUAL "MultiThreaded")
         add_custom_command(TARGET CrossPad POST_BUILD
             COMMAND ${CMAKE_COMMAND} -E copy_if_different
                 ${CMAKE_INSTALL_SYSTEM_RUNTIME_LIBS} "$<TARGET_FILE_DIR:CrossPad>"
