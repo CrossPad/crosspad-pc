@@ -22,13 +22,11 @@ TEST_CASE("MIDI port: the saved one, a CrossPad, then the first that is no loop"
     CHECK(choosePort({ports[0], ports[1]}, "") == 1);
     CHECK(choosePort({ports[0]}, "") == -1);
     CHECK(choosePort({ports[0]}, ports[0]) == 0);   // asked for by name
+    CHECK(choosePort({"Microsoft GS Wavetable Synth 0", "Keys 1"}, "") == 1);
     CHECK(choosePort({}, "Keys") == -1);
 }
 
-std::string pc_platform_resolve_profile_dir()
-{
-    return (std::filesystem::temp_directory_path() / "crosspad_prefs_test").string();
-}
+std::string pc_platform_resolve_profile_dir();   // test_runtime_apps.cpp's
 
 TEST_CASE("Device preferences: every one comes back, under its key", "[settings]")
 {
@@ -55,5 +53,5 @@ TEST_CASE("Device preferences: every one comes back, under its key", "[settings]
     CHECK(s_devicePrefs.audioOut[0] == "A");
     CHECK(s_devicePrefs.midiIn == "in \"quoted\"");
     CHECK(s_devicePrefs.uartBaud == 9600);
-    std::filesystem::remove_all(dir);
+    std::filesystem::remove(dir + "/device_preferences.json");
 }

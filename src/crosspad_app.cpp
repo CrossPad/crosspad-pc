@@ -7,6 +7,9 @@
  */
 
 #include "crosspad_app.hpp"
+#ifndef __EMSCRIPTEN__
+#include "runtime/RuntimeApps.hpp"
+#endif
 
 #include "DevicePrefs.hpp"
 #include "hal/hal.h"
@@ -208,7 +211,6 @@ static void LoadMainScreen(lv_obj_t* parent) {
     auto& orch = crosspad_gui::AppOrchestrator::getInstance();
 
     crosspad_gui::MainScreenConfig config;
-    config.encoder        = crosspad_gui::getGuiPlatform().getNavigationEncoder();
     config.on_select      = crosspad_gui::AppOrchestrator::onAppSelected;
     config.on_close       = crosspad_gui::AppOrchestrator::onPopupClose;
     config.button_size    = APP_BUTTON_SIZE;
@@ -348,6 +350,9 @@ static void boot_finish()
         extern void AppRegistry_InitAll();
         AppRegistry_InitAll();
     }
+#ifndef __EMSCRIPTEN__
+    pc_apps::start();
+#endif
     crosspad_gui::launcher_register_power_off();
 
     /* Styles, orchestrator, main screen */

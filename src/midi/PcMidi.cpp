@@ -47,13 +47,21 @@ static std::vector<std::string> portNames(Rt& rt)
 std::vector<std::string> PcMidi::ports(bool isOut)
 {
     if (midiOff()) return {};
+    // One pair for every look: a new RtMidiIn is a new client to ALSA, and on a
+    // computer with no MIDI input it prints a warning.
+    static std::mutex s_lock;
+    static std::unique_ptr<RtMidiOut> s_out;
+    static std::unique_ptr<RtMidiIn>  s_in;
+    std::lock_guard<std::mutex> lk(s_lock);
     // RtMidi throws when the system has no MIDI backend (no ALSA sequencer).
     try {
-        if (isOut) { RtMidiOut rt; return portNames(rt); }
-        RtMidiIn rt;
-        return portNames(rt);
-    } catch (const RtMidiError& e) {
-        printf("[MIDI] cannot list %s ports: %s\n", isOut ? "output" : "input", e.what());
+        if (isOut) {
+            if (!s_out) s_out = std::make_unique<RtMidiOut>();
+            return portNames(*s_out);
+        }
+        if (!s_in) s_in = std::make_unique<RtMidiIn>();
+        return portNames(*s_in);
+    } catch (const RtMidiError&) {
         return {};
     }
 }

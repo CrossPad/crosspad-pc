@@ -38,10 +38,11 @@ extern "C" {
 lv_display_t * sdl_hal_init(int32_t w, int32_t h);
 
 /**
- * The rotary encoder input device (LVGL's SDL mousewheel driver: wheel to
- * rotate, middle click to push). NULL before sdl_hal_init().
+ * The rotary encoder input device: wheel to rotate, middle click to push
+ * (encoder.cpp). NULL before sdl_hal_init().
  */
 lv_indev_t * sdl_hal_get_encoder(void);
+lv_indev_t * sdl_encoder_create(lv_display_t * disp);
 
 /* The mouse, as the board's touch panel (see hal.c). */
 lv_indev_t * sdl_hal_get_mouse(void);
@@ -50,6 +51,12 @@ lv_indev_t * sdl_hal_get_mouse(void);
  * lv_sdl_window_get_window(); there it is the window of the display's renderer. */
 struct SDL_Window;
 struct SDL_Window * sdl_hal_window(lv_display_t * disp);
+
+/**
+ * A window that shows a picture of one size (the device, --lcd): at the
+ * monitor's scaling, and no larger than the screen. After sdl_hal_init().
+ */
+void sdl_hal_fit_window(lv_display_t * disp);
 
 /**
  * The window over the whole monitor (desktop fullscreen), the display scaled

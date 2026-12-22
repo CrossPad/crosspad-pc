@@ -1,0 +1,7 @@
+{
+  "id": "step-seq",
+  "name": "Step Seq",
+  "version": "1.0",
+  "type": "process",
+  "entry": "main.py"
+}

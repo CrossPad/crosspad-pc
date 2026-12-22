@@ -19,15 +19,22 @@ inline bool sharesName(std::string a, std::string b)
     return !a.empty() && !b.empty() && (a.find(b) != std::string::npos || b.find(a) != std::string::npos);
 }
 
-/// The saved port, else a CrossPad, else the first that is not ALSA's loop
-/// back to ourselves; -1 for none.
+/// A port nobody means when they pick none: ALSA's loop back to ourselves, and
+/// Windows' synthesizer, which would play every pad a second time as a piano.
+inline bool isNoFallback(const std::string& port)
+{
+    return sharesName(port, "Midi Through") || sharesName(port, "Microsoft GS Wavetable");
+}
+
+/// The saved port, else a CrossPad, else the first fit for a fallback; -1 for
+/// none.
 inline int choosePort(const std::vector<std::string>& ports, const std::string& saved)
 {
     for (const std::string& name : {saved, std::string("CrossPad")})
         for (size_t i = 0; i < ports.size(); ++i)
             if (sharesName(ports[i], name)) return (int)i;
     for (size_t i = 0; i < ports.size(); ++i)
-        if (!sharesName(ports[i], "Midi Through")) return (int)i;
+        if (!isNoFallback(ports[i])) return (int)i;
     return -1;
 }
 

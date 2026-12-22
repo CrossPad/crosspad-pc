@@ -9,9 +9,9 @@
  * FreeRTOS worker tasks all called it, racing the LVGL task's allocator: a
  * corrupt TLSF heap, and a segfault somewhere later.
  *
- * post() is lv_async_call() for every thread. On Linux the simulator links
- * with --wrap=lv_async_call, so the calls crosspad-gui and the apps make
- * themselves come through here too.
+ * post() is lv_async_call() for every thread. On Linux and macOS lv_async_call
+ * itself is defined here (CMakeLists.txt renames LVGL's), so the calls
+ * crosspad-gui and the apps make themselves come through here too.
  */
 #pragma once
 

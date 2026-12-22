@@ -1,0 +1,7 @@
+{
+  "id": "pad-visualiser",
+  "name": "Pad Visualiser",
+  "version": "1.0",
+  "type": "process",
+  "entry": "main.py"
+}

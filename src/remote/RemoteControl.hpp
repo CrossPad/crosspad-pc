@@ -45,6 +45,7 @@
  *                             the layers above, with the box of the clickable
  *                             widget around each: tap a button by its name
  *   app_list                — registered apps + the running one
+ *   runtime_apps            — installed runtime apps, their state and last log lines
  *                             (parity with the board's APP_LIST verb)
  *   smpl_peak               — sample engine peak, free sample slots, load
  *                             (parity with the board's SMPL_PEAK verb)

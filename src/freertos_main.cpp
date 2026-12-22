@@ -5,7 +5,7 @@
  * Runs the same CrossPad GUI as main.cpp but under FreeRTOS scheduler.
  */
 
-#ifdef _MSC_VER
+#ifdef _WIN32
   #include <Windows.h>
 #elif !defined(__EMSCRIPTEN__)
   #include "freertos/posix/port_idle.h"
@@ -25,6 +25,7 @@
 #endif
 #ifndef __EMSCRIPTEN__
 #include "fw/PcFirmware.hpp"
+#include "runtime/AppPackage.hpp"
 #endif
 #include "remote/RemoteControl.hpp"
 #include "crosspad-gui/components/touch_gesture.h"
@@ -32,6 +33,9 @@
 #include "pc_stubs/CrashHandler.hpp"
 #include "pc_stubs/ShutdownSignals.hpp"
 #include "pc_stubs/pc_platform.h"
+#ifdef __APPLE__
+#include "freertos/posix_main_thread.h"
+#endif
 
 #include "crosspad/app/AppVersions.hpp"
 
@@ -57,7 +61,7 @@ void vApplicationMallocFailedHook(void)
 #if defined(__EMSCRIPTEN__)
 /* Every task is blocked: hand the CPU back to the page (src/freertos/wasm/port.c). */
 void vApplicationIdleHook(void) { vPortWasmIdle(); }
-#elif defined(_MSC_VER)
+#elif defined(_WIN32)
 void vApplicationIdleHook(void) { Sleep(1); }
 #else
 void vApplicationIdleHook(void) { if (pc_idle_woken() && s_lvglTask) xTaskNotifyGive(s_lvglTask); }
@@ -110,6 +114,16 @@ static void lvgl_task(void* pvParameters)
 {
     (void)pvParameters;
     printf("Starting LVGL task\n");
+#ifdef _WIN32
+    // The FreeRTOS port asked for the realtime class, which starves the desktop
+    // and, run by an administrator, gets it. Ahead of ordinary programs is
+    // enough for the audio; and Windows 11 is not to coarsen the 1 ms timer of
+    // a covered or minimised window, which the audio thread paces itself by.
+    SetPriorityClass(GetCurrentProcess(), ABOVE_NORMAL_PRIORITY_CLASS);
+    PROCESS_POWER_THROTTLING_STATE timer = {PROCESS_POWER_THROTTLING_CURRENT_VERSION,
+                                            PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION, 0};
+    SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, &timer, sizeof(timer));
+#endif
 #ifdef __EMSCRIPTEN__
     // The page keeps its keyboard: SDL listens only on its own canvas.
     SDL_SetHint(SDL_HINT_EMSCRIPTEN_KEYBOARD_ELEMENT, "#cpsim-canvas");
@@ -135,7 +149,11 @@ static void lvgl_task(void* pvParameters)
             ? sdl_hal_init(Stm32EmuWindow::LCD_W, Stm32EmuWindow::LCD_H)
             : sdl_hal_init(Stm32EmuWindow::WIN_W, Stm32EmuWindow::WIN_H);
     }
-    if (crosspad_app_fullscreen() && !crosspad_app_hires()) sdl_hal_fullscreen(disp);
+    if (crosspad_app_fullscreen()) {
+        if (!crosspad_app_hires()) sdl_hal_fullscreen(disp);
+    } else if (!crosspad_app_hires()) {
+        sdl_hal_fit_window(disp);
+    }
     lv_display_add_event_cb(disp, [](lv_event_t*) { s_drawnAt = lv_tick_get(); }, LV_EVENT_RENDER_READY, nullptr);
     crosspad_app_init();
 #ifdef __EMSCRIPTEN__
@@ -188,6 +206,17 @@ static void lvgl_task(void* pvParameters)
 
 int main(int argc, char** argv)
 {
+#ifdef _WIN32
+    // A windowed program starts with no console: run from one, it writes there
+    // (output that is redirected or piped already goes where it was told).
+    if (!GetStdHandle(STD_OUTPUT_HANDLE) && AttachConsole(ATTACH_PARENT_PROCESS)) {
+        freopen("CONOUT$", "w", stdout);
+        freopen("CONOUT$", "w", stderr);
+    }
+#else
+    // Line by line into a log file too: a hang or a kill keeps what was said.
+    setvbuf(stdout, nullptr, _IOLBF, 0);
+#endif
     // Report what this build was made of and exit — the simulator's equivalent
     // of the firmware's APP_VERSIONS over CDC, so the app manager can ask both
     // the same question.
@@ -206,6 +235,11 @@ int main(int argc, char** argv)
         printf("APPVER: end count=%zu\n", crosspad::appVersionCount());
         return 0;
     }
+
+#ifndef __EMSCRIPTEN__
+    const int appsDone = pc_apps::runCommandLine(argc, argv);
+    if (appsDone >= 0) return appsDone;
+#endif
 
     for (int i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--lcd") == 0) crosspad_app_set_lcd_only(true);
@@ -226,6 +260,9 @@ int main(int argc, char** argv)
     pc_install_crash_handler((pc_platform_resolve_profile_dir() + "/crash.log").c_str());
 #endif
 
+#ifdef __APPLE__
+    cp_main_thread_adopt_next_task();   // Cocoa wants the window on this thread
+#endif
     if (xTaskCreate(lvgl_task, "LVGL", 8192, NULL, 1, &s_lvglTask) != pdPASS) {
         printf("Error creating LVGL task\n");
     }
@@ -243,6 +280,10 @@ int main(int argc, char** argv)
         sigaction(SIGALRM, &tick, nullptr);
     }
 #endif
+#ifdef __APPLE__
+    cp_main_thread_run();
+#else
     vTaskStartScheduler();
+#endif
     return 0;
 }

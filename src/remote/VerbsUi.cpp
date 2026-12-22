@@ -9,6 +9,7 @@
 #include "RemoteCursor.hpp"
 #include "crosspad_app.hpp"
 #include "hal/hal.h"
+#include "runtime/RuntimeApps.hpp"
 #include "stm32_emu/Stm32EmuWindow.hpp"
 
 #include "crosspad-gui/components/app_orchestrator.h"
@@ -16,6 +17,7 @@
 #include "crosspad-gui/components/status_bar.h"
 #include "crosspad-gui/components/touch_gesture.h"
 #include "crosspad-gui/components/transport_bar.h"
+#include "crosspad-gui/components/ui_probe.h"
 #include "crosspad-gui/platform/IGuiPlatform.h"
 #include "crosspad/control/PadInput.hpp"
 #include "crosspad/pad/PadManager.hpp"
@@ -194,6 +196,13 @@ static std::vector<uint8_t> pixels_to_png(const uint8_t* bgra, int w, int h) {
     return png;
 }
 
+/// Megabytes, so past the JSON document, behind what is in it.
+static void append_data(Reply& r, const std::string& base64) {
+    serializeJson(r.json, r.raw);
+    r.raw.back() = ',';
+    r.raw += "\"data\":\"" + base64 + "\"}";
+}
+
 /* PNG of the window, or of the panel: {file?, region: "lcd"?, cursor?}. The
  * picture is in window pixels, the layout in LVGL units, and they differ by
  * the SDL zoom (HiDPI): the reply says where the panel is in the picture, so
@@ -225,6 +234,24 @@ static void screenshot(const Args& a, Reply& r) {
         lv_refr_now(s_disp);   // back on the window at once
     }
     if (!ok) throw Refused("display buffer not readable");
+
+    // The bytes themselves (BGRA) of x, y, w, h of the picture: for a test that
+    // compares two of them and has no PNG decoder.
+    if (a.text("format") == "raw") {
+        const int x0 = std::clamp(a.num("x"), 0, rect.w), y0 = std::clamp(a.num("y"), 0, rect.h);
+        const int cw = std::clamp(a.num("w", rect.w), 0, rect.w - x0);
+        const int ch = std::clamp(a.num("h", rect.h), 0, rect.h - y0);
+        std::vector<uint8_t> cut;
+        cut.reserve((size_t)cw * ch * 4);
+        for (int y = y0; y < y0 + ch; ++y) {
+            const uint8_t* row = &pixels[((size_t)y * rect.w + x0) * 4];
+            cut.insert(cut.end(), row, row + (size_t)cw * 4);
+        }
+        r["width"]  = cw;
+        r["height"] = ch;
+        r["format"] = "raw";
+        return append_data(r, base64_encode(cut.data(), cut.size()));
+    }
     const std::vector<uint8_t> png = pixels_to_png(pixels.data(), rect.w, rect.h);
 
     r["width"]  = rect.w;
@@ -247,9 +274,7 @@ static void screenshot(const Args& a, Reply& r) {
     r["lcd_size"][1]   = panel.h;
     r["scale"]         = zoom;
     if (!file.empty()) return;
-    serializeJson(r.json, r.raw);   // megabytes: past the document
-    r.raw.back() = ',';
-    r.raw += "\"data\":\"" + base64_encode(png.data(), png.size()) + "\"}";
+    append_data(r, base64_encode(png.data(), png.size()));
 }
 
 /* ── Mouse ────────────────────────────────────────────────────────────── */
@@ -391,15 +416,25 @@ static const char* first_label_in(lv_obj_t* scope, int depth) {
 static void enc_group(const Args&, Reply& r) {
     lv_group_t* g = encoder_group();
     const uint32_t n = g ? lv_group_get_obj_count(g) : 0;
-    r["count"] = n;
+    r["count"]   = n;
+    r["focus"]   = -1;
+    r["editing"] = g && lv_group_get_editing(g);
     const JsonArray items = r["items"].to<JsonArray>();
     for (uint32_t i = 0; i < n; ++i) {
         lv_obj_t* o = lv_group_get_obj_by_index(g, i);
+        if (o == lv_group_get_focused(g)) r["focus"] = i;
+        // What LVGL's walk passes over: disabled, or something above it hidden.
+        bool skipped = lv_obj_has_state(o, LV_STATE_DISABLED);
+        for (lv_obj_t* p = o; p && !skipped; p = lv_obj_get_parent(p)) skipped = lv_obj_has_flag(p, LV_OBJ_FLAG_HIDDEN);
         const char* label = first_label_in(o, 3);
         if (!label && o) label = first_label_in(lv_obj_get_parent(o), 1);
         const JsonObject item = items.add<JsonObject>();
         item["i"] = i;
         set_box(item, o);
+        item["skipped"] = skipped;
+#if __has_include("crosspad-gui/components/nav_group.h")   // a board's checkout may be older
+        item["bar"] = crosspad_gui::transportbar_owns(o);
+#endif
         item["label"] = std::string(label ? label : "");
     }
 }
@@ -435,6 +470,19 @@ static void ui_find(const Args& a, Reply& r) {
     for (lv_obj_t* root : {lv_screen_active(), lv_layer_top(), lv_layer_sys()})
         find_labels(root, lower(a.text("text")), items);
     r["count"] = items.size();
+}
+
+/* The board's UI_TREE: every visible widget, with what a finger and what the
+ * encoder can do with it (crosspad-gui ui_probe.h). scripts/encoder_walk.py
+ * lives on it. */
+static void ui_tree(const Args&, Reply& r) {
+    static std::vector<crosspad_gui::UiNode> nodes(4096);
+    lv_obj_update_layout(lv_screen_active());
+    lv_obj_update_layout(lv_layer_top());
+    const uint16_t n = crosspad_gui::ui_tree_probe(nodes.data(), (uint16_t)nodes.size());
+    auto* app = crosspad_gui::AppOrchestrator::getInstance().getForegroundApp();
+    crosspad_gui::ui_tree_json(nodes.data(), n, app ? app->getName() : "-", r.raw);
+    r.raw.replace(0, 1, "{\"ok\":true,");
 }
 
 /* The top row: which of the two bars is the page the encoder works on, where
@@ -541,6 +589,7 @@ static void encoder_rotate(const Args& a, Reply& r) {
     ev.type = SDL_MOUSEWHEEL;
     ev.wheel.windowID = SDL_GetWindowID(sdl_hal_window(s_disp));
     ev.wheel.y = a.num("delta");
+    ev.wheel.which = CROSSPAD_REMOTE_MOUSE_ID;   // exact: not sped up
     SDL_PushEvent(&ev);
     r["delta"] = a.num("delta");
 }
@@ -576,9 +625,11 @@ remote::Verbs remote::uiVerbs() {
         {"drag", drag},
         {"top_bar", top_bar},
         {"enc_group", enc_group},
+        {"ui_tree", ui_tree},
         {"ui_find", ui_find},
         {"app_list", app_list},
         {"app_start", app_start},
+        {"runtime_apps", [](const Args&, Reply& r) { r.raw = pc_apps::statusJson(); }},
         {"power_click", power_click},
         {"power_hold", power_hold},
         {"power_press", power_press},
