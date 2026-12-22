@@ -47,7 +47,8 @@ public:
     void handleEncoderPress(bool pressed);
 
     /// Forward mouse wheel delta to the virtual encoder rotation.
-    void handleEncoderWheel(int dy);
+    /// The knob in the picture turns by @p dy steps of the wheel.
+    void turnKnob(int dy) { front_.handleWheelDelta(dy); }
 
     /// Access the jack panel for wiring device selection callbacks.
     EmuJackPanel& getJackPanel() { return jackPanel_; }

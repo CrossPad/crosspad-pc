@@ -9,6 +9,7 @@
 #include "JsonText.hpp"
 #include "crosspad/control/PadInput.hpp"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -82,6 +83,7 @@
 #include "crosspad-gui/components/status_bar.h"
 #include "crosspad-gui/components/touch_gesture.h"
 #include "crosspad-gui/components/transport_bar.h"
+#include "crosspad-gui/components/ui_probe.h"
 #include "crosspad-gui/platform/IGuiPlatform.h"
 #include "crosspad-gui/components/app_orchestrator.h"   // AppOrchestrator — app_list
 #include "crosspad_app.hpp"                              // crosspad_app_start() — app_start
@@ -395,6 +397,23 @@ static std::string handle_screenshot(const std::string& json = "") {
         lv_refr_now(s_disp);   // back on the window at once
     }
 
+    // The bytes themselves (BGRA) of x, y, w, h of the picture: for a test that
+    // compares two of them and has no PNG decoder.
+    if (json_get_string(json, "format") == "raw") {
+        const int x0 = std::clamp(json_get_int(json, "x", 0), 0, w), y0 = std::clamp(json_get_int(json, "y", 0), 0, h);
+        const int cw = std::clamp(json_get_int(json, "w", w), 0, w - x0);
+        const int ch = std::clamp(json_get_int(json, "h", h), 0, h - y0);
+        std::vector<uint8_t> cut;
+        cut.reserve((size_t)cw * ch * 4);
+        for (int y = y0; y < y0 + ch; ++y) {
+            const uint8_t* row = &pixels[((size_t)y * w + x0) * 4];
+            cut.insert(cut.end(), row, row + (size_t)cw * 4);
+        }
+        return "{" + json_bool("ok", true) + "," + json_int("width", cw) + "," + json_int("height", ch) + "," +
+               json_string("format", "raw") + "," +
+               json_string("data", base64_encode(cut.data(), cut.size())) + "}";
+    }
+
     // Encode to PNG
     auto png = pixels_to_png(pixels.data(), w, h);
 
@@ -676,24 +695,34 @@ static std::string handle_enc_group() {
     lv_indev_t* nav = crosspad_gui::getGuiPlatform().getNavigationEncoder();
     lv_group_t* g = nav ? lv_indev_get_group(nav) : nullptr;
     const uint32_t n = g ? lv_group_get_obj_count(g) : 0;
+    lv_obj_t* focused = g ? lv_group_get_focused(g) : nullptr;
+    int focus = -1;
     std::string items;
     for (uint32_t i = 0; i < n; ++i) {
         lv_obj_t* o = lv_group_get_obj_by_index(g, i);
+        if (o == focused) focus = (int)i;
         lv_area_t a = {0, 0, -1, -1};
         if (o) lv_obj_get_coords(o, &a);
         const char* t = first_label_in(o, 3);
         if (!t && o) t = first_label_in(lv_obj_get_parent(o), 1);
+        /* What LVGL's walk passes over: disabled, or something above it hidden. */
+        bool skipped = lv_obj_has_state(o, LV_STATE_DISABLED);
+        for (lv_obj_t* p = o; p && !skipped; p = lv_obj_get_parent(p)) skipped = lv_obj_has_flag(p, LV_OBJ_FLAG_HIDDEN);
         items += std::string(i ? "," : "") + "{" + json_int("i", (int)i) + "," + json_int("x", a.x1) + "," +
                  json_int("y", a.y1) + "," + json_int("w", a.x2 - a.x1 + 1) + "," +
-                 json_int("h", a.y2 - a.y1 + 1) + "," + json_string("label", t ? t : "") + "}";
+                 json_int("h", a.y2 - a.y1 + 1) + "," + json_bool("skipped", skipped) + "," +
+#if __has_include("crosspad-gui/components/nav_group.h")   // a board's checkout may be older
+                 json_bool("bar", crosspad_gui::transportbar_owns(o)) + "," +
+#endif
+                 json_string("label", t ? t : "") + "}";
     }
-    return "{" + json_bool("ok", true) + "," + json_int("count", (int)n) + ",\"items\":[" + items + "]}";
+    return "{" + json_bool("ok", true) + "," + json_int("count", (int)n) + "," + json_int("focus", focus) + "," +
+           json_bool("editing", g && lv_group_get_editing(g)) + ",\"items\":[" + items + "]}";
 }
 
 /* Every label on screen whose text holds "text" (case-insensitive), on the
  * active screen and the layers above it, with the box of the nearest
- * clickable widget around it -- a journey taps a button by its name, encoder
- * group or not (the apps build theirs on the board only). */
+ * clickable widget around it -- a journey taps a button by its name. */
 static void find_labels(lv_obj_t* obj, const std::string& want, std::string& out, int& n) {
     if (!obj || lv_obj_has_flag(obj, LV_OBJ_FLAG_HIDDEN)) return;
     if (lv_obj_check_type(obj, &lv_label_class)) {
@@ -721,6 +750,20 @@ static std::string handle_ui_find(const std::string& json) {
     int n = 0;
     for (lv_obj_t* root : {lv_screen_active(), lv_layer_top(), lv_layer_sys()}) find_labels(root, want, out, n);
     return "{" + json_bool("ok", true) + "," + json_int("count", n) + ",\"items\":[" + out + "]}";
+}
+
+/* The board's UI_TREE: every visible widget, with what a finger and what the
+ * encoder can do with it (crosspad-gui ui_probe.h). scripts/encoder_walk.py
+ * lives on it. */
+static std::string handle_ui_tree() {
+    static std::vector<crosspad_gui::UiNode> nodes(4096);
+    lv_obj_update_layout(lv_screen_active());
+    lv_obj_update_layout(lv_layer_top());
+    const uint16_t n = crosspad_gui::ui_tree_probe(nodes.data(), (uint16_t)nodes.size());
+    auto* app = crosspad_gui::AppOrchestrator::getInstance().getForegroundApp();
+    std::string out;
+    crosspad_gui::ui_tree_json(nodes.data(), n, app ? app->getName() : "-", out);
+    return "{" + json_bool("ok", true) + "," + out.substr(1);
 }
 
 static std::string handle_top_bar() {
@@ -849,6 +892,7 @@ static std::string handle_encoder_rotate(const std::string& json) {
     ev.type = SDL_MOUSEWHEEL;
     ev.wheel.windowID = windowId;
     ev.wheel.y = delta;
+    ev.wheel.which = CROSSPAD_REMOTE_MOUSE_ID;   // exact: not sped up
     SDL_PushEvent(&ev);
 
     return "{" + json_bool("ok", true) + "," + json_int("delta", delta) + "}";
@@ -1585,6 +1629,9 @@ static std::string dispatch_command(const std::string& json) {
     }
     if (cmd == "enc_group") {
         return handle_enc_group();
+    }
+    if (cmd == "ui_tree") {
+        return handle_ui_tree();
     }
     if (cmd == "ui_find") {
         return handle_ui_find(json);

@@ -205,13 +205,8 @@ def step_seq(sim, work):
         sim.do("pad_press", pad=pad, velocity=100)
         sim.do("pad_release", pad=pad)
     sim.wait("a step's colour", lambda: "0030FF" in [c.upper().strip("#") for c in sim.do("led_state")["colors"]])
-    if sys.platform == "darwin":
-        # Homebrew's SDL2 is sdl2-compat, which hands an event pushed by the
-        # control port on with wheel.y = 0. A real wheel has it.
-        print("SKIP the encoder's turns: encoder_rotate does nothing on this SDL", flush=True)
-    else:
-        sim.turn(5)
-        sim.wait("the encoder's turns reach the app", lambda: not sim.do("ui_find", text="Tempo 120")["count"])
+    sim.turn(5)
+    sim.wait("the encoder's turns reach the app", lambda: not sim.do("ui_find", text="Tempo 120")["count"])
     sim.shot("step-seq")
     sim.leave()
 
