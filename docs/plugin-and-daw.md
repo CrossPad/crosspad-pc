@@ -36,7 +36,7 @@ Sizes: S up to a day, M a few days, L weeks.
 
 1. **The device pulls the engine: done.** An output's callback renders the
    blocks it lacks (`PcAudioModule::renderFor()`): 33-39 ms from a note to the
-   sound server became 2-5 (`scripts/audio_latency.py`). A plugin wants
+   sound server became 2-6 (`scripts/audio_latency.py`). A plugin wants
    `process(frames)` below the prepared block too: the mixer's limiter counts
    on whole ones.
 2. **Notes to the engine at their sample (M).** A lock-free queue of note events
