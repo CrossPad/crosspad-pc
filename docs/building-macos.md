@@ -1,12 +1,13 @@
 # The CrossPad simulator on macOS
 
-For Apple silicon Macs. Intel Macs are not tried.
+For Apple silicon Macs. Intel Macs are not tried. To run CrossPad without
+building it, take the DMG: [installing.md](installing.md).
 
 ## Once
 
 ```bash
 xcode-select --install
-brew install cmake ninja sdl2        # Homebrew: https://brew.sh
+brew install cmake ninja             # Homebrew: https://brew.sh
 git clone --recursive https://github.com/CrossPad/crosspad-pc.git
 cd crosspad-pc
 ```
@@ -14,10 +15,10 @@ cd crosspad-pc
 ## Build, run, test
 
 ```bash
-cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCMAKE_PREFIX_PATH="$(brew --prefix)"
-cmake --build build
+cmake --preset macos-debug
+cmake --build --preset macos-debug
 bin/CrossPad
-ctest --test-dir build --output-on-failure -LE gui
+ctest --preset macos-debug
 ```
 
 After `git pull`: `git submodule update --init --recursive`, then build.
@@ -71,11 +72,11 @@ Virtual audio devices, self-update (pull and build), GLOBAL keyboard capture.
 
 ## What is checked by whom
 
-A hosted macOS runner (arm64) has built this and run the tests, started the
-simulator with a real window, played its synth into BlackHole and recorded it
-back, sent MIDI both ways over a virtual port, restarted it with `F11` and quit
-it with `Cmd+Q` and `Cmd+W`. It has no Retina screen, no USB and no Bluetooth,
-and these are checked by hand on a Mac:
+CI builds it, runs the tests and starts the packaged app headless on a hosted
+macOS runner (arm64). One such runner has also run it with a real window, played
+its synth into BlackHole and recorded it back, sent MIDI both ways over a virtual
+port, restarted it with `F11` and quit it with `Cmd+Q` and `Cmd+W`. It has no
+Retina screen, no USB and no Bluetooth, so these are checked by hand on a Mac:
 
 - [ ] Window draws, mouse and keys work, `Cmd+Q` and `Cmd+W` quit
 - [ ] RST (bottom edge) restarts the simulator

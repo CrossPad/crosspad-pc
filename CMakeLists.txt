@@ -162,8 +162,6 @@ if(EMSCRIPTEN)
     set(SDL2_LIBRARIES "")
     # Web MIDI / WebAudio stand in for RtMidi / RtAudio (src/wasm/web_io.cpp).
     include_directories(${SDL2_INCLUDE_DIRS} ${PROJECT_SOURCE_DIR}/src/wasm/shim)
-else()
-    find_package(SDL2 REQUIRED)
 endif()
 
 include(FetchContent)
@@ -174,6 +172,22 @@ if(MSVC)
     set(_SAVED_CXX_FLAGS "${CMAKE_CXX_FLAGS}")
     string(REGEX REPLACE "/W[0-4]" "/w" CMAKE_C_FLAGS "${CMAKE_C_FLAGS}")
     string(REGEX REPLACE "/W[0-4]" "/w" CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS}")
+endif()
+
+# SDL2: Linux takes the distribution's (its Wayland, PipeWire and libdecor
+# support, a dependency of the .deb and bundled into the AppImage); Windows and
+# macOS build the pinned release static, so nothing has to be installed for it.
+if(NOT EMSCRIPTEN)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        option(CROSSPAD_SYSTEM_SDL2 "Use the system's SDL2 instead of the pinned release" ON)
+    else()
+        option(CROSSPAD_SYSTEM_SDL2 "Use the system's SDL2 instead of the pinned release" OFF)
+    endif()
+    if(CROSSPAD_SYSTEM_SDL2)
+        find_package(SDL2 REQUIRED)
+    else()
+        include(packaging/sdl2.cmake)
+    endif()
 endif()
 
 # ArduinoJson (header-only, required by crosspad-core settings)
@@ -212,8 +226,11 @@ if(USE_AUDIO AND NOT EMSCRIPTEN)
     set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
     # Rename RtAudio's "uninstall" target to avoid collision with RtMidi's
     set(RTAUDIO_TARGETNAME_UNINSTALL "rtaudio-uninstall" CACHE STRING "" FORCE)
-    # Keep dynamic CRT (/MDd) — don't let RtAudio switch to static /MT
-    set(RTAUDIO_STATIC_MSVCRT OFF)
+    # RtAudio follows the runtime the rest is built with: static only in the
+    # Windows release preset.
+    if(NOT CMAKE_MSVC_RUNTIME_LIBRARY STREQUAL "MultiThreaded")
+        set(RTAUDIO_STATIC_MSVCRT OFF)
+    endif()
     # On Linux, enable PulseAudio backend so virtual-sink monitor sources are
     # discoverable by name. Requires libpulse-dev on the build host.
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
@@ -1034,13 +1051,6 @@ foreach(_app_dir ${_kit_app_dirs})
 endforeach()
 target_link_libraries(CrossPad ${MAIN_LIBS} ${CROSSPAD_PC_APP_LIBS})
 
-# macOS: what the permission prompts need (microphone, Bluetooth). Without the
-# keys the first use of either ends the process.
-if(APPLE)
-    target_link_options(CrossPad PRIVATE
-        "LINKER:-sectcreate,__TEXT,__info_plist,${CMAKE_SOURCE_DIR}/config/macos_info.plist")
-endif()
-
 # Every lv_async_call() -- crosspad-gui's and the apps' included -- through
 # pc_gui::post(), which queues a call made off the LVGL thread instead of
 # letting it into LVGL's timer list and allocator (src/pc_stubs/GuiThread.hpp).
@@ -1141,7 +1151,7 @@ if(WIN32)
               "C:/vcpkg/installed/x64-windows/bin"
         NO_DEFAULT_PATH
     )
-    if(SDL2_DLL_PATH)
+    if(SDL2_DLL_PATH AND CROSSPAD_SYSTEM_SDL2)
         add_custom_command(TARGET CrossPad POST_BUILD
             COMMAND ${CMAKE_COMMAND} -E copy_if_different
                 "${SDL2_DLL_PATH}"
@@ -1259,4 +1269,8 @@ if (ASAN)
 else()
     message(STATUS "AddressSanitizer disabled")
 endif()
+endif()
+
+if(NOT EMSCRIPTEN)
+    include(packaging/package.cmake)
 endif()

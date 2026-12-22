@@ -11,11 +11,13 @@ CrossPad without one on the desk, or to play.
 
 ## Start
 
+Installers for Windows, macOS and Linux: [docs/installing.md](docs/installing.md). From source:
+
 ```bash
 # Ubuntu / Debian; other systems: see Documentation
 sudo apt-get install -y build-essential cmake ninja-build git pkg-config libsdl2-dev libasound2-dev libpulse-dev libdbus-1-dev libpipewire-0.3-dev
 git clone --recursive https://github.com/CrossPad/crosspad-pc.git && cd crosspad-pc
-cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug && cmake --build build
+cmake --preset linux-debug && cmake --build --preset linux-debug
 bin/CrossPad
 ```
 

@@ -15,7 +15,7 @@ CrossPad PC — a desktop simulator for the CrossPad embedded device. Runs the s
 Setup, build, run and tests for Linux, macOS and Windows are on the site, not here:
 
 - https://crosspad.app/docs/start-here/pc-simulator/ — deps, clone, build, run, tests
-- https://crosspad.app/docs/troubleshooting/#simulator — SDL2/ALSA/DBus not found, `build.bat` without vcvarsall, no window, port 19840 taken, vcpkg
+- https://crosspad.app/docs/troubleshooting/#simulator — SDL2/ALSA/DBus not found, no window, port 19840 taken
 - https://crosspad.app/docs/how-to/new-app/ — writing an app (the "No board? Use the PC simulator" aside covers `scripts/app_manager.py new`)
 - https://crosspad.app/docs/concepts/architecture/, https://crosspad.app/docs/concepts/where-code-belongs/, https://crosspad.app/docs/concepts/manifesto/
 
@@ -23,12 +23,12 @@ A change that breaks a docs page (command, output, path) opens an issue in Cross
 
 ## Build
 
-Day to day: `cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug && cmake --build build`, run `bin/CrossPad` (`bin\CrossPad.exe`), test with `ctest --test-dir build --output-on-failure -LE gui`. Gotchas the site does not need:
+Day to day: `cmake --preset linux-debug && cmake --build --preset linux-debug` (`macos-debug`, `windows-debug`; on Windows from an x64 Native Tools prompt), run `bin/CrossPad` (`bin\CrossPad.exe`), test with `ctest --preset linux-debug`. The `*-release` presets build into `build-release/` what the installers hold. Installers: CPack, described in `packaging/`; install notes in `docs/installing.md`; CI (`.github/workflows/build.yml`) builds, tests, packages and smoke-tests all three systems on every pull request. Gotchas the site does not need:
 
 - `scripts/install_desktop.sh` puts CrossPad into the Linux application list and the dock (window class `CrossPad`); `--remove` takes it out.
 - `scripts/run.sh` builds (Linux/macOS, Ninja, Debug) when `bin/CrossPad` or `build/` is missing or any source under `src/`, `lib/crosspad-core/src` or `lib/crosspad-gui/src` is newer than `bin/CrossPad`, then launches it. CMake also has a `run` target.
 - `bin/CrossPad --versions` prints one `APPVER: <component> id=… commit=… ref=… dirty=…` line per core / gui / app it was built with, then `APPVER: end count=N`, and exits — the simulator's answer to the firmware's APP_VERSIONS, used by the app manager.
-- Windows: `build.bat` calls Visual Studio 2022 **Community**'s `vcvarsall.bat x64`, **wipes `build/` every time**, then configures with the vcpkg toolchain (`C:/vcpkg/scripts/buildsystems/vcpkg.cmake`). For incremental builds run the two cmake lines by hand from an x64 Native Tools prompt. A post-build step copies `SDL2.dll` (from the vcpkg tree) next to the exe.
+- SDL2: Linux uses the system's (`libsdl2-dev`); Windows and macOS fetch a pinned release and link it static (`packaging/sdl2.cmake`). `-DCROSSPAD_SYSTEM_SDL2=ON|OFF` overrides.
 - Linux: `libdbus-1-dev` is only needed for `USE_BLE` (SimpleBLE); without it configure with `-DUSE_BLE=OFF`. `libpipewire-0.3-dev` is optional: without it CMake prints "PipeWire dev headers not found" and the virtual sinks fall back to `pactl` at runtime.
 - Platforms: the simulator runs on Linux, Windows and macOS. Serial ports (`src/uart/PcUart.cpp`: the virtual USB/UART jack, the serial monitor app, `Capability::Usb`) work on Windows (COM ports) and Linux (`/dev/ttyACM*` and `/dev/ttyUSB*` through termios; any tty path saved as `uart_port` in `device_preferences.json`, a `socat` pty pair for instance, opens too) and macOS (`/dev/cu.usb*`, the same termios code). On macOS, MIDI (CoreMIDI) and audio (CoreAudio) are not well tested; `docs/building-macos.md` lists what works there and what is missing.
 - `ctest -LE gui` skips the tests that need a display (`gui_integration`, and `gui_audio_citest`, which is also labelled `flaky`); `ctest -L gui -LE flaky` runs the stable GUI ones: `gui_integration` and `gui_encoder_walk` (a minute).
@@ -43,6 +43,7 @@ FreeRTOS is always on (there is no `USE_FREERTOS` option any more).
 | `USE_AUDIO` | ON | Audio via RtAudio + FM synth (FetchContent) |
 | `USE_BLE` | ON | BLE MIDI via SimpleBLE (FetchContent; `libdbus-1-dev` on Linux) |
 | `USE_VIRTUAL_AUDIO` | ON | OS-visible virtual audio sinks (system mixer) |
+| `CROSSPAD_SYSTEM_SDL2` | ON on Linux, else OFF | The system's SDL2 instead of the pinned static one |
 | `USE_PIPEWIRE` | ON (Linux) | Native PipeWire virtual sinks/source; falls back to `pactl` at runtime when the daemon or dev headers are unavailable |
 | `BUILD_TESTING` | ON | Catch2 tests (`crosspad_tests`, `gui_tests`). OFF = release build: the App Store app and `CROSSPAD_DEV_BUILD` are left out |
 | `LV_USE_DRAW_SDL` | OFF | SDL GPU-accelerated drawing |
@@ -389,7 +390,7 @@ real pixels: `hal.c` zooms the plain window by the monitor's scaling and keeps
 it on the screen), sets the UTF-8 code page (every `char*` path, `getenv` and
 `argv` is UTF-8) and allows long paths. The program is a GUI-subsystem one; run
 from a console it writes there. A crash leaves `crash.log` and `crash.dmp` in
-the profile. The Visual C++ runtime is copied beside the exe unless linked in.
+the profile. The release preset links the Visual C++ runtime in; other builds copy it beside the exe.
 
 ## Compatibility with ESP32-S3
 

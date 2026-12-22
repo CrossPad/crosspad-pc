@@ -99,6 +99,37 @@ std::string pc_platform_get_sdcard_path();
 // PcClock — IClock via std::chrono
 // =============================================================================
 
+std::string pc_platform_find_assets()
+{
+    namespace fs = std::filesystem;
+    fs::path exeDir;
+#ifndef __EMSCRIPTEN__
+    const std::string exe = pc_exe_path();
+    if (!exe.empty()) exeDir = fs::u8path(exe).parent_path();
+#endif
+
+    std::vector<fs::path> candidates;
+    if (!exeDir.empty()) {
+        candidates = {
+            exeDir / "assets",                                   // bin/, the Windows packages
+            exeDir / ".." / "Resources" / "assets",              // CrossPad.app
+            exeDir / ".." / "share" / "crosspad" / "assets",     // .deb, AppImage
+            exeDir / ".." / "lib" / "crosspad-gui" / "assets",   // a binary in a bare checkout
+        };
+    }
+    if (const char* env = std::getenv("CROSSPAD_ASSETS")) candidates.emplace_back(env);
+    std::error_code ec;
+    candidates.push_back(fs::current_path(ec) / "lib" / "crosspad-gui" / "assets");
+
+    for (const fs::path& candidate : candidates) {
+        if (!fs::is_directory(candidate, ec)) continue;
+        std::string dir = fs::canonical(candidate, ec).string();
+        for (char& c : dir) { if (c == '\\') c = '/'; }
+        return dir + "/";
+    }
+    return {};
+}
+
 namespace {
 
 class PcClock : public IClock {
@@ -409,61 +440,8 @@ private:
     }
 
     void initAssetPath() {
-        namespace fs = std::filesystem;
-        fs::path exeDir;
-
-        const std::string exe = pc_exe_path();
-        if (!exe.empty()) exeDir = fs::u8path(exe).parent_path();
-
-        if (!exeDir.empty()) {
-            // Try exe-relative: exe_dir/assets/ (distribution bundle)
-            {
-                fs::path candidate = exeDir / "assets";
-                std::error_code ec;
-                if (fs::exists(candidate, ec)) {
-                    std::string resolved = fs::canonical(candidate, ec).string();
-                    for (char& c : resolved) { if (c == '\\') c = '/'; }
-                    assetPrefix_ = resolved + "/";
-                    return;
-                }
-            }
-            // Try exe-relative: exe_dir/../lib/crosspad-gui/assets/ (dev layout)
-            {
-                fs::path candidate = exeDir / ".." / "lib" / "crosspad-gui" / "assets";
-                std::error_code ec;
-                if (fs::exists(candidate, ec)) {
-                    std::string resolved = fs::canonical(candidate, ec).string();
-                    for (char& c : resolved) { if (c == '\\') c = '/'; }
-                    assetPrefix_ = resolved + "/";
-                    return;
-                }
-            }
-        }
-
-        // Fallback: CROSSPAD_ASSETS env var
-        const char* envPath = std::getenv("CROSSPAD_ASSETS");
-        if (envPath && fs::exists(envPath)) {
-            std::string p(envPath);
-            for (char& c : p) { if (c == '\\') c = '/'; }
-            if (!p.empty() && p.back() != '/') p += '/';
-            assetPrefix_ = p;
-            return;
-        }
-
-        // Fallback: cwd-relative
-        {
-            std::error_code ec;
-            fs::path candidate = fs::current_path(ec) / "lib" / "crosspad-gui" / "assets";
-            if (fs::exists(candidate, ec)) {
-                std::string resolved = fs::canonical(candidate, ec).string();
-                for (char& c : resolved) { if (c == '\\') c = '/'; }
-                assetPrefix_ = resolved + "/";
-                return;
-            }
-        }
-
-        // Last resort
-        assetPrefix_ = "C:/";
+        const std::string dir = pc_platform_find_assets();
+        assetPrefix_ = dir.empty() ? "C:/" : dir;
     }
 };
 
