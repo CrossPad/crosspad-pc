@@ -22,6 +22,7 @@
 #include "crosspad/CrosspadCoreVersion.hpp"
 #include "crosspad/kit/IKitManager.hpp"
 #include "crosspad/live/BoardModel.hpp"
+#include "crosspad/live/LiveSockets.hpp"
 #include "crosspad/platform/PlatformServices.hpp"
 #include "crosspad-gui/CrosspadGuiVersion.hpp"
 #include "crosspad-gui/components/vu_meter.h"
@@ -196,6 +197,8 @@ void poll(uint32_t now, const Link& link)
         crosspad_pc::song_engine_follow();
 #endif
         followKit(now);
+        static live::LiveSockets sockets{live::boardModel()};
+        sockets.follow(now);
         const live::Meters m = b.meters();
         crosspad_gui::vu_set_levels(m.levelL, m.levelR);
     }

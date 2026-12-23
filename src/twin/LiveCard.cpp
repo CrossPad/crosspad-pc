@@ -70,7 +70,7 @@ struct Differs {
 };
 
 struct State {
-    bool kitFile = false, kitWaves = false, draft = false, clips = false, projects = false, elements = false, rescan = false;
+    bool kitFile = false, kitWaves = false, draft = false, draftAsked = false, clips = false, projects = false, elements = false, rescan = false;
     uint32_t wavesAt = 0, listsAt = 0, rescanAt = 0, askedAt = 0, apartAt = 0;
     bool apart = false;
     Differs song, scenes;
@@ -86,7 +86,7 @@ void sort(const twin::CardMirror::Change& c, const std::string& kitFolder, const
           const std::string& songFolder, uint32_t now)
 {
     const std::string& p = c.path;
-    if (p == live::kDraft) { s.draft = !c.removed; return; }
+    if (p == live::kDraft) { s.draft = !c.removed && s.draftAsked; return; }    // else one from an earlier view: old edits
     if (c.same) return;
     const bool isKit = std::any_of(std::begin(crosspad::KitFolders::kAll), std::end(crosspad::KitFolders::kAll),
                                    [&](const char* f) { return crosspad::KitFolders::in(p, f); });
@@ -116,7 +116,7 @@ void followEdits(uint32_t now, bool kitHere, const std::function<void()>& askDra
     if (!s.apart) { s.apart = true; s.apartAt = now; s.askedAt = now - kDraftMs; }
     if (now - s.apartAt < kEditedMs) return;
     if (!there.edited) s.kitFile = true;
-    else if (now - s.askedAt >= kDraftMs) { s.askedAt = now; askDraft(); }
+    else if (now - s.askedAt >= kDraftMs) { s.askedAt = now; s.draftAsked = true; askDraft(); }
 }
 #endif
 

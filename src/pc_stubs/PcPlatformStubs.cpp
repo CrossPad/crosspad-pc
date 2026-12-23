@@ -755,6 +755,12 @@ std::string pc_platform_resolve_sdcard_path(const std::string& virtualPath) {
     if (virtualPath.empty() || virtualPath[0] != '/' || virtualPath.compare(0, root.size(), root) == 0) {
         return virtualPath;
     }
+    // A view of a connected CrossPad has that one's card and nothing of the computer's: what it is
+    // asked to look at came over a port.
+    static const std::string assets = pc_platform_find_assets();
+    if (crosspad_gui::app_feed::following() && (assets.empty() || virtualPath.compare(0, assets.size(), assets) != 0)) {
+        return root + virtualPath;
+    }
     const std::string top = virtualPath.substr(0, virtualPath.find('/', 1));
     std::error_code ec;
     if (top == "/" || virtualPath.compare(0, 9, "/crosspad") == 0 || std::filesystem::exists(root + top, ec)) {

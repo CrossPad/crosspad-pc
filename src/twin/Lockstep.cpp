@@ -199,7 +199,8 @@ void take_feed(const Frame& f) {
     if (!here() || !crosspad_gui::app_feed::deliver(reinterpret_cast<const uint8_t*>(s_feed.data()) + app.size() + 1,
                                                     s_feed.size() - app.size() - 1, f.tick + s_k)) return;
     ++s_st.feeds;
-    s_feedAt = now_ms();
+    // One that says its place as well sends only what its inputs leave out.
+    if (!crosspad_gui::Place::here().size) s_feedAt = now_ms();
 }
 
 void apply_frame(const Frame& f) {

@@ -206,7 +206,9 @@ void start() {
     source.cardRoot = s_root.c_str();     // paths go without the card's folder
     // "off": firmware that has the state channel alone (scripts/live_check.py).
     const char* files = std::getenv("CROSSPAD_TWIN_FILES");
-    if (!s_root.empty() && !(files && !strcmp(files, "off"))) s_card = std::make_unique<crosspad::live::CardServer>(s_root.c_str(), [] { vTaskDelay(pdMS_TO_TICKS(1)); });
+    if (!s_root.empty() && !(files && !strcmp(files, "off")))
+        s_card = std::make_unique<crosspad::live::CardServer>(s_root.c_str(), [] { vTaskDelay(pdMS_TO_TICKS(1)); },
+                                                              (pc_platform_find_assets() + "docs/instructions.md").c_str());
     crosspad_gui::state_feed::start(source);
     s_port = twin::listenTcpPort((uint16_t)std::atoi(port), receive);
     if (!s_port) { printf("[twin] cannot listen on %s\n", port); return; }
