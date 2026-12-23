@@ -155,6 +155,7 @@ void BoardLink::poll(double nowMs) {
             tellsState_ = caps.find(",state,") != std::string::npos;
             tellsFiles_ = tellsState_ && caps.find(",files,") != std::string::npos;
             ++session_;
+            stateBefore_ = crosspad::live::boardModel().revision(crosspad::live::Section::Device);
             // It may have said its state before this side was in step, or be another one.
             if (tellsState_) text(kNotify, "STATE");
             // Firmware from before the state channel: this side's engines, as ever.

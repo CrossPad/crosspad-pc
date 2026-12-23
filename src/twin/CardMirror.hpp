@@ -106,13 +106,16 @@ private:
     void askPart(const std::shared_ptr<Fetch>& f);
     void start(const std::string& path);
     /// How urgent a file that is not here is: 0 the most.
-    enum Rank { FreshSmall, WantedSmall, WantedLarge, FreshLarge, Small, Large, None };
+    enum Rank { FreshSmall, WantedSmall, WantedLarge, FreshLarge, Rendered, Text, Small, Large, None };
     Rank rank(const std::string& path) const;
+    static Rank wantedLarge(const std::string& path);
     std::pair<Rank, std::string> pick() const;     ///< of those not on their way
     bool onItsWay(const std::string& path) const;
     bool same(const std::string& path, const Info& info) const;
     void consider(const std::string& path, const Info& info);
     void drop(const std::string& path);    ///< a file or a folder gone from the card
+    void leaves(const std::string& path);
+    void settle(const std::string& path);
     void indexLocal(const std::string& folder);
     void openNow(const std::string& dir);
     void publish();
@@ -131,11 +134,13 @@ private:
     // The task's own.
     std::string dir_, localCopy_;
     bool     busy_ = false, listed_ = false, full_ = false;
-    double   roomAt_ = -1e9;
+    double   roomAt_ = -1e9, openedAt_ = 0;
+    std::set<std::string> wantListed_;     ///< of the wanted, those whose folder was asked for by itself
     std::vector<std::string> want_;
     std::map<std::string, Info> card_;     ///< every file on the card
     std::set<std::string> small_, large_;  ///< of those, not here
     std::deque<std::string> fresh_;        ///< written just now, and not here
+    std::map<std::string, double> leaving_;    ///< gone from the card, till when it may come back
     std::map<std::string, int> tries_;
     std::map<unsigned, Request> out_;      ///< asked for and not answered
     std::deque<std::string> lists_;        ///< folders to list

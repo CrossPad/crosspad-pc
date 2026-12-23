@@ -12,6 +12,8 @@
  *
  * Replies carry no id, so one request is out at a time.
  */
+#include "crosspad/live/BoardModel.hpp"
+
 #include <cstddef>
 #include <cstdint>
 #include <deque>
@@ -40,6 +42,8 @@ public:
     bool tellsFiles() const { return tellsFiles_; }
     /// Moves each time a CrossPad has said who it is: a new one, or the same after a pause.
     unsigned session() const { return session_; }
+    /// The CrossPad of this session has said itself what device it is: not one before it.
+    bool deviceKnown() const { return !version_.empty() && crosspad::live::boardModel().revision(crosspad::live::Section::Device) != stateBefore_; }
     /// The frames of the card channel, on the port's thread.
     std::function<void(const uint8_t*, size_t)> onCard;
     /// Something said to the board that has no answer.
@@ -63,6 +67,7 @@ private:
     double keepaliveAt_ = -1e9, checkAt_ = -1e9;
     bool wasLocked_ = false, lost_ = false, tellsState_ = false, tellsFiles_ = false;
     unsigned session_ = 0;
+    uint32_t stateBefore_ = 0;
     double againAt_ = -1e9;
     std::string settings_, version_;
 };

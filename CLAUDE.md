@@ -138,9 +138,16 @@ read-only, silent, no serial port, no BLE, its settings (the board's) in
   unchanged; what would change something is refused. A firmware without
   `caps=state` in `TWIN_HELLO` is followed by its inputs alone, and the strip
   says so.
-- Its copy of the card is `<profile>/follow/card`, never written
-  (`setCardReadOnly()`). A kit or a song which is not in it is named on the
-  strip; its files are copied there by hand for now.
+- The CrossPad's card comes over by itself (SysEx `1F 0E`, crosspad-core
+  `live/CardWire.hpp`, firmware with `caps=files`) into
+  `<profile>/boards/<card id>/`, a copy the program keeps: what is changed there
+  by hand is lost, and `setCardReadOnly()` keeps the engines from writing.
+  `CardMirror.cpp` fetches it: what is open first, then what was just written,
+  kits' and songs' `.json`, small files, samples while nothing plays. A sample
+  on the simulator's own card (`sdcard_path`) is recognised by size and CRC and
+  copied from there. `LiveCard.cpp` has the kits, the song, the patterns and the
+  open kit's unsaved edits read again when a file changed. The strip counts what
+  is still to come. A folder without the marker file is left alone.
 - Nothing of the screen is sent. The board mirrors what its LVGL read
   (crosspad-gui `twin/twin_mirror.h`, firmware v1.1.1 and later) and
   `src/twin/Lockstep.cpp` replays it at the board's ticks; the browser twin
@@ -155,7 +162,7 @@ read-only, silent, no serial port, no BLE, its settings (the board's) in
   twin_fuzz` sends a view rubbish; run it on an `-DASAN=ON` build after a
   change there. A CrossPad's request opens one view at a time, one request in
   5 s counts, and only the CrossPad on the simulator's MIDI input is heard.
-- Not followed: the files on the board's card. Settings has the
+- Settings has the
   CrossPad's rows (`twin::realBoard()`); what is on the pages only the board
   has is not shown.
 - On Windows a MIDI port serves one program: a simulator that holds the
@@ -167,7 +174,9 @@ read-only, silent, no serial port, no BLE, its settings (the board's) in
   tcp:127.0.0.1:19912` is its view. `python3 scripts/twin_check.py` does both
   headless and compares them picture by picture; `python3 scripts/live_check.py`
   (half a minute) plays, freezes and changes the kit on one and looks for it on
-  the other.
+  the other, `python3 scripts/card_check.py` (12 s) edits, saves and records on
+  one and times it on the other. `CROSSPAD_TWIN_FILES=off` plays a firmware
+  without the card channel.
 
 ### Runtime apps
 

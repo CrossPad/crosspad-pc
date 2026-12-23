@@ -517,9 +517,9 @@ void sampler_port_unload_kit() {
 }
 
 bool sampler_port_kit_on_card(const std::string& path) {
-    static std::string asked;            // a stat a change, not one a frame
+    static std::string asked;            // a stat a change, not one a frame; one that is not here may come
     static bool there = false;
-    if (path != asked) {
+    if (path != asked || !there) {
         std::error_code ec;
         asked = path;
         there = !s_sdRoot.empty() && std::filesystem::exists(std::filesystem::u8path(s_sdRoot + path), ec);

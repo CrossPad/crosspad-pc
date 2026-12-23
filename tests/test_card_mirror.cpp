@@ -162,9 +162,29 @@ TEST_CASE("CardMirror: a card comes over, what the screen shows first", "[twin]"
         fs::rename(r.card.at("/crosspad/kits/new"), r.card.at("/crosspad/kits/named"));
         r.server.removed(r.card.at("/crosspad/kits/new").c_str());
         r.server.folderCame(r.card.at("/crosspad/kits/named").c_str());
-        r.run();
+        r.run(100);
         CHECK(r.same("/crosspad/kits/named/a.wav"));
         CHECK_FALSE(r.copy.has("/a/crosspad/kits/new"));
+    }
+    SECTION("a file replaced the FAT way is never away") {
+        const std::string kit = "/crosspad/kits/k1/kit.json", wav = "/crosspad/kits/k1/a.wav";
+        r.card.put(kit, "{\"other\":1}");
+        r.server.removed(r.card.at(kit).c_str());
+        r.run(3);
+        CHECK(r.copy.has("/a" + kit));
+        r.server.written(r.card.at(kit).c_str(), 11);
+        r.run(100);
+        CHECK(r.same(kit));
+        CHECK_FALSE(r.told(kit, true));
+
+        // A folder that went and came back with something else holds only that.
+        fs::remove_all(r.card.at("/crosspad/kits/k1"));
+        r.server.removed(r.card.at("/crosspad/kits/k1").c_str());
+        r.card.put(kit, "{}");
+        r.server.written(r.card.at(kit).c_str(), 2);
+        r.run(100);
+        CHECK(r.same(kit));
+        CHECK_FALSE(r.copy.has("/a" + wav));
     }
     SECTION("more than can be told: listed anew") {
         for (int i = 0; i < 100; ++i) {

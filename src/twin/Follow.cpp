@@ -129,11 +129,9 @@ std::string board() { return s_name + (s_link.version().empty() ? "" : " " + s_l
 void followCard(bool locked, uint32_t now) {
     namespace live = crosspad::live;
     static unsigned openedFor = 0;
-    static uint32_t before = 0;           // the last state heard of the one before
     static std::string dir;
     auto& board = live::boardModel();
-    if (!locked) { before = board.revision(live::Section::Device); return; }
-    if (!s_link.tellsFiles() || !board.live() || board.revision(live::Section::Device) == before) return;
+    if (!locked || !s_link.tellsFiles() || !board.live() || !s_link.deviceKnown()) return;
     const live::Device d = board.device();
     char id[12];
     snprintf(id, sizeof id, "%08x", (unsigned)d.cardId);

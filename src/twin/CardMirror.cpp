@@ -36,6 +36,8 @@ constexpr int      kTries = 3;
 constexpr size_t   kMaxFiles = 200000;
 constexpr uint64_t kLeaveFree = 2ull << 30;    // of the computer's disk
 constexpr double   kRoomMs = 2000;
+constexpr double   kWantMs = 300;
+constexpr double   kGoneMs = 700;              // a CrossPad takes a file away and puts its new one there: not gone yet
 /* A CrossPad without the time gives every file its first moments: such a time
  * says nothing, and the small files are fetched anew each time. */
 constexpr uint32_t kRealTime = 1704067200;     // 2024-01-01
@@ -223,6 +225,24 @@ void CardMirror::drop(const std::string& path) {
     if (fs::remove_all(fs::u8path(local(path)), ec) > 0 && !ec) changes_.push_back({path, true});
 }
 
+/// Gone from the card, unless it is written again in a moment.
+void CardMirror::leaves(const std::string& path) {
+    small_.erase(path);
+    large_.erase(path);
+    fresh_.erase(std::remove(fresh_.begin(), fresh_.end(), path), fresh_.end());
+    leaving_.emplace(path, now_ + kGoneMs);
+}
+
+/// @p path is written: it stays, and the folder that went before it goes now, not with it.
+void CardMirror::settle(const std::string& path) {
+    leaving_.erase(path);
+    for (auto it = leaving_.begin(); it != leaving_.end();) {
+        if (!under(path, it->first)) { ++it; continue; }
+        drop(it->first);
+        it = leaving_.erase(it);
+    }
+}
+
 void CardMirror::listed(const Request& r, bool whole) {
     std::map<std::string, Info> page;
     page.swap(page_);
@@ -313,6 +333,7 @@ void CardMirror::changed(const CardFrame& f) {
     fetching_.erase(std::remove_if(fetching_.begin(), fetching_.end(), [&](const auto& x) {
         return change != CardChange::Lost && (x->path == path || under(x->path, path));
     }), fetching_.end());
+    if (change != CardChange::Removed) settle(path);
     switch (change) {
         case CardChange::Written:
             if (size > kLargest) return;
@@ -324,7 +345,7 @@ void CardMirror::changed(const CardFrame& f) {
             fresh_.push_front(path);
             tries_.erase(path);
             break;
-        case CardChange::Removed: drop(path); break;
+        case CardChange::Removed: leaves(path); break;
         case CardChange::Folder:  lists_.push_front(path); break;
         case CardChange::Lost:    lists_.push_back(""); break;
     }
@@ -368,7 +389,7 @@ void CardMirror::handle(const CardFrame& f) {
     const auto mine = std::find(fetching_.begin(), fetching_.end(), x);
     if (mine == fetching_.end()) return;       // given up, or written again meanwhile
     auto over = [&] { fetching_.erase(std::find(fetching_.begin(), fetching_.end(), x)); };
-    if (d.status == CardStatus::Missing) { over(); drop(x->path); return; }
+    if (d.status == CardStatus::Missing) { over(); leaves(x->path); return; }
     if (d.status != CardStatus::Ok) { over(); fail(x->path); return; }
     if (done.message == CardMessage::Check) {
         /* The same sample on this computer? */
@@ -410,12 +431,20 @@ bool CardMirror::onItsWay(const std::string& path) const {
     return std::any_of(fetching_.begin(), fetching_.end(), [&](const auto& f) { return f->path == path; });
 }
 
+/// What names a kit, a song, an instrument: the lists are whole with these alone.
+static bool text(const std::string& path) { return path.size() > 5 && path.compare(path.size() - 5, 5, ".json") == 0; }
+
+/// A pad's effects rendered into a file of their own: heard on the CrossPad, seen nowhere.
+CardMirror::Rank CardMirror::wantedLarge(const std::string& path) {
+    return path.find("/.fx/") == std::string::npos ? WantedLarge : Rendered;
+}
+
 CardMirror::Rank CardMirror::rank(const std::string& path) const {
     const bool small = small_.count(path) != 0;
     const bool fresh = std::find(fresh_.begin(), fresh_.end(), path) != fresh_.end();
     if (small && fresh) return FreshSmall;
-    for (const std::string& w : want_) if (path == w || under(path, w)) return small ? WantedSmall : WantedLarge;
-    return fresh ? FreshLarge : small ? Small : Large;
+    for (const std::string& w : want_) if (path == w || under(path, w)) return small ? WantedSmall : wantedLarge(path);
+    return fresh ? FreshLarge : small ? (text(path) ? Text : Small) : Large;
 }
 
 std::pair<CardMirror::Rank, std::string> CardMirror::pick() const {
@@ -424,9 +453,10 @@ std::pair<CardMirror::Rank, std::string> CardMirror::pick() const {
     for (const std::string& p : fresh_) if (const bool small = small_.count(p) != 0; small || !full_) offer(small ? FreshSmall : FreshLarge, p);
     for (const std::string& w : want_) {
         if (best.first > WantedSmall) each(small_, w, [&](const std::string& p) { offer(WantedSmall, p); });
-        if (best.first > WantedLarge && !full_) each(large_, w, [&](const std::string& p) { offer(WantedLarge, p); });
+        if (best.first > WantedLarge && !full_) each(large_, w, [&](const std::string& p) { offer(wantedLarge(p), p); });
     }
     // Any will do: at most the first few are on their way.
+    for (auto it = small_.begin(); best.first > Text && it != small_.end(); ++it) if (text(*it)) offer(Text, *it);
     for (auto it = small_.begin(); best.first > Small && it != small_.end(); ++it) offer(Small, *it);
     for (auto it = large_.begin(); !busy_ && !full_ && best.first > Large && it != large_.end(); ++it) offer(Large, *it);
     return best;
@@ -474,7 +504,7 @@ bool CardMirror::prepare(const std::string& dir) {
 }
 
 void CardMirror::openNow(const std::string& dir) {
-    out_.clear(); fetching_.clear(); lists_.clear(); page_.clear(); tries_.clear(); fresh_.clear();
+    out_.clear(); fetching_.clear(); lists_.clear(); page_.clear(); tries_.clear(); fresh_.clear(); leaving_.clear();
     changes_.clear();
     card_.clear(); small_.clear(); large_.clear();
     listed_ = false;
@@ -483,7 +513,8 @@ void CardMirror::openNow(const std::string& dir) {
     dir_.clear();
     if (dir.empty() || !prepare(dir)) return;
     dir_ = fs::u8path(dir).generic_u8string();
-    for (const std::string& w : want_) lists_.push_back(w);   // what the screen shows, before the whole card
+    wantListed_.clear();
+    openedAt_ = now_;
     lists_.push_back("");
 }
 
@@ -505,6 +536,11 @@ void CardMirror::poll(double nowMs) {
     if (reopen) openNow(open);
     if (dir_.empty()) return;
     for (const CardFrame& f : in) handle(f);
+    for (auto it = leaving_.begin(); it != leaving_.end();) {
+        if (now_ < it->second) { ++it; continue; }
+        drop(it->first);
+        it = leaving_.erase(it);
+    }
 
     if (now_ - roomAt_ >= kRoomMs) {
         roomAt_ = now_;
@@ -522,7 +558,12 @@ void CardMirror::poll(double nowMs) {
         for (const auto& f : std::vector(fetching_)) again(f);
     }
     const auto lists = std::count_if(out_.begin(), out_.end(), [](const auto& r) { return r.second.message == CardMessage::List; });
-    if (!lists && !lists_.empty()) {
+    /* What the screen shows before the whole card, which takes seconds: that waits a moment to hear what it is. */
+    if (!listed_)
+        for (auto w = want_.rbegin(); w != want_.rend(); ++w)
+            if (wantListed_.insert(*w).second) lists_.push_front(*w);
+    const bool hold = !lists_.empty() && lists_.front().empty() && !listed_ && want_.empty() && now_ - openedAt_ < kWantMs;
+    if (!lists && !lists_.empty() && !hold) {
         const std::string folder = lists_.front();
         lists_.pop_front();
         page_.clear();
