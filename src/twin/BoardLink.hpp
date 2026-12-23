@@ -40,12 +40,16 @@ public:
     bool tellsState() const { return tellsState_; }
     /// Its card can be read (crosspad/live/CardWire.hpp).
     bool tellsFiles() const { return tellsFiles_; }
+    /// It takes inputs (crosspad/live/InputWire.hpp).
+    bool takesInput() const { return takesInput_; }
     /// Moves each time a CrossPad has said who it is: a new one, or the same after a pause.
     unsigned session() const { return session_; }
     /// The CrossPad of this session has said itself what device it is: not one before it.
     bool deviceKnown() const { return !version_.empty() && crosspad::live::boardModel().revision(crosspad::live::Section::Device) != stateBefore_; }
     /// The frames of the card channel, on the port's thread.
     std::function<void(const uint8_t*, size_t)> onCard;
+    /// ... and what it says of an input.
+    std::function<void(const uint8_t*, size_t)> onInput;
     /// Something said to the board that has no answer.
     void notify(const std::string& verb) { text(0x04, verb); }
 
@@ -65,7 +69,7 @@ private:
     std::deque<Pending> queue_;           // the first one is out when sentAt_ >= 0
     double sentAt_ = -1;
     double keepaliveAt_ = -1e9, checkAt_ = -1e9;
-    bool wasLocked_ = false, lost_ = false, tellsState_ = false, tellsFiles_ = false;
+    bool wasLocked_ = false, lost_ = false, tellsState_ = false, tellsFiles_ = false, takesInput_ = false;
     unsigned session_ = 0;
     uint32_t stateBefore_ = 0;
     double againAt_ = -1e9;

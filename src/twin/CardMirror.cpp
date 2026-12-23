@@ -243,6 +243,27 @@ void CardMirror::settle(const std::string& path) {
     }
 }
 
+static bool songFolder(const std::string& path) {
+    return path.compare(0, 7, "/SONGS/") == 0 && path.size() > 7 && path.find('/', 7) == std::string::npos;
+}
+
+/// The songs' folders here as in the list just taken of @p folder, "" for all.
+void CardMirror::songFolders(const std::string& folder) {
+    std::error_code ec;
+    std::vector<std::string> gone;
+    if (songFolder(folder)) {
+        if (!pageSongs_.count(folder)) gone.push_back(folder);
+    } else if (folder.empty() || folder == "/SONGS") {
+        for (fs::directory_iterator it(fs::u8path(local("/SONGS")), ec), end; !ec && it != end; it.increment(ec)) {
+            const std::string p = "/SONGS/" + it->path().filename().u8string();
+            if (!pageSongs_.count(p)) gone.push_back(p);
+        }
+    }
+    for (const std::string& p : gone) drop(p);
+    for (const std::string& p : pageSongs_)
+        if (fs::create_directories(fs::u8path(local(p)), ec)) changes_.push_back({p, false});
+}
+
 void CardMirror::listed(const Request& r, bool whole) {
     std::map<std::string, Info> page;
     page.swap(page_);
@@ -260,6 +281,7 @@ void CardMirror::listed(const Request& r, bool whole) {
             }
         }
         for (const std::string& p : gone) drop(p);
+        songFolders(r.folder);
         for (auto it = r.folder.empty() ? card_.begin() : card_.lower_bound(r.folder); it != card_.end();) {
             if (!r.folder.empty() && it->first.compare(0, r.folder.size(), r.folder) != 0) break;
             const bool in = r.folder.empty() || under(it->first, r.folder);
@@ -267,6 +289,7 @@ void CardMirror::listed(const Request& r, bool whole) {
             else ++it;
         }
     }
+    pageSongs_.clear();
     for (const auto& [path, info] : page) consider(path, info);
     if (r.folder.empty()) {
         listed_ = true;
@@ -362,7 +385,11 @@ void CardMirror::handle(const CardFrame& f) {
         CardEntry e;
         pageFolder_.clear();                   // every frame says it anew
         for (size_t at = 0; decodeEntry(f.payload, f.size, at, e);) {
-            if (e.folder) { pageFolder_ = e.name; continue; }
+            if (e.folder) {
+                pageFolder_ = e.name;
+                if (songFolder(e.name) && cardMirrored(e.name) && pageSongs_.size() < kMaxFiles) pageSongs_.insert(e.name);
+                continue;
+            }
             const std::string path = pageFolder_ + "/" + e.name;
             if (!pageFolder_.empty() && cardMirrored(path) && page_.size() < kMaxFiles) page_[path] = {e.size, e.modified};
         }
@@ -504,7 +531,7 @@ bool CardMirror::prepare(const std::string& dir) {
 }
 
 void CardMirror::openNow(const std::string& dir) {
-    out_.clear(); fetching_.clear(); lists_.clear(); page_.clear(); tries_.clear(); fresh_.clear(); leaving_.clear();
+    out_.clear(); fetching_.clear(); lists_.clear(); page_.clear(); pageSongs_.clear(); tries_.clear(); fresh_.clear(); leaving_.clear();
     changes_.clear();
     card_.clear(); small_.clear(); large_.clear();
     listed_ = false;
@@ -558,15 +585,20 @@ void CardMirror::poll(double nowMs) {
         for (const auto& f : std::vector(fetching_)) again(f);
     }
     const auto lists = std::count_if(out_.begin(), out_.end(), [](const auto& r) { return r.second.message == CardMessage::List; });
-    /* What the screen shows before the whole card, which takes seconds: that waits a moment to hear what it is. */
-    if (!listed_)
-        for (auto w = want_.rbegin(); w != want_.rend(); ++w)
-            if (wantListed_.insert(*w).second) lists_.push_front(*w);
+    /* What the screen shows before the whole card, which takes seconds: that waits a moment to hear what it is.
+     * Later, what the list did not have: a song just made is a folder with nothing in it. */
+    for (auto w = want_.rbegin(); w != want_.rend(); ++w) {
+        bool known = false;
+        if (listed_) each(card_, *w, [&](const auto&) { known = true; });
+        if (known) continue;
+        if (wantListed_.insert(*w).second) lists_.push_front(*w);
+    }
     const bool hold = !lists_.empty() && lists_.front().empty() && !listed_ && want_.empty() && now_ - openedAt_ < kWantMs;
     if (!lists && !lists_.empty() && !hold) {
         const std::string folder = lists_.front();
         lists_.pop_front();
         page_.clear();
+        pageSongs_.clear();
         askList(folder);
     }
     size_t parts = out_.size() - (size_t)std::count_if(out_.begin(), out_.end(), [](const auto& r) { return r.second.message == CardMessage::List; });

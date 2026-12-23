@@ -64,6 +64,8 @@ public:
     void setVolumeCallback(ActionCallback cb) { onVolume_ = cb; }
     /// F11: between fullscreen and a window.
     void setFullscreenCallback(ActionCallback cb) { onFullscreen_ = cb; }
+    /// The pads' keys go there instead of to the PadManager (a view of a CrossPad).
+    void setPadCallback(void (*cb)(int pad, bool down)) { onPad_ = cb; }
     /// Tab: a view of a CrossPad, between the device and its screen alone.
     void setLookCallback(ActionCallback cb) { onLook_ = cb; }
 
@@ -79,6 +81,8 @@ private:
     ActionCallback onVolume_ = nullptr;
     ActionCallback onFullscreen_ = nullptr;
     ActionCallback onLook_ = nullptr;
+    void (*onPad_)(int, bool) = nullptr;
+    void pad(int idx, bool down);
 
     /// Map SDL keycode to pad index (0-15), or -1 if unmapped.
     static int keyToPad(int keycode);

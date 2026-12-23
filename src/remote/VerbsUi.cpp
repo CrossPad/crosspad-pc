@@ -14,8 +14,10 @@
 #include "pc_stubs/GuiThread.hpp"
 #include "pc_stubs/PcExePath.hpp"
 #include "stm32_emu/Stm32EmuWindow.hpp"
+#include "twin/Control.hpp"
 #include "twin/Follow.hpp"
 #include "twin/Lockstep.hpp"
+#include "twin/SimBoard.hpp"
 
 #include "crosspad-gui/components/app_orchestrator.h"
 #include "crosspad-gui/components/power_gesture.h"
@@ -350,6 +352,12 @@ static void twin_status(const Args&, Reply& r) {
     r.raw += twin_view::status() + "}";
 }
 
+/// The played CrossPad's question for a hand alone: raised with "up", then how it was answered.
+static void twin_ask(const Args& a, Reply& r) {
+    if (a.num("up")) sim_board::ask();
+    r["asked"] = sim_board::asked();
+}
+
 /* ── Mouse ────────────────────────────────────────────────────────────── */
 
 /// Move the control port's mouse, or its left button, as a real one's event.
@@ -610,30 +618,35 @@ static void app_start(const Args& a, Reply& r) {
 /* The power button: crosspad-gui resolves both gestures, so these are the code
  * the hardware button reaches (the board's PWR_GESTURE CLICK|HOLD). */
 static void power_click(const Args&, Reply& r) {
-    twin_mirror_power(false);
     r["gesture"] = "click";
+    if (twin_view::active()) return twin_control::power(false);
+    twin_mirror_power(false);
     r["context"] = crosspad_gui::backResultName(crosspad_gui::powerBack());
 }
 
 static void power_hold(const Args&, Reply& r) {
-    twin_mirror_power(true);
     r["gesture"]     = "hold";
+    if (twin_view::active()) return twin_control::power(true);
+    twin_mirror_power(true);
     r["toggled"]     = crosspad_gui::powerToggleQuickSettings();
     r["drawer_open"] = crosspad_gui::statusbar_drawer_is_open();
 }
 
 /// The halves, for a test of the real 0.5 s.
 static void power_press(const Args&, Reply& r) {
-    crosspad_gui::powerButtonPress();
     r["gesture"] = "press";
+    if (twin_view::active()) return twin_control::powerButton(true);
+    crosspad_gui::powerButtonPress();
 }
 static void power_release(const Args&, Reply& r) {
-    crosspad_gui::powerButtonRelease();
     r["gesture"] = "release";
+    if (twin_view::active()) return twin_control::powerButton(false);
+    crosspad_gui::powerButtonRelease();
 }
 
 using crosspad::control::PadInput;
 static void pad_input(PadInput what, int pad, int value) {
+    if (twin_view::active()) return twin_control::pad(what, (uint8_t)pad, (uint8_t)value);
     crosspad::control::applyPadInput(crosspad::getPadManager(), what, (uint8_t)pad, (uint8_t)value);
 }
 
@@ -727,6 +740,7 @@ remote::Verbs remote::uiVerbs() {
         {"screenshot", screenshot},
         {"shot_at", shot_at},
         {"shot", shot},
+        {"twin_ask", twin_ask},
         {"twin", twin_status},
         {"click", click},
         {"drag", drag},

@@ -28,6 +28,7 @@
 #include "stm32_emu/Stm32EmuWindow.hpp"
 #include "twin/BoardLink.hpp"
 #include "twin/CardMirror.hpp"
+#include "twin/Control.hpp"
 #include "twin/LiveCard.hpp"
 #include "twin/LiveView.hpp"
 #include "twin/Lockstep.hpp"
@@ -43,6 +44,7 @@ namespace twin_view {
 namespace {
 
 constexpr const char* kArg = "--follow";
+constexpr const char* kAutoArg = "--auto";
 constexpr const char* kTcp = "tcp:";
 constexpr const char* kLookArg = "--look=";       // over the one saved: device, screen
 constexpr const char* kLookDevice = "device";
@@ -83,12 +85,23 @@ std::string s_said;
 double now_ms() {
     return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count();
 }
-void env(const char* name, const std::string& value) {
+/* A view's environment is its own. A program it starts in its place gets the
+ * one it was started with: the profile is under the simulator's, and would
+ * be one deeper with each restart. */
+struct Var { std::string name, here, before; };
+std::vector<Var> s_env;
+void setVar(const std::string& name, const std::string& value) {
 #ifdef _WIN32
-    _putenv_s(name, value.c_str());
+    _putenv_s(name.c_str(), value.c_str());
 #else
-    setenv(name, value.c_str(), 1);
+    if (value.empty()) unsetenv(name.c_str());
+    else               setenv(name.c_str(), value.c_str(), 1);
 #endif
+}
+void env(const char* name, const std::string& value) {
+    const char* before = std::getenv(name);
+    s_env.push_back({name, value, before ? before : ""});
+    setVar(name, value);
 }
 
 /* Words over the picture, on a layer the CrossPad's own screens do not use.
@@ -103,6 +116,7 @@ void say(const std::string& text) {
     lv_label_set_text(s_note, text.c_str());
     lv_obj_set_style_text_font(s_note, &lv_font_montserrat_14, 0);
     lv_obj_set_style_text_align(s_note, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_style_max_width(s_note, lv_pct(94), 0);
     lv_obj_set_style_text_color(s_note, lv_color_white(), 0);
     lv_obj_set_style_bg_color(s_note, lv_color_hex(0x20242A), 0);
     lv_obj_set_style_bg_opa(s_note, LV_OPA_COVER, 0);
@@ -185,6 +199,7 @@ void parseArgs(int argc, char** argv) {
         if (!strcmp(argv[i], "--lcd")) plain = true;
         if (!strcmp(argv[i], "--no-remote")) s_noRemote = true;
         if (!strncmp(argv[i], kLookArg, strlen(kLookArg))) look = argv[i] + strlen(kLookArg);
+        if (!strcmp(argv[i], kAutoArg)) s_active |= twin::midiPortThere();
         if (strcmp(argv[i], kArg) != 0) continue;
         s_active = true;
         if (i + 1 < argc && argv[i + 1][0] != '-') s_match = argv[i + 1];
@@ -231,6 +246,8 @@ void attach(lv_display_t* disp) {
     if (s_device) twin::setOrigin(Stm32EmuWindow::LCD_X, Stm32EmuWindow::LCD_Y);
     sdl_hal_ignore_pointer();
     title("CrossPad live");
+    s_link.onInput = twin_control::onFrame;
+    twin_control::start(disp, s_device, [](const uint8_t* d, size_t n) { if (s_port) s_port->send(d, n); });
     s_link.onCard = [](const uint8_t* d, size_t n) { s_mirror.onFrame(d, n); };
     s_mirror.setLocalCopy(s_ownCard);
     xTaskCreate([](void*) {
@@ -251,10 +268,12 @@ void poll() {
     s_wasLocked = locked;
     s_seen |= locked;
     followCard(locked, (uint32_t)now);
+    twin_control::poll(now, locked && s_link.takesInput());
     live_view::Link link;
     link.tellsFiles = s_mirrored && s_link.tellsFiles();
     link.connected = locked;
     link.tellsState = s_link.tellsState();
+    link.takesInput = s_link.takesInput();
     if (!s_link.version().empty()) link.board = board();
     live_view::poll((uint32_t)now, link);
 
@@ -262,7 +281,11 @@ void poll() {
         const bool live = live_view::state() == live_view::State::Live;
         title((live ? "CrossPad live: " : "CrossPad: ") + board());
         // With the device drawn the strip says it, and the picture is left alone.
-        say(s_device || now - s_lockedAt >= kHelloMs ? "" : "Showing " + board() + (live_view::note().empty() ? "" : "\n" + live_view::note()));
+        const std::string refused = twin_control::refusal();
+        if (s_device)                               say("");
+        else if (!refused.empty())                  say(refused.substr(0, refused.find(':')) + ".");
+        else if (now - s_lockedAt >= kHelloMs)      say("");
+        else say("Showing " + board() + (live_view::note().empty() ? "" : "\n" + live_view::note()));
     } else if (s_port && now - s_openedAt < kSilentMs) {
         say("Connecting to " + s_name);
     } else if (s_port) {
@@ -292,6 +315,14 @@ void escape() {
     if (crosspad_app_fullscreen()) { crosspad_app_toggle_fullscreen(); return; }
     crosspad_app_quit();
 }
+
+void toSimulator() { pc_fw::restartAs({}); }
+void toView() {
+    if (!pc_fw::restartAs({kArg})) ui_toast_show("Could not open the view", 3000, UI_TOAST_ERROR);
+}
+
+AsStarted::AsStarted()  { for (const Var& v : s_env) setVar(v.name, v.before); }
+AsStarted::~AsStarted() { for (const Var& v : s_env) setVar(v.name, v.here); }
 
 void open() {
     if (s_active) return;
@@ -336,6 +367,7 @@ std::string status() {
     return "\"port\":" + json_quote(s_port ? s_name : "") + ",\"version\":" + json_quote(s_link.version()) +
            ",\"said\":" + json_quote(said) + ",\"view\":" + json_quote(live_view::stateName()) +
            ",\"note\":" + json_quote(live_view::note()) + ",\"look\":" + json_quote(s_device ? "device" : "screen") +
+           ",\"control\":" + (twin_control::ready() ? "true" : "false") + ",\"refused\":" + json_quote(twin_control::refusal()) +
            ",\"live\":{\"frames\":" + std::to_string(s.frames) + ",\"bad\":" + std::to_string(s.bad) +
            ",\"gaps\":" + std::to_string(s.gaps) + "}" + cardStatus();
 }

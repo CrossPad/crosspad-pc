@@ -24,6 +24,10 @@ void fw_view_service_install(void);   // the board's (platform-idf main/fw_view_
 #include "fw/PcFirmware.hpp"
 #include "fw/PcFwViewService.hpp"
 #endif
+#include "crosspad/live/BoardModel.hpp"
+#ifndef __EMSCRIPTEN__
+#include "twin/Control.hpp"
+#endif
 #include "twin/Follow.hpp"
 #ifdef USE_AUDIO
 #include "audio/AudioDevices.hpp"
@@ -201,9 +205,13 @@ static const char* pc_icon_resolver(size_t /*index*/, const char* icon) {
 static crosspad_sampler::KitGateHost kit_gate_host() {
     crosspad_sampler::KitGateHost host;
     host.appContainer = []() { return app_c; };
-    // A view has neither the card nor the kit of the CrossPad it shows.
     host.cardPresent  = []() { return twin_view::active() || !pc_platform_get_sdcard_path().empty(); };
-    host.kitElsewhere = twin_view::active;
+    // It opens what the CrossPad opens, and stops at the kits where that one does.
+    host.kitElsewhere = []() {
+        if (!twin_view::active()) return false;
+        const auto& board = crosspad::live::boardModel();
+        return !board.live() || !board.kit().path.empty();
+    };
     host.log          = [](const char* line) { printf("[sampler] %s\n", line); };
     host.selectorIcon = "notepick.png";
     return host;
@@ -387,12 +395,16 @@ static void boot_finish()
     stm32Emu.getKeyboardCapture().setFullscreenCallback(crosspad_app_toggle_fullscreen);
     if (s_fullscreen) fullscreenHint();
 #ifndef __EMSCRIPTEN__
-    if (twin_view::active()) {   // the keys are the board's; these are the window's
+    if (twin_view::active()) {   // the pads and the power button are the board's, the rest the window's
         auto& kb = stm32Emu.getKeyboardCapture();
-        kb.setMode(KeyboardCapture::Mode::Off);
+        kb.setMode(KeyboardCapture::Mode::Focus);
+        kb.setPadCallback([](int pad, bool down) {
+            using crosspad::control::PadInput;
+            twin_control::pad(down ? PadInput::Press : PadInput::Release, (uint8_t)pad, 127);
+        });
         kb.setEscapeCallback(twin_view::escape);
-        kb.setPowerCallback(nullptr);
-        kb.setPowerReleaseCallback(nullptr);
+        kb.setPowerCallback([] { twin_control::powerButton(true); });
+        kb.setPowerReleaseCallback([] { twin_control::powerButton(false); });
         kb.setVolumeCallback(nullptr);
         kb.setLookCallback(twin_view::switchLook);
     }

@@ -267,6 +267,10 @@ if(Python3_FOUND)
     add_test(NAME twin_card COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/scripts/card_check.py
         --binary $<TARGET_FILE:CrossPad>)
     set_tests_properties(twin_card PROPERTIES LABELS "gui" TIMEOUT 180)
+    # ... and one operated from the computer alone (scripts/control_check.py).
+    add_test(NAME twin_control COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/scripts/control_check.py
+        --binary $<TARGET_FILE:CrossPad>)
+    set_tests_properties(twin_control PROPERTIES LABELS "gui" TIMEOUT 180)
 endif()
 
 add_test(NAME gui_audio_citest COMMAND gui_tests "[citest]")

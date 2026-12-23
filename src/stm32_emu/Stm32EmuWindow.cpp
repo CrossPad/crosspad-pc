@@ -15,6 +15,7 @@
 #include <SDL2/SDL.h>
 #include "crosspad-gui/platform/IGuiPlatform.h"
 #include "crosspad_app.hpp"
+#include "midi/MidiDevices.hpp"
 #include "pc_stubs/pc_platform.h"
 #include "twin/Follow.hpp"
 #include "twin/LiveView.hpp"
@@ -118,6 +119,9 @@ void Stm32EmuWindow::buildLayout()
 
     // Keyboard capture toggle button, beside the device
     if (!twin_view::active()) buildKeyboardButton(screen_);
+#ifndef __EMSCRIPTEN__
+    if (!twin_view::active()) buildLiveButton(screen_);
+#endif
 
     // Audio/MIDI/USB connectors where the sockets are on the side walls
     jackPanel_.create(screen_);
@@ -171,6 +175,39 @@ void Stm32EmuWindow::onUpdateTimer(lv_timer_t* t)
     // Poll Windows global hotkeys (no-op when not in Global mode)
     self->kbCapture_.processGlobalHotkeys();
 }
+
+/* ── A connected CrossPad ─────────────────────────────────────────────── */
+
+#ifndef __EMSCRIPTEN__
+/// Beside the top pad row, only while a CrossPad is on the simulator's MIDI input: this window shows it.
+void Stm32EmuWindow::buildLiveButton(lv_obj_t* parent)
+{
+    constexpr int32_t kW = 56, kH = 26;
+    liveButton_ = lv_obj_create(parent);
+    lv_obj_remove_style_all(liveButton_);
+    lv_obj_set_size(liveButton_, kW, kH);
+    lv_obj_set_pos(liveButton_, (emu_front::BODY_X + emu_front::BODY_W + WIN_W) / 2 + 3 - kW / 2, emu_front::PAD_CY[0] - kH / 2);
+    lv_obj_set_style_radius(liveButton_, kH / 2, 0);
+    lv_obj_set_style_bg_color(liveButton_, lv_color_hex(0x18C964), 0);
+    lv_obj_set_style_bg_opa(liveButton_, LV_OPA_20, 0);
+    lv_obj_set_style_bg_opa(liveButton_, LV_OPA_50, LV_STATE_PRESSED);
+    lv_obj_set_style_border_width(liveButton_, 1, 0);
+    lv_obj_set_style_border_color(liveButton_, lv_color_hex(0x18C964), 0);
+    lv_obj_remove_flag(liveButton_, (lv_obj_flag_t)(LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICK_FOCUSABLE));
+    lv_obj_add_flag(liveButton_, (lv_obj_flag_t)(LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_HIDDEN));
+    lv_obj_t* name = lv_label_create(liveButton_);
+    lv_label_set_text(name, LV_SYMBOL_USB " LIVE");
+    lv_obj_set_style_text_font(name, &lv_font_montserrat_12, 0);
+    lv_obj_set_style_text_color(name, lv_color_hex(0x18C964), 0);
+    lv_obj_center(name);
+    lv_obj_add_event_cb(liveButton_, [](lv_event_t*) { twin_view::toView(); }, LV_EVENT_CLICKED, nullptr);
+    lv_timer_create([](lv_timer_t* t) {
+        auto* button = static_cast<lv_obj_t*>(lv_timer_get_user_data(t));
+        const bool there = midi_devices::hearsCrossPad();
+        if (there == lv_obj_has_flag(button, LV_OBJ_FLAG_HIDDEN)) lv_obj_set_flag(button, LV_OBJ_FLAG_HIDDEN, !there);
+    }, 500, liveButton_);
+}
+#endif
 
 /* ── Keyboard capture toggle button ───────────────────────────────────── */
 

@@ -14,6 +14,7 @@
 #ifdef USE_AUDIO
 #include "audio/sampler/PcSamplerPort.hpp"
 #include "sequencer/PcSequencer.hpp"
+#include "crosspad-sampler/logic/kit_gate.hpp"
 #include "song/PcSongEnginePort.hpp"
 #endif
 #include "crosspad/kit/KitFolders.hpp"
@@ -73,6 +74,7 @@ struct State {
     bool apart = false;
     Differs song, scenes;
     std::string syncing, progress;
+    bool copied = false;
 };
 State s;
 uint32_t s_nextAt = 0;
@@ -94,7 +96,7 @@ void sort(const twin::CardMirror::Change& c, const std::string& kitFolder, const
     }
     if (p.compare(0, 7, "/SONGS/") != 0) return;
     if (p.compare(0, 17, "/SONGS/.elements/") == 0) s.elements = true;
-    else if (c.removed || ends(p, "/song.json")) s.projects = true;
+    else if (c.removed || ends(p, "/song.json") || p.find('/', 7) == std::string::npos) s.projects = true;
     if (!in(p, songFolder)) return;
     const std::string rest = p.substr(songFolder.size() + 1);
     if (rest == "song.json") s.song.now(now);
@@ -128,6 +130,7 @@ void mount(const std::string& folder)
 }
 std::string syncing() { return s.syncing; }
 std::string progress() { return s.progress; }
+bool copied() { return s.copied; }
 
 void poll(uint32_t now, twin::CardMirror& mirror, const std::function<void()>& askDraft)
 {
@@ -198,6 +201,23 @@ void poll(uint32_t now, twin::CardMirror& mirror, const std::function<void()>& a
         s.clips = s.projects = s.elements = false;
     }
 
+    /* The kit list has the songs too, and marks the open one: painted before either came. */
+    static std::string shownSong;
+    static uint32_t shownList = 0;
+    if (song) {
+        std::string open;
+        {
+            std::lock_guard<std::recursive_mutex> l(song->songMutex());
+            if (song->openState() == crosspad::SongOpState::Ready) open = song->song().dir;
+        }
+        if (const uint32_t list = song->listGeneration(); open != shownSong || list != shownList) {
+            shownSong = open;
+            shownList = list;
+            crosspad_sampler::kit_gate_refresh_if_open(nullptr);
+        }
+    }
+
+    s.copied = st.listed && !st.wantedMissing;
     s.syncing.clear();
     if (st.wantedMissing) {
         const std::string what = kitHere || kit.name.empty() ? songName : kit.name;

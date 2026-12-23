@@ -104,6 +104,16 @@ def record(out):
                 keep()
                 time.sleep(0.75)
             command(PORT, "encoder_rotate", delta=1)
+            # Rubbish for inputs: it has to take what is one, and be there after.
+            for n in range(MESSAGES):
+                kind = rnd.choice([0, 1, 1, 2, 3, 4, 5, 6, rnd.randrange(128)])
+                s.sendall(HEAD + bytes([0x0D, kind]) + bytes(rnd.choice([0, 1, 2, rnd.randrange(128)]) if i == 0 else rnd.randrange(128)
+                                                             for i in range(rnd.choice([5, 5, 5, 5, 5, 4, 0, 12]))) + b"\xf7")
+                if n % 50 == 0:
+                    keep()
+                    time.sleep(0.02)
+            time.sleep(0.7)                  # let go of, with nothing from the computer
+            assert not [q for q in command(PORT, "stats")["pads"] if q["pressed"]], "a pad is still held"
             for verb in (b"TWIN_HELLO", b"TWIN_STATE", b"TWIN_SETTINGS 0"):
                 ask(verb)
                 time.sleep(0.4)
@@ -352,6 +362,9 @@ def main():
                 body = bytes([rnd.randrange(5)]) + struct.pack("<I", rnd.choice([0, 5, 90000, 0xFFFFFFFF])) + rnd.choice(names)
                 send(HEAD + bytes([0x0E, rnd.choice([0x11, 0x12, 0x13, 0x14, 0x14, 0x14]), 0, rnd.randrange(128)]) +
                      pack(body if rnd.random() < 0.7 else spoil(body)) + b"\xf7")
+            elif what < 0.975:                                   # an input's answer, or an input
+                send(HEAD + bytes([0x0D, rnd.choice([0x11, 0x11, rnd.randrange(128)])]) +
+                     bytes(rnd.randrange(128) for _ in range(rnd.choice([5, 5, 5, 0, 9]))) + b"\xf7")
             elif what < 0.99:                                    # a USB host's message, 8 bits a byte
                 send(frame(4, pack(bytes([rnd.choice([0x90, 0x80, 0xA0, 0xB0, 0xC0, 0xE0, 0xF0])]) +
                                    bytes(rnd.randrange(256) for _ in range(rnd.randrange(12))))))

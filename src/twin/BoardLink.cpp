@@ -12,6 +12,7 @@
 #include "crosspad-gui/twin/twin_state.h"
 #include "crosspad/live/BoardModel.hpp"
 #include "crosspad/live/CardWire.hpp"
+#include "crosspad/live/InputWire.hpp"
 
 namespace twin {
 
@@ -46,6 +47,8 @@ void BoardLink::onMessage(const uint8_t* d, size_t n) {
         crosspad::live::boardModel().apply(d, n);
     } else if (d[3] == crosspad::live::kCardSub) {
         if (onCard) onCard(d, n);
+    } else if (d[3] == crosspad::live::kInputSub) {
+        if (onInput) onInput(d, n);
     } else if (d[3] == kLockstep) {
         frame(d, n);
         std::lock_guard<std::mutex> g(mutex_);
@@ -154,6 +157,7 @@ void BoardLink::poll(double nowMs) {
             const std::string caps = "," + value(r, " caps=") + ",";
             tellsState_ = caps.find(",state,") != std::string::npos;
             tellsFiles_ = tellsState_ && caps.find(",files,") != std::string::npos;
+            takesInput_ = caps.find(",input,") != std::string::npos;
             ++session_;
             stateBefore_ = crosspad::live::boardModel().revision(crosspad::live::Section::Device);
             // It may have said its state before this side was in step, or be another one.

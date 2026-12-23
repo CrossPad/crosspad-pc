@@ -199,6 +199,31 @@ TEST_CASE("CardMirror: a card comes over, what the screen shows first", "[twin]"
     }
 }
 
+TEST_CASE("CardMirror: a song that has no file yet is a song too", "[twin]")
+{
+    Rig r;
+    fs::create_directories(r.card.at("/SONGS/Song 1/clips"));
+    r.card.put("/SONGS/Song 2/song.json", "{}");
+    r.open();
+    r.run();
+    CHECK(r.copy.has("/a/SONGS/Song 1"));
+    CHECK(r.told("/SONGS/Song 1"));
+    CHECK(r.mirror.status().files == 1);
+    // Gone while nobody looked, both.
+    fs::remove_all(r.card.at("/SONGS"));
+    fs::create_directories(r.card.at("/SONGS/Song 3"));
+    r.open();
+    r.run();
+    CHECK_FALSE(r.copy.has("/a/SONGS/Song 1"));
+    CHECK_FALSE(r.copy.has("/a/SONGS/Song 2"));
+    CHECK(r.copy.has("/a/SONGS/Song 3"));
+    // One made now, and opened.
+    fs::create_directories(r.card.at("/SONGS/Song 4"));
+    r.mirror.want({"/SONGS/Song 4"});
+    r.run(10);
+    CHECK(r.copy.has("/a/SONGS/Song 4"));
+}
+
 TEST_CASE("CardMirror: samples wait while the CrossPad plays, unless they are looked at", "[twin]")
 {
     Rig r;

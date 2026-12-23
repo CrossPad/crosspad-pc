@@ -9,6 +9,8 @@
 
 #include "crosspad_app.hpp"
 #include "stm32_emu/front/FrontGeometry.hpp"
+#include "twin/Control.hpp"
+#include "twin/Follow.hpp"
 #include "twin/LiveCard.hpp"
 #ifdef USE_AUDIO
 #include "audio/sampler/PcSamplerPort.hpp"
@@ -81,7 +83,7 @@ Look look(State s)
 
 constexpr int32_t kStripH = 34;
 constexpr uint32_t kText = 0xD7DAE0, kQuiet = 0x7C828C;
-lv_obj_t *s_dot, *s_word, *s_who, *s_usb, *s_card, *s_line, *s_dim;
+lv_obj_t *s_dot, *s_word, *s_who, *s_usb, *s_card, *s_line, *s_dim, *s_keys;
 
 lv_obj_t* text(lv_obj_t* parent, const lv_font_t* font, uint32_t color)
 {
@@ -109,7 +111,10 @@ void paint(const Link& link)
     }
     const auto usb = b.live() && link.connected ? (live::UsbProfile)d.usb : live::UsbProfile::Unknown;
     cp_label_text(s_usb, usb == live::UsbProfile::MidiAudio ? "MIDI + Audio" : usb == live::UsbProfile::MidiSerial ? "MIDI + Serial" : "");
-    cp_label_text(s_card, link.connected && link.tellsFiles ? live_card::progress().c_str() : "");
+    const std::string card = link.connected && link.tellsFiles ? live_card::progress() : "";
+    cp_label_text(s_card, card.c_str());
+    // No room for both beside a long name.
+    if (card.empty() == lv_obj_has_flag(s_keys, LV_OBJ_FLAG_HIDDEN)) lv_obj_set_flag(s_keys, LV_OBJ_FLAG_HIDDEN, !card.empty());
     cp_label_text(s_line, s_note.c_str());
     if (s_note.empty() != lv_obj_has_flag(s_line, LV_OBJ_FLAG_HIDDEN)) lv_obj_set_flag(s_line, LV_OBJ_FLAG_HIDDEN, s_note.empty());
     // The last picture must not pass for a live one.
@@ -153,8 +158,19 @@ void createStrip(lv_obj_t* screen)
     lv_obj_t* gap = lv_obj_create(strip);
     lv_obj_remove_style_all(gap);
     lv_obj_set_flex_grow(gap, 1);
-    lv_obj_t* keys = text(strip, &lv_font_montserrat_12, kQuiet);
-    lv_label_set_text(keys, "Tab: screen only    Esc: close");
+    s_keys = text(strip, &lv_font_montserrat_12, kQuiet);
+    lv_label_set_text(s_keys, "Tab: screen only    Esc: close");
+    lv_obj_t* other = lv_obj_create(strip);
+    lv_obj_remove_style_all(other);
+    lv_obj_set_size(other, LV_SIZE_CONTENT, 22);
+    lv_obj_set_style_pad_hor(other, 10, 0);
+    lv_obj_set_style_radius(other, 11, 0);
+    lv_obj_set_style_border_width(other, 1, 0);
+    lv_obj_set_style_border_color(other, lv_color_hex(kQuiet), 0);
+    lv_obj_t* name = text(other, &lv_font_montserrat_12, kText);
+    lv_label_set_text(name, "Simulator");
+    lv_obj_center(name);
+    twin_control::setButton(other, twin_view::toSimulator);
 
     // Under the strip, over the cable: nothing to read there.
     s_line = text(screen, &lv_font_montserrat_14, 0xF5A524);
@@ -191,7 +207,7 @@ void poll(uint32_t now, const Link& link)
         s_state = State::CatchingUp;
     } else if (!link.tellsState) {
         s_state = State::DifferentVersion;
-        s_note = "This firmware does not send its transport, kit and lights: update the CrossPad.";
+        s_note = "This firmware does not send its transport, kit and lights, and takes no input: update the CrossPad.";
     } else if (!told) {
         s_state = State::CatchingUp;
     } else {
@@ -201,16 +217,20 @@ void poll(uint32_t now, const Link& link)
         if (d.core != CROSSPAD_CORE_VERSION) other = "crosspad-core " + d.core + ", here " CROSSPAD_CORE_VERSION;
         if (d.gui != CROSSPAD_GUI_VERSION)
             other += (other.empty() ? "" : "; ") + ("crosspad-gui " + d.gui + ", here " CROSSPAD_GUI_VERSION);
+        if (!link.takesInput) s_note = "This firmware takes no input from the computer: update the CrossPad to control it from here.";
         if (!other.empty()) { s_state = State::DifferentVersion; s_note = "The CrossPad has " + other; }
 #ifdef USE_AUDIO
         else if (link.tellsFiles && !live_card::syncing().empty())
             s_note = live_card::syncing();
-        else if (crosspad_pc::song_engine_missing())
+        else if (link.tellsFiles && !live_card::copied())
+            ;                                    // it may be on its way
+        else if (!link.tellsFiles && crosspad_pc::song_engine_missing())   // else a new one, nothing saved yet
             s_note = "The song \"" + b.song().name + "\" is not in this computer's copy of the card.";
         else if (!s_kitHere)
             s_note = "The kit \"" + b.kit().name + "\" is not in this computer's copy of the card.";
 #endif
     }
+    if (*twin_control::refusal()) s_note = twin_control::refusal();
     paint(link);
 }
 

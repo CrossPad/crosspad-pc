@@ -619,12 +619,23 @@ Launch launchSelf(std::vector<std::string> args) {
 }
 
 bool restartSelf(const char* from, const char* to) {
-    std::vector<std::string> argv{pc_exe_path()};
-    argv.insert(argv.end(), s_args.begin(), s_args.end());
-    if (from && to) std::replace(argv.begin() + 1, argv.end(), std::string(from), std::string(to));
+    std::vector<std::string> args = s_args;
+    if (from && to) std::replace(args.begin(), args.end(), std::string(from), std::string(to));
+    // What --auto chose stays, whatever is connected by now.
+    if (twin_view::active()) std::replace(args.begin(), args.end(), std::string("--auto"), std::string("--follow"));
+    return restartAs(std::move(args));
+}
+
+bool restartAs(std::vector<std::string> args) {
+    args.insert(args.begin(), pc_exe_path());
     shareAssets();
-    if (!launch(argv)) {
-        std::printf("[Firmware] could not restart %s\n", argv[0].c_str());
+    Child child;
+    {
+        twin_view::AsStarted environment;
+        child = launch(args);
+    }
+    if (!child) {
+        std::printf("[Firmware] could not restart %s\n", args[0].c_str());
         return false;
     }
     std::printf("[Firmware] restarting\n");

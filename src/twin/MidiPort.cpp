@@ -87,9 +87,18 @@ std::unique_ptr<Port> openMidiPort(const std::string& match, Port::Receive recei
     return nullptr;
 }
 
+bool midiPortThere() {
+    try {
+        RtMidiIn in(RtMidi::UNSPECIFIED, "CrossPad view");
+        RtMidiOut out(RtMidi::UNSPECIFIED, "CrossPad view");
+        return findPort(in, "") >= 0 && findPort(out, "") >= 0;
+    } catch (RtMidiError&) { return false; }
+}
+
 } // namespace twin
 #else
 namespace twin {
 std::unique_ptr<Port> openMidiPort(const std::string&, Port::Receive, bool&) { return nullptr; }
+bool midiPortThere() { return false; }
 } // namespace twin
 #endif

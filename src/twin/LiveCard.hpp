@@ -27,5 +27,7 @@ void mount(const std::string& folder);
 std::string syncing();
 /// ... and of the whole card ("card: 812 of 2310 files").
 std::string progress();
+/// What is open on the CrossPad is here: a file not found is not on its way.
+bool copied();
 
 } // namespace live_card

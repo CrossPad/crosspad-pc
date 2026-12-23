@@ -98,6 +98,7 @@ private:
     void handle(const crosspad::live::CardFrame& f);
     void changed(const crosspad::live::CardFrame& f);
     void listed(const Request& r, bool whole);
+    void songFolders(const std::string& listed);
     void finish(Fetch& f);
     void fail(const std::string& path);
     void again(const std::shared_ptr<Fetch>& f);   ///< from its last good part, unless that was tried enough
@@ -146,6 +147,7 @@ private:
     std::deque<std::string> lists_;        ///< folders to list
     std::map<std::string, Info> page_;     ///< a list coming in
     std::string pageFolder_;
+    std::set<std::string> pageSongs_;      ///< of it: the songs' folders. One that has no file yet is a song too
     std::vector<std::shared_ptr<Fetch>> fetching_;
     std::vector<Change> changes_;
     unsigned nextId_ = 1;

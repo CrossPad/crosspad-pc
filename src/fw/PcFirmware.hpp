@@ -119,5 +119,7 @@ Launch launchSelf(std::vector<std::string> args);
 /// this process: the simulator's restart. False when it could not be started.
 /// With @p from and @p to, the argument @p from is replaced by @p to.
 bool restartSelf(const char* from = nullptr, const char* to = nullptr);
+/// The same with @p args for its arguments.
+bool restartAs(std::vector<std::string> args);
 
 } // namespace pc_fw

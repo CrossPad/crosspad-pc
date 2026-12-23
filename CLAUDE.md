@@ -121,16 +121,28 @@ pool (what PSRAM is to the board's UI), FPS the frames drawn.
 looks: the device with its pads' LEDs and a strip on top (the default), or the
 screen only, in the panel's 4:3 and sharp at any size. Tab switches and is
 remembered, `--look=device|screen` decides for one start, `--fullscreen` (F11 in
-the screen look) is the monitor, Escape closes. Settings -> Window -> *Show the
-connected CrossPad* opens it, and so does the CrossPad itself (REPS: SHOW ON PC)
-when a simulator is running. `port` is a part of the MIDI port's name, or
+the screen look) is the monitor, Escape closes. The simulator's LIVE button (up
+beside the pads while a CrossPad is on the MIDI input) and Settings -> Window ->
+*Show the connected CrossPad* open it, the strip's *Simulator* button goes back,
+and the CrossPad itself opens it (REPS: SHOW ON PC) when a simulator is running.
+`--auto`, what the Linux application entry starts, is the view when a CrossPad
+is connected and the simulator when none is. `port` is a part of the MIDI port's name, or
 `tcp:<host>:<port>`. The view is a process of its own (`src/twin/Follow.cpp`):
-read-only, silent, no serial port, no BLE, its settings (the board's) in
+silent, no serial port, no BLE, its settings (the board's) in
 `<profile>/follow`, a control port only when `CROSSPAD_REMOTE_PORT` names one.
 
 - The strip says LIVE, CATCHING UP, DIFFERENT VERSION or NOT CONNECTED. Gone,
   the CrossPad's last picture stays, dimmed, and nothing changes it: the
   CrossPad alone decides (`src/twin/LiveView.cpp`).
+- The view operates the CrossPad (SysEx `1F 0D`, crosspad-core
+  `live/InputWire.hpp`, firmware with `caps=input`): mouse on the screen, the
+  drawn pads, knob and power button, wheel, the pad keys, and the control port's
+  `click`, `drag`, `pad_*`, `encoder_*`, `power_*`. `Control.cpp` sends them and
+  draws nothing: what the CrossPad did comes back in its mirror. The CrossPad
+  refuses what waits for a hand (its USB question, a text field) and says so in
+  the view; its Settings -> USB -> *Control from computer* turns it off. In a
+  view the CrossPad's copy of the card and its engines stay read-only: a change
+  is made there, by its own apps.
 - What no input decides comes as state sections (SysEx `1F 0C`, crosspad-core
   `crosspad/live/`, sent by crosspad-gui `twin/state_feed.h`): transport, song,
   kit, freeze and bounce, LEDs, meters. In a view the engines are fronts of that
@@ -175,8 +187,10 @@ read-only, silent, no serial port, no BLE, its settings (the board's) in
   headless and compares them picture by picture; `python3 scripts/live_check.py`
   (half a minute) plays, freezes and changes the kit on one and looks for it on
   the other, `python3 scripts/card_check.py` (12 s) edits, saves and records on
-  one and times it on the other. `CROSSPAD_TWIN_FILES=off` plays a firmware
-  without the card channel.
+  one and times it on the other, `python3 scripts/control_check.py` (20 s) makes,
+  saves and plays a pattern from the view alone. `CROSSPAD_TWIN_FILES=off` and
+  `CROSSPAD_TWIN_INPUT=off` play a firmware without that channel; the control
+  port's `twin_ask` (`"up":1`) raises a question only a hand may answer.
 
 ### Runtime apps
 
