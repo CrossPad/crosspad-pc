@@ -204,28 +204,34 @@ void take_feed(const Frame& f) {
     if (!crosspad_gui::Place::here().size) s_feedAt = now_ms();
 }
 
+/* What a hand on the CrossPad brings up from here on is news again (kQuietMs). */
+void byHand() {
+    ++s_st.inputs;
+    ui_toast_quiet(0);
+}
+
 void apply_frame(const Frame& f) {
     switch (f.kind) {
     case F_TOUCH:
         s_touch = Touch{f.p[0] != 0, (int32_t)((f.p[1] << 7) | f.p[2]), (int32_t)((f.p[3] << 7) | f.p[4])};
-        ++s_st.touch; ++s_st.inputs;
+        ++s_st.touch; byHand();
         lv_indev_read(s_ptr);
         break;
     case F_ENC:
         s_encDown = f.p[0] != 0; s_encDiff = (int32_t)f.p[1] - 64;
         crosspad_app_show_knob((int)s_encDiff, s_encDown);
-        ++s_st.enc; ++s_st.inputs;
+        ++s_st.enc; byHand();
         lv_indev_read(s_enc);
         break;
     case F_PAD:
-        ++s_st.pad; ++s_st.inputs;
+        ++s_st.pad; byHand();
         if (f.p[0] < 16) {
             if (f.p[1]) crosspad::getPadManager().handlePadPress(f.p[0], f.p[1]);
             else        twin::padRelease(f.p[0]);
         }
         break;
     case F_POWER:
-        ++s_st.power; ++s_st.inputs;
+        ++s_st.power; byHand();
         if (f.p[0]) crosspad_gui::powerToggleQuickSettings(); else crosspad_gui::powerBack();
         break;
     case F_HOST: {

@@ -94,7 +94,8 @@ dragged the last frame follows it stretched, and the screens are built again
 for the new size: continuously where that takes 50 ms or less, else as soon as
 the size rests for 100 ms (`src/hires/PcHires.cpp`). Screens size in pixels, so
 a new area always needs a build; the app in front is started again (its page
-and scroll are not kept).
+and scroll are not kept). Apps drawn dot by dot for 320x240 (`fixed_size_app()`:
+ACID, Drift, GRAIN, DOOM) get a display of that size, magnified to the window.
 
 F11 (or Settings -> Window) switches between fullscreen and a window in
 `--lcd`/`--fullscreen` runs: at once with `--hires` (`sdl_hal_hires_fullscreen()`,
@@ -166,8 +167,20 @@ silent, no serial port, no BLE, its settings (the board's) in
   runs on the same file. `BoardLink.cpp` is the conversation (keepalive,
   `TWIN_STATE` as the safety net), `Port.hpp` what carries it (MIDI, or a
   socket). Protocol: platform-idf `docs/subsystems/twin-protocol.md`.
-- An app that is more than its inputs sends its state too (crosspad-gui
-  `twin/app_feed.h`): REPS from 0.2.0. An older REPS is not shown; it says so.
+- A view opened late gets to the CrossPad's page by the app's **place**
+  (crosspad-gui `twin/place.h`: a tab, a tool, a selection; section 8). An app
+  with pages has one; a new page or mode goes into it.
+- An app that is more than its inputs sends its state too, its **feed**
+  (crosspad-gui `twin/app_feed.h`): REPS from 0.2.0 (an older one is not shown;
+  it says so), Mixer, Pad mixer, ACID, GRAIN, Drift, FX Pad. In a view such an
+  app plays, saves and switches nothing (`app_feed::following()`).
+- The view offers what the CrossPad offers (section `Apps`,
+  `crosspad_app_set_layout()`), so an app of another kit shows only when it runs
+  there. REPS and the synths are in the `full` kit for that (`include`) and not
+  in the simulator's own launcher (`offeredAtHome()`).
+- Firmware, *Load App from SD* and the MODE map's *More* belong to the CrossPad:
+  its slots, store and installs are not told, so the view says that and
+  `Control.cpp` (`unseen()`) sends no touch or turn into them.
 - What comes from the port is another program's: every length, index and
   number is checked where it is read, REPS' state field by field
   (`RepsFeed.hpp`), and a state with one wrong is not shown. `ctest -R
@@ -191,6 +204,12 @@ silent, no serial port, no BLE, its settings (the board's) in
   saves and plays a pattern from the view alone. `CROSSPAD_TWIN_FILES=off` and
   `CROSSPAD_TWIN_INPUT=off` play a firmware without that channel; the control
   port's `twin_ask` (`"up":1`) raises a question only a hand may answer.
+- `python3 scripts/view_walk.py [--apps ...]` touches everything on every app's
+  first screen and compares the two, seen from the start and joined late: run it
+  after a change to an app, its place or its feed. The synths and REPS are walked
+  on their kits' binaries (`build-<kit>`). `ctest -R twin_places` sends wrong
+  places to every app (`tests/test_place_fuzz.py <binary> 250` for more, on an
+  `-DASAN=ON` build).
 
 ### Runtime apps
 

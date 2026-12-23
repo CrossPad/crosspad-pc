@@ -127,7 +127,8 @@ class Walk:
     def compare(self, name, what):
         d = self.pictures(name)
         here = [s("ui_tree")["running"] for s in (self.device, self.view)]
-        ok = d <= SAME
+        # Firmware is the CrossPad's own business: the view says so instead of showing it.
+        ok = d <= SAME or here == ["Firmware", "Firmware"]
         self.lines.append(f"{'ok  ' if ok else 'FAIL'} {self.app:10} {name:12} {d:6} px  {'/'.join(here):24} {what}")
         if not ok:
             self.failed.append(name)
