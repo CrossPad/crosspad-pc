@@ -124,11 +124,23 @@ lv_obj_t* crosspad_app_container() { return app_c; }
 
 /* The kit's layout: its own firmware's, in a view the followed CrossPad's. */
 static bool s_topBar = CROSSPAD_FW_TOP_BAR;
-void crosspad_app_set_top_bar(bool shown)
+static bool offeredAtHome(const char* name);
+static std::vector<std::string> offeredNow()
 {
-    if (s_topBar == shown) return;
-    s_topBar = shown;
-    crosspad_app_go_home();     // builds the screen again
+    std::vector<std::string> names;
+    for (const auto& app : crosspad_gui::AppOrchestrator::getInstance().getApps())
+        if (app && offeredAtHome(app->getName())) names.emplace_back(app->getName());
+    return names;
+}
+static crosspad::live::Apps s_offered;     // in a view: the CrossPad's own; "" until it has said
+void crosspad_app_set_layout(bool topBar, const crosspad::live::Apps& apps)
+{
+    if (s_topBar == topBar && s_offered.names == apps.names) return;
+    const auto before = offeredNow();
+    const bool bar = s_topBar != topBar;
+    s_topBar = topBar;
+    s_offered = apps;
+    if (bar || offeredNow() != before) crosspad_app_go_home();     // builds the screen again
 }
 
 // Central MIDI router — distributes pad output to USB + BLE + STM32
@@ -229,8 +241,9 @@ static crosspad_sampler::KitGateHost kit_gate_host() {
 
 /// The home screens offer the kit's own apps. One of another kit is in this
 /// program for a view of a CrossPad that runs it; and a view offers what the
-/// CrossPad does, not what only the simulator has.
+/// CrossPad does (older firmware does not say: not what only the simulator has).
 static bool offeredAtHome(const char* name) {
+    if (!s_offered.names.empty()) return s_offered.has(name);
     const auto in = [name](const char* list) {
         const std::string all = std::string(",") + list + ",";
         return all.find("," + std::string(name) + ",") != std::string::npos;

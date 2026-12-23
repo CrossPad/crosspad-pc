@@ -35,6 +35,7 @@
 #include "crosspad-gui/components/mode_overlay.h"
 #include "crosspad-gui/components/nav_group.h"
 #include "crosspad-gui/components/power_gesture.h"
+#include "crosspad-gui/components/ui_toast.h"
 #include "crosspad-gui/theme/crosspad_theme.h"
 #include "crosspad-gui/design/cp_scale.h"
 #include "crosspad-gui/styles/styles.h"
@@ -432,6 +433,7 @@ Desc s_prevBoard;
 bool s_prevDiff = false;
 /* A difference is looked at again soon, not at the next second's check. */
 constexpr double kAgainMs = 300;
+constexpr uint32_t kQuietMs = 4000;      // an app this side opened late: what it tells on opening is old news
 double s_againAt = 0;
 std::string s_fixKey;
 int s_fixTries = 0;
@@ -559,6 +561,7 @@ void follow_place() {
         if (!app.empty()) {
             printf("[twin] %s again, with what has come\n", app.c_str());
             crosspad_app_go_home();
+            if (s_viewOnly) ui_toast_quiet(kQuietMs);
             if (app != there.app || !crosspad_gui::Place::open(there)) twin::openApp(app, -1);
             s_placeNow = true;
         }
@@ -575,6 +578,7 @@ void follow_place() {
     s_placeNow = false;
     bool done = true;
     if (mine.app != there.app) {
+        if (s_viewOnly) ui_toast_quiet(kQuietMs);
         if (!crosspad_gui::Place::open(there)) twin::openApp(there.app.empty() ? "-" : there.app, -1);
     } else {
         done = crosspad_gui::Place::go(there);
@@ -732,6 +736,7 @@ void openApp(const std::string& app, int launcher) {
     for (const auto& a : crosspad_gui::AppOrchestrator::getInstance().getApps()) {
         if (!a || !sameApp(a->getName(), app)) continue;
         printf("[twin] following the board into %s\n", a->getName());
+        if (s_viewOnly) ui_toast_quiet(kQuietMs);
         crosspad_gui::mode_overlay_open_app(a->getName());
         return;
     }

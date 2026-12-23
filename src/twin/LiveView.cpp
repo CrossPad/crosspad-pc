@@ -216,7 +216,7 @@ void poll(uint32_t now, const Link& link)
         followKit(now);
         static live::LiveSockets sockets{live::boardModel()};
         sockets.follow(now);
-        if (b.has(live::Section::Device)) crosspad_app_set_top_bar(b.device().topBar);
+        if (b.has(live::Section::Device)) crosspad_app_set_layout(b.device().topBar, b.apps());
         const live::Meters m = b.meters();
         crosspad_gui::vu_set_levels(m.levelL, m.levelR);
     }

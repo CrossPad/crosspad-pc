@@ -8,6 +8,7 @@
  * styles, app registry, and loads the launcher screen.
  */
 
+#include "crosspad/live/LiveState.hpp"
 #include <string>
 
 #include "lvgl/lvgl.h"
@@ -97,9 +98,10 @@ void crosspad_app_shutdown();
 
 /// Return to the launcher main screen (destroys running app, reloads launcher)
 void crosspad_app_go_home();
-/// Whether the kit's screens have a top bar (a game's have the whole panel):
-/// a view takes it from the CrossPad it shows. Builds the home screen again.
-void crosspad_app_set_top_bar(bool shown);
+/// Whether the kit's screens have a top bar (a game's have the whole panel) and
+/// which apps they offer: a view takes both from the CrossPad it shows. Builds
+/// the home screen again when either differs.
+void crosspad_app_set_layout(bool topBar, const crosspad::live::Apps& apps);
 
 /// Rebuild the launcher from the app registry, so an app registered after
 /// the boot gets its tile. LVGL thread only. It destroys the running app:

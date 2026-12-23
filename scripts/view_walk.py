@@ -37,8 +37,14 @@ class Walk:
 
     def follow(self):
         self.view = Sim("view", self.a.binary, self.port + 1, ["--follow", f"tcp:127.0.0.1:{self.port + 2}", self.a.look], self.out)
-        Sim.wait(lambda: self.view("twin")["view"] == "LIVE" and self.view("twin").get("card", {}).get("listed")
-                 and not self.view("twin")["card"]["missing"] and not self.view("twin")["said"], 20, "the view")
+        def there():
+            t = self.view("twin")
+            card = t.get("card", {})
+            # While the CrossPad records, large files wait: what the screen needs is enough then.
+            left = card.get("wanted_missing" if time.time() - began > 5 else "missing", 1)
+            return t["view"] == "LIVE" and card.get("listed") and not left and not t["said"]
+        began = time.time()
+        Sim.wait(there, 20, "the view")
 
     def start(self):
         """The app from its first screen, as far as it does not remember another; the view with it: a verb that

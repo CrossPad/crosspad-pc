@@ -3,6 +3,7 @@
  * @brief See Control.hpp.
  */
 #include "twin/Control.hpp"
+#include "twin/Lockstep.hpp"
 
 #include <SDL.h>
 
@@ -13,7 +14,9 @@
 #include <mutex>
 #include <vector>
 
+#include "crosspad/live/BoardModel.hpp"
 #include "crosspad/live/InputWire.hpp"
+#include "crosspad-gui/components/mode_overlay.h"
 #include "crosspad-gui/components/power_gesture.h"
 #include "crosspad-gui/design/cp_scale.h"
 #include "hal/hal.h"
@@ -81,6 +84,22 @@ void put(InputKind kind, int a = 0, int b = 0, int c = 0)
 }
 void pointer(PointerPhase phase) { s_moved = false; put(InputKind::Pointer, (int)phase, s_at.x, s_at.y); }
 
+/// The app in front shows here that it is used on the CrossPad (apps/firmware): what lies under the pointer there is
+/// not seen, so it is not touched. The top bar and the power button lead out.
+constexpr int kTopBarH = 40;
+bool unseen()
+{
+    const bool more = crosspad_gui::mode_overlay_more_is_open();       // ... with its firmware kits
+    if (crosspad_gui::mode_overlay_is_open() && !more) return false;   // the map lies over the app, on both
+    const auto one = [](const std::string& app) { return app == "Firmware" || app == "Load App from SD"; };
+    uint32_t tick = 0;
+    const std::string boardApp = live::boardModel().place(tick).app;
+    if (!more && !one(twin::appName()) && !one(boardApp)) return false;
+    s_refusedAt = s_now;
+    s_refused.store((uint8_t)InputRefusal::OnDevice);
+    return true;
+}
+
 /// The window's pixel on the display.
 Point onDisplay(int x, int y)
 {
@@ -121,7 +140,7 @@ bool onButton(const Point& p)
 
 void push(bool down)
 {
-    if (down == s_push) return;
+    if (down == s_push || (down && unseen())) return;
     s_push = down;
     put(InputKind::Push, down);
 }
@@ -131,6 +150,7 @@ void press(const Point& p)
     if (onButton(p)) { s_clicked(); return; }
     const Point lcd = onPanel(p), in = within(lcd);
     if (lcd.x == in.x && lcd.y == in.y) {
+        if (lcd.y >= kTopBarH && unseen()) return;
         s_at = in;
         s_pointer = true;
         pointer(PointerPhase::Down);
@@ -182,7 +202,7 @@ int watch(void*, SDL_Event* e)
 #if SDL_VERSION_ATLEAST(2, 0, 18)
             if (!turn) turn = -(int)lroundf(e->wheel.preciseY);
 #endif
-            if (turn) put(InputKind::Turn, 64 + std::clamp(turn, -63, 63));
+            if (turn && !unseen()) put(InputKind::Turn, 64 + std::clamp(turn, -63, 63));
             break;
         }
         case SDL_WINDOWEVENT:
@@ -246,7 +266,7 @@ const char* refusal()
 {
     if (s_now - s_refusedAt > kRefusedMs) return "";
     switch ((InputRefusal)s_refused.load()) {
-        case InputRefusal::OnDevice:    return "The CrossPad waits for a hand on it: a computer may not answer or type this.";
+        case InputRefusal::OnDevice:    return "The CrossPad waits for a hand on it: a computer may not answer, type or install this.";
         case InputRefusal::SwitchedOff: return "The CrossPad does not take this: its Settings have \"Control from computer\" off.";
         case InputRefusal::None:        break;
     }

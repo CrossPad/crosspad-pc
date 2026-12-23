@@ -56,6 +56,7 @@ constexpr double kSilentMs = 3000;        // a port that says nothing by then ha
 constexpr double kRequestMs = 5000;       // from one request of the CrossPad to the next that counts
 constexpr double kCardEveryMs = 5000;     // from one card of the CrossPad to the next
 constexpr double kHelloMs = 3000;         // the name on the picture, after each connection
+constexpr uint32_t kFillQuietMs = 2000;   // no toasts while the copy of the card is filled, nor this long after
 
 bool s_active = false;
 bool s_noRemote = false;
@@ -165,6 +166,8 @@ void followCard(bool locked, uint32_t now) {
         }
         dir = its;
     }
+    // What an app says of the copy while it is filled is no news of the CrossPad's.
+    if (!dir.empty() && !s_mirror.status().listed) ui_toast_quiet(kFillQuietMs);
     if (!dir.empty()) live_card::poll(now, s_mirror, [] { s_link.notify("DRAFT"); });
     std::vector<std::vector<uint8_t>> ask;
     {
