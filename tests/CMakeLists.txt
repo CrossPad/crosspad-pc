@@ -263,6 +263,10 @@ if(Python3_FOUND)
     add_test(NAME twin_fuzz COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_twin_fuzz.py
         $<TARGET_FILE:CrossPad> 1500)
     set_tests_properties(twin_fuzz PROPERTIES LABELS "gui" TIMEOUT 180)
+    # ... and one told wrong places by its CrossPad, in every app.
+    add_test(NAME twin_places COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_place_fuzz.py
+        $<TARGET_FILE:CrossPad> 20)
+    set_tests_properties(twin_places PROPERTIES LABELS "gui" TIMEOUT 180)
     # ... and one that writes to its card (scripts/card_check.py). Not beside twin_fuzz's ports.
     add_test(NAME twin_card COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/scripts/card_check.py
         --binary $<TARGET_FILE:CrossPad>)

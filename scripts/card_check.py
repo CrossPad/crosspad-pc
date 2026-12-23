@@ -63,7 +63,7 @@ def main():
                lambda: (at(view).get("volume"), at(view)["edited"]))
         within(20, lambda: copied()["listed"] and not copied()["missing"], "the whole card is here", copied)
         folder = Path(copied()["folder"])
-        ours = lambda: {k: v for k, v in contents(folder).items() if v != "folder" and "/" in k}
+        ours = lambda: {k: v for k, v in contents(folder).items() if v != "folder" and "/" in k and k != "crosspad/help.md"}   # the firmware's, not the card's
         theirs = lambda: {k: v for k, v in contents(card).items()
                           if v != "folder" and k.split("/")[0] in ("SONGS", "crosspad") and ".bak" not in k and ".tmp" not in k
                           and "/firmware/" not in k and "/.freeze/" not in k and "/.bake/" not in k}
