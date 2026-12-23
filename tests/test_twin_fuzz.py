@@ -121,7 +121,7 @@ def record(out):
         p.terminate()
         p.wait(timeout=20)
     assert {0, 2, 5, 8, 9} <= set(frames) and len(replies) == 3, (sorted(frames), sorted(replies))
-    assert set(sections) == set(range(1, 10)), sorted(sections)
+    assert set(sections) == set(range(1, 11)), sorted(sections)
     return frames, replies, sections
 
 
