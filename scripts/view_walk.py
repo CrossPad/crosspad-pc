@@ -21,6 +21,8 @@ from twin_check import ROOT, Sim, apart, save
 
 APPS = ["-", "Sampler", "KitSelector", "Sequencer", "Song", "Arrange", "Mixer", "PadMixer", "Recorder", "Slicer", "PitchPlay",
         "DawControl", "Instructions", "Settings"]
+# One app, one firmware kit: walked on that kit's own simulator (-DCROSSPAD_FW_KIT=<kit>), which has no home screen.
+KITS = {"Acid": "acid", "Grain": "grain", "Drift": "drift", "FxPad": "fxpad", "Reps": "reps"}
 SAME = 384          # of 76800 pixels: the design's 0.5 %
 # The sound itself is not sent: the scope draws this computer's own.
 SCOPE = {"Sampler": (142, 104, 296, 180)}
@@ -41,8 +43,13 @@ class Walk:
     def start(self):
         """The app from its first screen, as far as it does not remember another; the view with it: a verb that
         opens an app is no input, the view goes there by the state it asks for once a second."""
-        d = self.device
         where = lambda sim: sim("ui_tree")["running"]
+        if self.app in KITS:            # no way home: started again, or walked on from where it is
+            if not self.view:
+                self.device.stop()
+                self.device = self.crosspad()
+            return
+        d = self.device
         for _ in range(8):
             if where(d) == "-":
                 break
@@ -57,6 +64,16 @@ class Walk:
             Sim.wait(lambda: where(self.view) == where(d), 4, "the view's app")
         time.sleep(0.5)
 
+    def crosspad(self):
+        binary = self.a.binary
+        if self.app in KITS:
+            binary = os.path.join(os.path.dirname(binary), "CrossPad-" + KITS[self.app] + (".exe" if os.name == "nt" else ""))
+            if not os.path.exists(binary):
+                raise SystemExit(f"no {binary}: cmake -B build-{KITS[self.app]} -DCROSSPAD_FW_KIT={KITS[self.app]}")
+        sim = Sim("device", binary, self.port, ["--lcd"], self.out, card=True, CROSSPAD_TWIN_LISTEN=str(self.port + 2))
+        time.sleep(1)
+        return sim
+
     def leave_view(self):
         self.view.stop()
         self.view = None
@@ -66,7 +83,7 @@ class Walk:
         seen, out, alike = set(), [], {}
         for n in t["nodes"]:
             box = n["x"], n["y"], n["w"], n["h"]
-            if n["interactive"] and n["hit"] and n["y"] >= 40 and n["y"] + n["h"] // 2 < 238 and n["w"] < 318 and box not in seen:
+            if n["interactive"] and n["hit"] and n["y"] >= (0 if self.app in KITS else 40) and n["y"] + n["h"] // 2 < 238 and n["w"] < 318 and box not in seen:
                 seen.add(box)
                 alike[n["w"], n["h"], n["cls"]] = alike.get((n["w"], n["h"], n["cls"]), 0) + 1
                 if alike[n["w"], n["h"], n["cls"]] > 3 and not self.a.all:      # a grid of the same
@@ -117,10 +134,10 @@ class Walk:
 
     def run(self):
         try:
-            self.device = Sim("device", self.a.binary, self.port, ["--lcd"], self.out, card=True, CROSSPAD_TWIN_LISTEN=str(self.port + 2))
-            time.sleep(1)
-            self.device("kit_load", kit=0)
-            Sim.wait(lambda: self.device("kit_status")["current"] == 0, 10, "the kit")
+            self.device = self.crosspad()
+            if self.app not in KITS:    # a synth has no kits
+                self.device("kit_load", kit=0)
+                Sim.wait(lambda: self.device("kit_status")["current"] == 0, 10, "the kit")
             time.sleep(0.5)
             self.start()
             running, places = self.places()

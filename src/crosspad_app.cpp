@@ -122,6 +122,15 @@ void crosspad_app_show_knob(int steps, bool down)
 
 lv_obj_t* crosspad_app_container() { return app_c; }
 
+/* The kit's layout: its own firmware's, in a view the followed CrossPad's. */
+static bool s_topBar = CROSSPAD_FW_TOP_BAR;
+void crosspad_app_set_top_bar(bool shown)
+{
+    if (s_topBar == shown) return;
+    s_topBar = shown;
+    crosspad_app_go_home();     // builds the screen again
+}
+
 // Central MIDI router — distributes pad output to USB + BLE + STM32
 static crosspad::MidiInputHandler s_midiHandler;
 
@@ -218,8 +227,20 @@ static crosspad_sampler::KitGateHost kit_gate_host() {
 }
 #endif
 
+/// The home screens offer the kit's own apps. One of another kit is in this
+/// program for a view of a CrossPad that runs it; and a view offers what the
+/// CrossPad does, not what only the simulator has.
+static bool offeredAtHome(const char* name) {
+    const auto in = [name](const char* list) {
+        const std::string all = std::string(",") + list + ",";
+        return all.find("," + std::string(name) + ",") != std::string::npos;
+    };
+    return !in(CROSSPAD_FW_GUEST_APPS) && !(twin_view::active() && in("AppStore,MLPiano,Serial,CITest,Update"));
+}
+
 static void InitializeOrchestrator() {
     crosspad_gui::OrchestratorConfig config;
+    config.in_launcher = offeredAtHome;
     config.app_factory = crosspad_gui::defaultAppFactory<App>;
     config.icon_resolver = pc_icon_resolver;
 #ifdef USE_AUDIO
@@ -246,7 +267,7 @@ static void LoadMainScreen(lv_obj_t* parent) {
     // REC/DUB/PLAY/STOP live on the transport bar since the mini-daw merge;
     // without it the Sequencer and Arrange cannot take or play anything here.
     // A kit without a top bar (a game) gives its app the whole panel.
-    config.transport_bar  = CROSSPAD_FW_TOP_BAR;
+    config.transport_bar  = s_topBar;
 
 #ifdef USE_AUDIO
     // The rebuild below cleans the whole screen, kit-selector overlay
@@ -256,7 +277,7 @@ static void LoadMainScreen(lv_obj_t* parent) {
 #endif
     auto result = orch.loadMainScreen(parent, config);
     // Built all the same (its drawer and timers keep working), only not shown.
-    if (!CROSSPAD_FW_TOP_BAR && result.status_bar) lv_obj_add_flag(result.status_bar, LV_OBJ_FLAG_HIDDEN);
+    if (!s_topBar && result.status_bar) lv_obj_add_flag(result.status_bar, LV_OBJ_FLAG_HIDDEN);
 
     app_c    = result.app_container;
 

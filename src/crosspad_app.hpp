@@ -97,6 +97,9 @@ void crosspad_app_shutdown();
 
 /// Return to the launcher main screen (destroys running app, reloads launcher)
 void crosspad_app_go_home();
+/// Whether the kit's screens have a top bar (a game's have the whole panel):
+/// a view takes it from the CrossPad it shows. Builds the home screen again.
+void crosspad_app_set_top_bar(bool shown);
 
 /// Rebuild the launcher from the app registry, so an app registered after
 /// the boot gets its tile. LVGL thread only. It destroys the running app:
