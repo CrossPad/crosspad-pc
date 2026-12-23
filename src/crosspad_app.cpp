@@ -23,8 +23,8 @@ void fw_view_service_install(void);   // the board's (platform-idf main/fw_view_
 #else
 #include "fw/PcFirmware.hpp"
 #include "fw/PcFwViewService.hpp"
-#include "twin/Follow.hpp"
 #endif
+#include "twin/Follow.hpp"
 #ifdef USE_AUDIO
 #include "audio/AudioDevices.hpp"
 #include "audio/AudioEngine.hpp"
