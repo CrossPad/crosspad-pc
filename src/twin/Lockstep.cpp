@@ -278,7 +278,7 @@ void apply_frame(const Frame& f) {
 
 /* ── the safety net ─────────────────────────────────────────────────────── */
 struct Desc {
-    std::string app, cfg, focus, scroll;
+    std::string app, cfg, focus, ring, scroll;
     unsigned long hash = 0, geo = 0, ovl = 0;
     bool ok = false;
 };
@@ -293,7 +293,7 @@ std::string field(const char* s, const char* key) {
 }
 Desc parse(const char* s) {
     Desc d;
-    d.app = field(s, " app="); d.cfg = field(s, " cfg="); d.focus = field(s, " focus="); d.scroll = field(s, " scroll=");
+    d.app = field(s, " app="); d.cfg = field(s, " cfg="); d.focus = field(s, " focus="); d.ring = field(s, " ring="); d.scroll = field(s, " scroll=");
     d.hash = strtoul(field(s, " hash=").c_str(), nullptr, 16);
     d.geo = strtoul(field(s, " geo=").c_str(), nullptr, 16);
     d.ovl = strtoul(field(s, " ovl=").c_str(), nullptr, 16);
@@ -430,6 +430,9 @@ void fix_scroll(const std::string& board, const std::string& twin) {
  * not a desync. A lost frame or a fresh lockstep acts at once. */
 Desc s_prevBoard;
 bool s_prevDiff = false;
+/* A difference is looked at again soon, not at the next second's check. */
+constexpr double kAgainMs = 300;
+double s_againAt = 0;
 std::string s_fixKey;
 int s_fixTries = 0;
 uint32_t s_prevInputs = 0;
@@ -446,7 +449,7 @@ void check(const Desc& b, uint32_t boardTick) {
     }
     const bool dApp = !sameApp(b.app, t.app);
     const bool dCfg = !b.cfg.empty() && b.cfg != t.cfg;
-    const bool dHash = s_sameSources && b.hash != t.hash, dFocus = b.focus != t.focus, dScroll = b.scroll != t.scroll;
+    const bool dHash = s_sameSources && b.hash != t.hash, dFocus = b.focus != t.focus || (!b.ring.empty() && b.ring != t.ring), dScroll = b.scroll != t.scroll;
     const bool dGeo = b.geo != t.geo, dOvl = b.ovl != t.ovl;
     s_st.dApp += dApp; s_st.dCfg += dCfg; s_st.dHash += dHash; s_st.dFocus += dFocus; s_st.dScroll += dScroll;
     s_st.dGeo += dGeo; s_st.dOvl += dOvl;
@@ -454,16 +457,20 @@ void check(const Desc& b, uint32_t boardTick) {
     if (!diff) ++s_st.same;
 
     const bool still = s_prevBoard.ok && s_prevBoard.app == b.app && s_prevBoard.cfg == b.cfg && s_prevBoard.hash == b.hash &&
-                       s_prevBoard.focus == b.focus && s_prevBoard.scroll == b.scroll;
+                       s_prevBoard.focus == b.focus && s_prevBoard.ring == b.ring && s_prevBoard.scroll == b.scroll;
     const bool act = diff && (s_resync || (s_prevDiff && still && s_st.inputs == s_prevInputs));
     s_prevBoard = b; s_prevDiff = diff; s_prevInputs = s_st.inputs;
-    if (!act) { if (!diff) { s_resync = false; s_fixKey.clear(); } return; }
+    if (!act) {
+        if (!diff) { s_resync = false; s_fixKey.clear(); }
+        else s_againAt = now_ms() + kAgainMs;
+        return;
+    }
     s_resync = false;
 
     /* The same fix for the same board screen, made twice already and still
      * apart: the twin cannot get there this way; counted, not repeated. */
-    const std::string key = b.app + b.cfg + std::to_string(b.hash) + b.focus + b.scroll + "|" + t.app + t.cfg +
-                            std::to_string(t.hash) + t.focus + t.scroll;
+    const std::string key = b.app + b.cfg + std::to_string(b.hash) + b.focus + b.ring + b.scroll + "|" + t.app + t.cfg +
+                            std::to_string(t.hash) + t.focus + t.ring + t.scroll;
     if (key == s_fixKey && ++s_fixTries > 2) { if (s_fixTries == 3) ++s_st.gaveUp; return; }
     if (key != s_fixKey) { s_fixKey = key; s_fixTries = 1; }
 
@@ -494,11 +501,14 @@ void check(const Desc& b, uint32_t boardTick) {
         const bool edit = !path.empty() && path.back() == 'e';
         if (edit) path.pop_back();
         lv_obj_t* o = twin_state::obj_at(lcd_root(), crosspad_gui::getOverlayParent(), path.c_str());
-        printf("[twin] correct: focus %s -> %s%s\n", t.focus.c_str(), b.focus.c_str(), o && g ? "" : " (not found)");
+        printf("[twin] correct: focus %s/%s -> %s/%s%s\n", t.focus.c_str(), t.ring.c_str(), b.focus.c_str(), b.ring.c_str(),
+               o && g ? "" : " (not found)");
         if (o && g) {
             ++s_st.fixFocus;
             lv_group_focus_obj(o);
             lv_group_set_editing(g, edit);
+            if (b.ring == "1")      lv_obj_add_state(o, LV_STATE_FOCUS_KEY);    // no encoder did it here
+            else if (b.ring == "0") lv_obj_remove_state(o, LV_STATE_FOCUS_KEY);
         }
     }
     if (dScroll || dFocus) {
@@ -694,7 +704,12 @@ bool poll() {
     return s_lock;
 }
 void reopen() { s_wantReopen = true; }
-bool wantCheck() { return s_lock && s_resync; }
+bool wantCheck() {
+    if (!s_lock) return false;
+    const bool again = s_againAt > 0 && now_ms() >= s_againAt;
+    if (again) s_againAt = 0;
+    return s_resync || again;
+}
 bool locked() { return s_lock; }
 
 /* Put the twin where the board is: the same launcher look and the same app
