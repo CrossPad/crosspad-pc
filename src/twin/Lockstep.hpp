@@ -55,6 +55,11 @@ void settings(const std::string& text);
 /** The LVGL task's loop: everything that arrived, applied. True in lockstep. */
 bool poll();
 bool locked();
+/** What the app in front shows has come only now (a kit, the card's list): it is
+ *  built again, and goes where the board's is. LVGL task. */
+void reopen();
+/** This side has just been put somewhere: the next check at once. */
+bool wantCheck();
 
 /** Opens the app of that name ("-": the launcher) in the launcher style
  *  @p launcher (0 grid, 1 list, 2 pad map; -1: as it is). LVGL task. */

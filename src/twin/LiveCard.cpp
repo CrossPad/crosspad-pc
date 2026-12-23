@@ -3,6 +3,7 @@
  * @brief See LiveCard.hpp.
  */
 #include "twin/LiveCard.hpp"
+#include "twin/Lockstep.hpp"
 
 #include <algorithm>
 #include <cstdio>
@@ -75,6 +76,7 @@ struct State {
     Differs song, scenes;
     std::string syncing, progress;
     bool copied = false;
+    bool told = false;                 // ... for the first time: twin::reopen()
 };
 State s;
 uint32_t s_nextAt = 0;
@@ -218,6 +220,11 @@ void poll(uint32_t now, twin::CardMirror& mirror, const std::function<void()>& a
     }
 
     s.copied = st.listed && !st.wantedMissing;
+    /* An app opened before the card was here read an empty one. */
+    if (s.copied && !s.told && song && song->openState() != crosspad::SongOpState::Busy && !s.rescan) {
+        s.told = true;
+        twin::reopen();
+    }
     s.syncing.clear();
     if (st.wantedMissing) {
         const std::string what = kitHere || kit.name.empty() ? songName : kit.name;

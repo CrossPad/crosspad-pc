@@ -148,7 +148,7 @@ void BoardLink::poll(double nowMs) {
         againAt_ = nowMs;
         text(kNotify, "STATE");
     }
-    if (isLocked && queue_.empty() && (askNow || nowMs - checkAt_ >= kCheckMs)) {
+    if (isLocked && queue_.empty() && (askNow || wantCheck() || nowMs - checkAt_ >= kCheckMs)) {
         checkAt_ = nowMs;
         // Asked until it says: a board that has just started answers "not_ready".
         if (version_.empty()) request("TWIN_HELLO", [this](const std::string& r) {

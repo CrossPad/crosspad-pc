@@ -12,6 +12,7 @@
 #include "twin/Control.hpp"
 #include "twin/Follow.hpp"
 #include "twin/LiveCard.hpp"
+#include "twin/Lockstep.hpp"
 #ifdef USE_AUDIO
 #include "audio/sampler/PcSamplerPort.hpp"
 #include "crosspad-sampler/logic/kit_load_task.hpp"
@@ -44,7 +45,7 @@ void followKit(uint32_t now)
 {
 #ifdef USE_AUDIO
     static uint32_t apartSince = 0, triedAt = 0;
-    static bool apart = false;
+    static bool apart = false, loaded = false;
     static std::string shown;
     const live::Kit kit = live::boardModel().kit();
     if (kit.loading || crosspad_sampler::kit_load_task_is_loading()) { apart = false; return; }
@@ -52,6 +53,7 @@ void followKit(uint32_t now)
     if (!mgr) return;
     const crosspad::KitInfo* cur = mgr->getCurrentKit();
     if ((cur ? cur->path : std::string()) == kit.path) {
+        if (loaded) { loaded = false; twin::reopen(); }    // an app that was there first has the pads of none
         apart = false;
         s_kitHere = kit.path.empty() || crosspad_pc::sampler_port_kit_on_card(kit.path);
         return;
@@ -61,6 +63,7 @@ void followKit(uint32_t now)
     if (!crosspad_pc::sampler_port_follow_kit(kit.path, kit.name)) return;
     printf("[live] the CrossPad's kit: %s\n", kit.path.empty() ? "none" : kit.path.c_str());
     shown = kit.path;
+    loaded = true;
     triedAt = now;
 #else
     (void)now;

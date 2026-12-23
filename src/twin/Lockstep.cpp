@@ -39,6 +39,7 @@
 #include "crosspad-gui/design/cp_scale.h"
 #include "crosspad-gui/styles/styles.h"
 #include "crosspad-gui/twin/app_feed.h"
+#include "crosspad-gui/twin/place.h"
 #include "crosspad-gui/twin/twin_state.h"
 
 extern crosspad::CrosspadStatus status;
@@ -145,7 +146,7 @@ struct Stats {
     uint32_t frames = 0, touch = 0, enc = 0, pad = 0, power = 0, host = 0, clock = 0, lost = 0;
     uint32_t lateMax = 0;              // ms a frame's tick was already behind the twin (must stay 0)
     uint32_t checks = 0, same = 0, late = 0;
-    uint32_t dApp = 0, dCfg = 0, dHash = 0, dFocus = 0, dScroll = 0, dGeo = 0, dOvl = 0;
+    uint32_t dApp = 0, dCfg = 0, dHash = 0, dFocus = 0, dScroll = 0, dGeo = 0, dOvl = 0, fixPlace = 0;
     uint32_t fixApp = 0, fixCfg = 0, fixReopen = 0, fixFocus = 0, fixScroll = 0, gaveUp = 0;
     uint32_t inputs = 0;               // frames applied (touch, encoder, pad, power)
     uint32_t feeds = 0, feedsLost = 0; // an app's state taken; dropped for a missing piece
@@ -455,7 +456,7 @@ void check(const Desc& b, uint32_t boardTick) {
                        s_prevBoard.focus == b.focus && s_prevBoard.scroll == b.scroll;
     const bool act = diff && (s_resync || (s_prevDiff && still && s_st.inputs == s_prevInputs));
     s_prevBoard = b; s_prevDiff = diff; s_prevInputs = s_st.inputs;
-    if (!act) { if (!diff) s_resync = false; return; }
+    if (!act) { if (!diff) { s_resync = false; s_fixKey.clear(); } return; }
     s_resync = false;
 
     /* The same fix for the same board screen, made twice already and still
@@ -511,6 +512,67 @@ void check(const Desc& b, uint32_t boardTick) {
         if (b.app != "-") twin::openApp(b.app, -1);
         return;
     }
+}
+
+/* ── where the board's app is (crosspad-gui twin/place.h) ───────────────── */
+
+/* The replayed input gets there by itself, a moment before or after the board
+ * says so: a difference counts once it has lasted. One that no fix closes is
+ * tried a few times, and again when either side moves. */
+constexpr double kPlaceMs = 250;
+constexpr int kPlaceTries = 4;
+constexpr double kPlaceAgainMs = 1000;
+bool s_placeNow = false;                 // this side has just built the app again
+bool s_wantReopen = false;
+
+void follow_place() {
+    static crosspad::live::Place there, was;
+    static uint32_t tick = 0, seen = 0, inputs = 0;
+    static double since = 0, triedAt = 0;
+    static int tries = 0;
+    static bool apart = false;
+    const auto& board = crosspad::live::boardModel();
+    if (!s_viewOnly || s_hold || !board.has(crosspad::live::Section::Place)) { apart = false; return; }
+    if (const uint32_t rev = board.revision(crosspad::live::Section::Place); rev != seen) {
+        seen = rev;
+        there = board.place(tick);
+        apart = false;
+    }
+    // Not before this side's clock is there: 28 bits of the board's.
+    if ((int32_t)(((s_now - s_k) - tick) << 4) < 0) return;
+    if (now_ms() - s_feedAt < kFeedAliveMs) { apart = false; return; }     // drawn from its feed
+    if (s_touch.down || s_encDown) { apart = false; return; }
+    if (s_wantReopen) {
+        s_wantReopen = false;
+        const std::string app = crosspad_gui::Place::here().app;
+        if (!app.empty()) {
+            printf("[twin] %s again, with what has come\n", app.c_str());
+            crosspad_app_go_home();
+            if (app != there.app || !crosspad_gui::Place::open(there)) twin::openApp(app, -1);
+            s_placeNow = true;
+        }
+    }
+    const crosspad::live::Place mine = crosspad_gui::Place::here();
+    if (mine == there) { apart = false; return; }
+    const double now = now_ms();
+    if (!apart || s_st.inputs != inputs || mine != was) {
+        if (!apart || s_st.inputs != inputs) { since = now; tries = 0; triedAt = 0; }
+        apart = true; inputs = s_st.inputs; was = mine;
+    }
+    if ((now - since < kPlaceMs && !s_placeNow) || tries >= kPlaceTries || (triedAt > 0 && now - triedAt < kPlaceAgainMs)) return;
+    triedAt = now;
+    s_placeNow = false;
+    bool done = true;
+    if (mine.app != there.app) {
+        if (!crosspad_gui::Place::open(there)) twin::openApp(there.app.empty() ? "-" : there.app, -1);
+    } else {
+        done = crosspad_gui::Place::go(there);
+    }
+    // One that has no such place yet waits for what it is about (a song, a kit) and costs nothing.
+    if (done) ++tries;
+    ++s_st.fixPlace;
+    s_resync = true;                                   // focus and scroll at once, by the next check
+    if (done) printf("[twin] place: %s -> %s\n", mine.app.empty() ? "home" : mine.app.c_str(), there.app.empty() ? "home" : there.app.c_str());
 }
 
 }  // namespace
@@ -627,8 +689,11 @@ bool poll() {
         take_telemetry(reply.c_str());
         ::check(d, (uint32_t)strtoul(field(reply.c_str(), "tick=").c_str(), nullptr, 10));
     }
+    if (s_lock) follow_place();
     return s_lock;
 }
+void reopen() { s_wantReopen = true; }
+bool wantCheck() { return s_lock && s_resync; }
 bool locked() { return s_lock; }
 
 /* Put the twin where the board is: the same launcher look and the same app
@@ -697,12 +762,12 @@ std::string stats() {
              "{\"lock\":%d,\"now\":%u,\"k\":%u,\"frames\":%u,\"touch\":%u,\"enc\":%u,\"pad\":%u,\"power\":%u,\"host\":%u,"
              "\"clock\":%u,\"lost\":%u,\"lateMax\":%u,\"checks\":%u,\"same\":%u,\"late\":%u,"
              "\"dApp\":%u,\"dCfg\":%u,\"dHash\":%u,\"dFocus\":%u,\"dScroll\":%u,\"dGeo\":%u,\"dOvl\":%u,"
-             "\"spins\":%u,\"fixApp\":%u,\"fixCfg\":%u,\"fixReopen\":%u,\"fixFocus\":%u,\"fixScroll\":%u,\"gaveUp\":%u,"
+             "\"spins\":%u,\"fixApp\":%u,\"fixCfg\":%u,\"fixReopen\":%u,\"fixFocus\":%u,\"fixScroll\":%u,\"fixPlace\":%u,\"gaveUp\":%u,"
              "\"feeds\":%u,\"feedsLost\":%u}",
              s_lock ? 1 : 0, (unsigned)s_now, (unsigned)s_k, s_st.frames, s_st.touch, s_st.enc, s_st.pad, s_st.power, s_st.host,
              s_st.clock, s_st.lost, s_st.lateMax, s_st.checks, s_st.same, s_st.late,
              s_st.dApp, s_st.dCfg, s_st.dHash, s_st.dFocus, s_st.dScroll, s_st.dGeo, s_st.dOvl,
-             s_spins, s_st.fixApp, s_st.fixCfg, s_st.fixReopen, s_st.fixFocus, s_st.fixScroll, s_st.gaveUp,
+             s_spins, s_st.fixApp, s_st.fixCfg, s_st.fixReopen, s_st.fixFocus, s_st.fixScroll, s_st.fixPlace, s_st.gaveUp,
              s_st.feeds, s_st.feedsLost);
     return buf;
 }
