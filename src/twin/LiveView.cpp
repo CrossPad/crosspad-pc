@@ -27,6 +27,7 @@
 #include "crosspad-gui/CrosspadGuiVersion.hpp"
 #include "crosspad-gui/components/vu_meter.h"
 #include "crosspad-gui/design/cp_style.h"
+#include "crosspad-gui/twin/place.h"
 
 namespace live_view {
 namespace {
@@ -69,6 +70,22 @@ void followKit(uint32_t now)
 #else
     (void)now;
 #endif
+}
+
+/// The app in front on the CrossPad that is not on this screen, once that has
+/// lasted: one this program is built without, or an older one that says no more.
+std::string missingApp(uint32_t now)
+{
+    constexpr uint32_t kMissingMs = 2000;
+    static uint32_t since = 0;
+    static bool apart = false;
+    const auto& b = live::boardModel();
+    if (!b.has(live::Section::Place)) return {};
+    uint32_t tick = 0;
+    const std::string app = b.place(tick).app;
+    if (app.empty() || crosspad_gui::Place::here().app == app) { apart = false; return {}; }
+    if (!apart) { apart = true; since = now; }
+    return now - since >= kMissingMs ? app : std::string();
 }
 
 struct Look { const char* name; uint32_t color; };
@@ -224,8 +241,13 @@ void poll(uint32_t now, const Link& link)
         if (d.gui != CROSSPAD_GUI_VERSION)
             other += (other.empty() ? "" : "; ") + ("crosspad-gui " + d.gui + ", here " CROSSPAD_GUI_VERSION);
         if (!link.takesInput) s_note = "This firmware takes no input from the computer: update the CrossPad to control it from here.";
-        if (!other.empty()) { s_state = State::DifferentVersion; s_note = "The CrossPad has " + other; }
+        const std::string missing = missingApp(now);
+        if (!missing.empty()) s_note = "The CrossPad has " + missing + " open: this program cannot show it.";
+        else if (!other.empty()) s_note = "The CrossPad has " + other;
+        if (!other.empty()) s_state = State::DifferentVersion;
 #ifdef USE_AUDIO
+        if (!s_note.empty())
+            ;
         else if (link.tellsFiles && !live_card::syncing().empty())
             s_note = live_card::syncing();
         else if (link.tellsFiles && !live_card::copied())
