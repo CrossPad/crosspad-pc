@@ -12,6 +12,7 @@
 #include "crosspad/platform/PlatformServices.hpp"
 #include "crosspad/sequencer/MetronomeNode.hpp"
 #include "crosspad/sequencer/PatternSequencer.hpp"
+#include "crosspad/sequencer/SequenceStore.hpp"
 #include "crosspad/sequencer/SequencerController.hpp"
 #include "crosspad/song/SongScenes.hpp"
 #include "crosspad/transport/SequencerTransport.hpp"
@@ -21,8 +22,11 @@
 
 #include "freertos/task.h"
 
-#include <mutex>
 #include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <mutex>
+#include <sstream>
 #include <string>
 
 namespace {
@@ -87,6 +91,34 @@ crosspad::PatternSequencer& getSequencer() { return s_sequencer; }
 namespace crosspad_pc {
 
 void sequencer_follow(uint32_t nowMs) { s_live.follow(s_controller, nowMs); }
+
+uint32_t sequencer_edits()
+{
+    uint32_t n = 0;
+    for (uint8_t s = 0; s < s_sequencer.sceneCount(); ++s) n = n * 31 + s_sequencer.eventCount(s) * 8 + s_sequencer.sceneBars(s);
+    return n;
+}
+
+void sequencer_reread() { s_scenes.reread(); }
+
+bool sequencer_as_on_card()
+{
+    const std::string file = s_scenes.currentFile();
+    if (file.empty()) return true;
+    static crosspad::MetronomeNode clock;
+    static crosspad::PatternSequencer card;
+    static const bool ready = [] { clock.onPrepare(256, 48000); card.attach(&clock); return true; }();
+    (void)ready;
+    if (!crosspad::SequenceStore::load(card, file)) return true;
+    const std::string dir = pc_platform_resolve_profile_dir();
+    auto text = [&](const crosspad::PatternSequencer& s) {
+        const std::string path = dir + "/compare_scenes.json";
+        std::stringstream out;
+        if (crosspad::SequenceStore::save(s, path)) out << std::ifstream(std::filesystem::u8path(path), std::ios::binary).rdbuf();
+        return out.str();
+    };
+    return text(s_sequencer) == text(card);
+}
 
 void sequencer_kit_changed(const std::string& kitJsonPath) { s_scenes.kitChanged(kitJsonPath); }
 

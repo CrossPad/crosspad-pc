@@ -20,6 +20,7 @@ enum class State : uint8_t { NotConnected, CatchingUp, Live, DifferentVersion };
 struct Link {
     bool connected = false;    ///< in lockstep with a CrossPad
     bool tellsState = false;   ///< its firmware has the state channel
+    bool tellsFiles = false;   ///< ... and its card is copied here (LiveCard.hpp)
     std::string board;         ///< its name and firmware, "" before it has said
 };
 

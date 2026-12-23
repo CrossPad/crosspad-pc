@@ -36,6 +36,14 @@ public:
     const std::string& version() const { return version_; }
     /// It has the state channel (crosspad/live/); false until it has said.
     bool tellsState() const { return tellsState_; }
+    /// Its card can be read (crosspad/live/CardWire.hpp).
+    bool tellsFiles() const { return tellsFiles_; }
+    /// Moves each time a CrossPad has said who it is: a new one, or the same after a pause.
+    unsigned session() const { return session_; }
+    /// The frames of the card channel, on the port's thread.
+    std::function<void(const uint8_t*, size_t)> onCard;
+    /// Something said to the board that has no answer.
+    void notify(const std::string& verb) { text(0x04, verb); }
 
 private:
     void request(std::string verb, std::function<void(const std::string&)> onReply);
@@ -53,7 +61,8 @@ private:
     std::deque<Pending> queue_;           // the first one is out when sentAt_ >= 0
     double sentAt_ = -1;
     double keepaliveAt_ = -1e9, checkAt_ = -1e9;
-    bool wasLocked_ = false, lost_ = false, tellsState_ = false;
+    bool wasLocked_ = false, lost_ = false, tellsState_ = false, tellsFiles_ = false;
+    unsigned session_ = 0;
     double againAt_ = -1e9;
     std::string settings_, version_;
 };

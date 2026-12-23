@@ -6,7 +6,8 @@ headless and silent. That one compares what follows from the inputs; this one
 what comes over the state channel (crosspad-core live/): the kit and its
 lights, the pattern playing and recording, the song and its freeze, a kit the
 view's card has not got -- and that the view leaves its copy of the card
-exactly as it was. Exits 1 when a step fails. About half a minute.
+exactly as it was. Its card is not sent here, as firmware before the card channel does not; that is
+card_check.py. Exits 1 when a step fails. About half a minute.
 
   python3 scripts/live_check.py
 """
@@ -62,7 +63,8 @@ def main():
             time.sleep(0.05)
         return what()
 
-    device = Sim("device", a.binary, a.port, ["--lcd"], out, card=True, CROSSPAD_TWIN_LISTEN=str(link))
+    device = Sim("device", a.binary, a.port, ["--lcd"], out, card=True, CROSSPAD_TWIN_LISTEN=str(link),
+                 CROSSPAD_TWIN_FILES="off")
     card = Path(out, "profile_device", "card")
     view = None
     try:

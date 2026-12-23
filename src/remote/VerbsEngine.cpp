@@ -200,7 +200,7 @@ static void seq(const Args& a, Reply& r) {
 
 #ifdef USE_AUDIO
 /// The engines as the apps see them (in a view of a CrossPad: that one's), and
-/// a song to try them with. For scripts/live_check.py.
+/// a song to try them with. For scripts/live_check.py and card_check.py.
 static void live(const Args& a, Reply& r) {
     auto* song = crosspad::getPlatformServices().songEngine;
     if (!song) throw Refused("no song engine");
@@ -224,6 +224,18 @@ static void live(const Args& a, Reply& r) {
     else if (action == "stop") song->stop();
     else if (action == "freeze") ok = song->freezeTrack(0);
     else if (action == "open") ok = song->requestOpen(a.text("name"));
+    else if (action == "edit_kit" || action == "save_kit") {   // pad 1's volume, as its editor has it
+        auto* mgr = crosspad::getKitManager();
+        crosspad::KitInfo* kit = mgr ? mgr->getCurrentKit() : nullptr;
+        if (!kit) throw Refused("no kit");
+        if (action == "edit_kit") kit->pads[0].volume = a.num("volume", 50);
+        else ok = mgr->saveKit(*kit);
+        kit->pads[0].dirtyModified = action == "edit_kit";
+    }
+    else if (action == "hit") {                                // one more in the pattern, saved with the song
+        ok = getSequencer().addEventTicks(0, (uint32_t)a.num("ticks"), (uint8_t)a.num("pad"), 100);
+        getSequencer().markDirty();
+    }
     else if (action != "state") throw Refused("unknown action");
     if (!ok) throw Refused("the engine refused");
     const crosspad::live::Transport t = crosspad::live::readTransport();
@@ -236,6 +248,14 @@ static void live(const Args& a, Reply& r) {
     r["bars"]     = t.bars;
     r["song"]     = crosspad::live::readSong().name;
     r["kit"]      = crosspad::live::readKit(false, 0).path;
+    r["edited"]   = crosspad::live::readKit(false, 0).edited;
+    if (auto* mgr = crosspad::getKitManager(); mgr && mgr->getCurrentKit()) r["volume"] = mgr->getCurrentKit()->pads[0].volume;
+    r["events"]   = getSequencer().eventCount(0);
+    {
+        std::lock_guard<std::recursive_mutex> l(song->songMutex());
+        r["clips"] = song->song().tracks[0].clips.size();
+    }
+    r["songs"]    = song->projects().size();
     for (uint8_t i = 0; i < 8; ++i) r["freeze"][i] = (int)song->freezeState(i);
 }
 #endif

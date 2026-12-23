@@ -427,7 +427,7 @@ if(EMSCRIPTEN)
     list(APPEND MAIN_SOURCES src/wasm/wasm_bridge.cpp src/wasm/web_io.cpp src/wasm/web_uart.cpp src/wasm/fibers.cpp)
 else()
     # The simulator's own firmware slots and kit packages (a twin's are the board's, TWIN_FW).
-    list(APPEND MAIN_SOURCES src/twin/Follow.cpp src/twin/LiveView.cpp src/twin/BoardLink.cpp src/twin/MidiPort.cpp src/twin/TcpPort.cpp
+    list(APPEND MAIN_SOURCES src/twin/Follow.cpp src/twin/LiveView.cpp src/twin/LiveCard.cpp src/twin/CardMirror.cpp src/twin/BoardLink.cpp src/twin/MidiPort.cpp src/twin/TcpPort.cpp
          src/twin/SimBoard.cpp
          src/uart/PcUart.cpp src/remote/RemoteControl.cpp src/remote/VerbsUi.cpp
          src/remote/VerbsEngine.cpp src/remote/ControlJson.cpp src/remote/RemoteCursor.cpp

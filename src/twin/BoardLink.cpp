@@ -11,6 +11,7 @@
 #include "twin/Lockstep.hpp"
 #include "crosspad-gui/twin/twin_state.h"
 #include "crosspad/live/BoardModel.hpp"
+#include "crosspad/live/CardWire.hpp"
 
 namespace twin {
 
@@ -43,6 +44,8 @@ void BoardLink::onMessage(const uint8_t* d, size_t n) {
     if (n < 5 || d[0] != 0xF0 || d[1] != 0x7D || d[2] != 0x1F) return;
     if (d[3] == crosspad::live::kStateSub) {
         crosspad::live::boardModel().apply(d, n);
+    } else if (d[3] == crosspad::live::kCardSub) {
+        if (onCard) onCard(d, n);
     } else if (d[3] == kLockstep) {
         frame(d, n);
         std::lock_guard<std::mutex> g(mutex_);
@@ -150,6 +153,10 @@ void BoardLink::poll(double nowMs) {
             if (version_.empty()) return;
             const std::string caps = "," + value(r, " caps=") + ",";
             tellsState_ = caps.find(",state,") != std::string::npos;
+            tellsFiles_ = tellsState_ && caps.find(",files,") != std::string::npos;
+            ++session_;
+            // It may have said its state before this side was in step, or be another one.
+            if (tellsState_) text(kNotify, "STATE");
             // Firmware from before the state channel: this side's engines, as ever.
             if (!tellsState_) crosspad::live::boardModel().reset();
             // Never the board's own build here (LVGL 9.5): the tree's hash is no measure.

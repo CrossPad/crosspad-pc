@@ -9,6 +9,7 @@
 
 #include "crosspad_app.hpp"
 #include "stm32_emu/front/FrontGeometry.hpp"
+#include "twin/LiveCard.hpp"
 #ifdef USE_AUDIO
 #include "audio/sampler/PcSamplerPort.hpp"
 #include "crosspad-sampler/logic/kit_load_task.hpp"
@@ -80,7 +81,7 @@ Look look(State s)
 
 constexpr int32_t kStripH = 34;
 constexpr uint32_t kText = 0xD7DAE0, kQuiet = 0x7C828C;
-lv_obj_t *s_dot, *s_word, *s_who, *s_usb, *s_line, *s_dim;
+lv_obj_t *s_dot, *s_word, *s_who, *s_usb, *s_card, *s_line, *s_dim;
 
 lv_obj_t* text(lv_obj_t* parent, const lv_font_t* font, uint32_t color)
 {
@@ -108,6 +109,7 @@ void paint(const Link& link)
     }
     const auto usb = b.live() && link.connected ? (live::UsbProfile)d.usb : live::UsbProfile::Unknown;
     cp_label_text(s_usb, usb == live::UsbProfile::MidiAudio ? "MIDI + Audio" : usb == live::UsbProfile::MidiSerial ? "MIDI + Serial" : "");
+    cp_label_text(s_card, link.connected && link.tellsFiles ? live_card::progress().c_str() : "");
     cp_label_text(s_line, s_note.c_str());
     if (s_note.empty() != lv_obj_has_flag(s_line, LV_OBJ_FLAG_HIDDEN)) lv_obj_set_flag(s_line, LV_OBJ_FLAG_HIDDEN, s_note.empty());
     // The last picture must not pass for a live one.
@@ -147,6 +149,7 @@ void createStrip(lv_obj_t* screen)
     s_word = text(strip, &lv_font_montserrat_14, kText);
     s_who = text(strip, &lv_font_montserrat_14, kText);
     s_usb = text(strip, &lv_font_montserrat_14, kQuiet);
+    s_card = text(strip, &lv_font_montserrat_12, kQuiet);
     lv_obj_t* gap = lv_obj_create(strip);
     lv_obj_remove_style_all(gap);
     lv_obj_set_flex_grow(gap, 1);
@@ -200,6 +203,8 @@ void poll(uint32_t now, const Link& link)
             other += (other.empty() ? "" : "; ") + ("crosspad-gui " + d.gui + ", here " CROSSPAD_GUI_VERSION);
         if (!other.empty()) { s_state = State::DifferentVersion; s_note = "The CrossPad has " + other; }
 #ifdef USE_AUDIO
+        else if (link.tellsFiles && !live_card::syncing().empty())
+            s_note = live_card::syncing();
         else if (crosspad_pc::song_engine_missing())
             s_note = "The song \"" + b.song().name + "\" is not in this computer's copy of the card.";
         else if (!s_kitHere)

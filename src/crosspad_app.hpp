@@ -76,6 +76,9 @@ void crosspad_app_show_knob(int steps, bool down);
 /// ... and its USB cable.
 void crosspad_app_show_usb(bool in, const std::string& name);
 
+/// The folder that is the SD card from now on, "" for none; the kits are read anew. Not saved. LVGL thread.
+void crosspad_app_mount_card(const std::string& folder);
+
 /** The container apps are started in (the launcher's app area). */
 lv_obj_t* crosspad_app_container();
 

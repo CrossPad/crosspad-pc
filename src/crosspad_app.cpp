@@ -101,6 +101,15 @@ void crosspad_app_show_usb(bool in, const std::string& name)
     stm32Emu.getJackPanel().setConnected(EmuJackPanel::USB, in);
 }
 
+void crosspad_app_mount_card(const std::string& folder)
+{
+    pc_platform_set_sdcard_path(folder);
+#ifdef USE_AUDIO
+    crosspad_pc::sampler_port_set_sdcard(folder);
+#endif
+    stm32Emu.getSdCardSlot().setMounted(!folder.empty(), folder);
+}
+
 void crosspad_app_show_knob(int steps, bool down)
 {
     if (steps) stm32Emu.turnKnob(steps);
@@ -483,11 +492,7 @@ void crosspad_app_init()
         namespace fs = std::filesystem;
         std::error_code ec;
         if (fs::exists(s_devicePrefs.sdcardPath, ec)) {
-            pc_platform_set_sdcard_path(s_devicePrefs.sdcardPath);
-#ifdef USE_AUDIO
-            crosspad_pc::sampler_port_set_sdcard(s_devicePrefs.sdcardPath);
-#endif
-            stm32Emu.getSdCardSlot().setMounted(true, s_devicePrefs.sdcardPath);
+            crosspad_app_mount_card(s_devicePrefs.sdcardPath);
             printf("[SDCard] Auto-mounted from saved prefs: %s\n", s_devicePrefs.sdcardPath.c_str());
         } else {
             printf("[SDCard] Saved path no longer exists: %s\n", s_devicePrefs.sdcardPath.c_str());

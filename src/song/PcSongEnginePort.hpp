@@ -17,6 +17,9 @@ void song_engine_init(AudioMixerEngine& mixer, uint8_t audibleOutputs, uint8_t c
 /// true when it was asked for now; and whether this card has it.
 bool song_engine_follow();
 bool song_engine_missing();
+/// The open song is what its file on the card says; true, too, when that cannot be read.
+bool song_engine_as_on_card();
+void song_engine_reopen();
 
 /// The audio thread's capture-bus tap (PcAudioModule::setCaptureTap).
 void song_engine_rt_capture(const float* bus, uint32_t frames);

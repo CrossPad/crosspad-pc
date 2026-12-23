@@ -15,15 +15,20 @@
 #include <cstring>
 #include <filesystem>
 #include <memory>
+#include <mutex>
+#include <vector>
 
 #include "DevicePrefs.hpp"
 #include "crosspad_app.hpp"
+#include "freertos/task.h"
 #include "fw/PcFirmware.hpp"
 #include "hal/hal.h"
 #include "pc_stubs/pc_platform.h"
 #include "remote/JsonText.hpp"
 #include "stm32_emu/Stm32EmuWindow.hpp"
 #include "twin/BoardLink.hpp"
+#include "twin/CardMirror.hpp"
+#include "twin/LiveCard.hpp"
 #include "twin/LiveView.hpp"
 #include "twin/Lockstep.hpp"
 #include "twin/Port.hpp"
@@ -47,6 +52,7 @@ constexpr const char* kViewEvent = "Local\\CrossPad.view";
 constexpr double kPortEveryMs = 1000;     // looking for the port, and whether it is still there
 constexpr double kSilentMs = 3000;        // a port that says nothing by then has no mirror
 constexpr double kRequestMs = 5000;       // from one request of the CrossPad to the next that counts
+constexpr double kCardEveryMs = 5000;     // from one card of the CrossPad to the next
 constexpr double kHelloMs = 3000;         // the name on the picture, after each connection
 
 bool s_active = false;
@@ -57,6 +63,16 @@ std::string s_match;
 lv_display_t* s_disp = nullptr;
 std::unique_ptr<twin::Port> s_port;
 twin::BoardLink s_link([](const uint8_t* d, size_t n) { if (s_port) s_port->send(d, n); });
+/* The copy of the CrossPad's card: its files are read and written on a task of
+ * its own, its questions leave with the rest of the conversation. */
+std::string s_boards, s_ownCard;          // where the copies are kept; the simulator's card, which may have the same samples
+std::mutex s_askMutex;
+std::vector<std::vector<uint8_t>> s_ask;
+twin::CardMirror s_mirror([](const uint8_t* d, size_t n) {
+    std::lock_guard<std::mutex> l(s_askMutex);
+    s_ask.emplace_back(d, d + n);
+});
+bool s_mirrored = false;                  // the card mounted is the copy
 double s_lookAt = -1e9, s_openedAt = 0, s_lockedAt = 0;
 bool s_wasLocked = false, s_seen = false, s_busy = false;
 std::string s_title, s_name;              // the port's name outlives it
@@ -108,6 +124,44 @@ void title(const std::string& t) {
 
 std::string board() { return s_name + (s_link.version().empty() ? "" : " " + s_link.version()); }
 
+/* Whose card it is, the CrossPad says in its state: after every pause anew, or
+ * one CrossPad's files would go into the copy of another. */
+void followCard(bool locked, uint32_t now) {
+    namespace live = crosspad::live;
+    static unsigned openedFor = 0;
+    static uint32_t before = 0;           // the last state heard of the one before
+    static std::string dir;
+    auto& board = live::boardModel();
+    if (!locked) { before = board.revision(live::Section::Device); return; }
+    if (!s_link.tellsFiles() || !board.live() || board.revision(live::Section::Device) == before) return;
+    const live::Device d = board.device();
+    char id[12];
+    snprintf(id, sizeof id, "%08x", (unsigned)d.cardId);
+    const std::string its = d.card ? s_boards + "/" + id : "";
+    // A card is changed by hand: a device that names another one all the time makes no folder for each.
+    static double openedAt = -1e9;
+    if (its != dir && now_ms() - openedAt < kCardEveryMs) return;
+    if (openedFor != s_link.session() || its != dir) {
+        openedFor = s_link.session();
+        openedAt = now_ms();
+        if (!its.empty()) twin::CardMirror::prepare(its);   // before the simulator makes its folders there
+        s_mirror.open(its);
+        if (its != dir || !s_mirrored) {
+            printf("[follow] the CrossPad's card: %s\n", its.empty() ? "none" : its.c_str());
+            live_card::mount(its);
+            s_mirrored = true;
+        }
+        dir = its;
+    }
+    if (!dir.empty()) live_card::poll(now, s_mirror, [] { s_link.notify("DRAFT"); });
+    std::vector<std::vector<uint8_t>> ask;
+    {
+        std::lock_guard<std::mutex> l(s_askMutex);
+        ask.swap(s_ask);
+    }
+    for (const auto& m : ask) if (s_port) s_port->send(m.data(), m.size());
+}
+
 void lookForPort(double now) {
     if (now - s_lookAt < kPortEveryMs) return;
     s_lookAt = now;
@@ -138,6 +192,10 @@ void parseArgs(int argc, char** argv) {
         if (i + 1 < argc && argv[i + 1][0] != '-') s_match = argv[i + 1];
     }
     if (!s_active) return;
+    s_boards = pc_platform_resolve_profile_dir() + "/boards";
+    loadDevicePrefs();
+    s_ownCard = devicePrefs().sdcardPath;
+    setDevicePrefs([](DevicePreferences& p) { p = {}; });
     const std::string profile = pc_platform_resolve_profile_dir() + "/follow";
     env("CROSSPAD_PROFILE_DIR", profile);
     crosspad_gui::app_feed::setFollowing(true);
@@ -175,6 +233,14 @@ void attach(lv_display_t* disp) {
     if (s_device) twin::setOrigin(Stm32EmuWindow::LCD_X, Stm32EmuWindow::LCD_Y);
     sdl_hal_ignore_pointer();
     title("CrossPad live");
+    s_link.onCard = [](const uint8_t* d, size_t n) { s_mirror.onFrame(d, n); };
+    s_mirror.setLocalCopy(s_ownCard);
+    xTaskCreate([](void*) {
+        for (;;) {
+            s_mirror.poll(now_ms());
+            vTaskDelay(pdMS_TO_TICKS(2));
+        }
+    }, "card_mirror", 0, nullptr, 1, nullptr);
 }
 
 void poll() {
@@ -186,7 +252,9 @@ void poll() {
     if (locked && !s_wasLocked) s_lockedAt = now;
     s_wasLocked = locked;
     s_seen |= locked;
+    followCard(locked, (uint32_t)now);
     live_view::Link link;
+    link.tellsFiles = s_mirrored && s_link.tellsFiles();
     link.connected = locked;
     link.tellsState = s_link.tellsState();
     if (!s_link.version().empty()) link.board = board();
@@ -252,6 +320,16 @@ void request(const uint8_t* d, size_t n) {
         printf("[follow] the CrossPad asked for its view\n");
 }
 
+static std::string cardStatus() {
+    using namespace remote::json;
+    if (!s_mirrored) return "";
+    const auto c = s_mirror.status();
+    return ",\"card\":{\"folder\":" + json_quote(pc_platform_get_sdcard_path()) + ",\"listed\":" + (c.listed ? "true" : "false") +
+           ",\"files\":" + std::to_string(c.files) + ",\"missing\":" + std::to_string(c.missing) + ",\"wanted\":" + std::to_string(c.wanted) +
+           ",\"wanted_missing\":" + std::to_string(c.wantedMissing) + ",\"bytes\":" + std::to_string(c.bytes) +
+           ",\"found_here\":" + std::to_string(c.foundHere) + ",\"failed\":" + std::to_string(c.failed) + ",\"now\":" + json_quote(c.now) + "}";
+}
+
 std::string status() {
     using namespace remote::json;
     std::string said = s_said;
@@ -261,7 +339,7 @@ std::string status() {
            ",\"said\":" + json_quote(said) + ",\"view\":" + json_quote(live_view::stateName()) +
            ",\"note\":" + json_quote(live_view::note()) + ",\"look\":" + json_quote(s_device ? "device" : "screen") +
            ",\"live\":{\"frames\":" + std::to_string(s.frames) + ",\"bad\":" + std::to_string(s.bad) +
-           ",\"gaps\":" + std::to_string(s.gaps) + "}";
+           ",\"gaps\":" + std::to_string(s.gaps) + "}" + cardStatus();
 }
 
 } // namespace twin_view
