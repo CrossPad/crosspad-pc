@@ -4,8 +4,9 @@
 Records what a simulator that plays the CrossPad sends while REPS runs, then is
 the CrossPad itself: some thousand messages, each a genuine one that was cut
 off, had bytes changed or was given extreme values, inside the packed state of
-REPS too, and the answers to the view's own questions likewise. The view has to
-stay alive and to show the genuine state right after. The same seed every time;
+REPS and the state sections (SysEx 1F 0C) too, and the answers to the view's own
+questions likewise. The view has to stay alive and to show the genuine state
+right after. The same seed every time;
 what it finds needs a build with -DASAN=ON to be seen at once.
 
   python3 tests/test_twin_fuzz.py bin/CrossPad [messages] [seed]
@@ -63,9 +64,10 @@ def messages(sock):
 
 
 def record(out):
-    """Genuine messages: {kind: [message, ...]} of the lockstep frames, and the replies."""
+    """Genuine messages: {kind: [message, ...]} of the lockstep frames, the replies, and
+    {section: [its bytes, ...]} of the state frames."""
     p = start(out, "device", PORT, "--lcd", CROSSPAD_TWIN_LISTEN=str(PORT + 2))
-    frames, replies = {}, {}
+    frames, replies, sections = {}, {}, {}
     try:
         with socket.create_connection(("127.0.0.1", PORT + 2)) as s:
             def read():
@@ -73,6 +75,8 @@ def record(out):
                 for m in messages(s):
                     if m[3] == 0x09:
                         frames.setdefault(m[4], []).append(m)
+                    elif m[3] == 0x0C:
+                        sections.setdefault(m[4], []).append(unpack(m[11:-1]))
                     elif m[3] in (0x02, 0x03):
                         text += m[4:-1]
                         if m[3] == 0x03:
@@ -101,7 +105,8 @@ def record(out):
         p.terminate()
         p.wait(timeout=20)
     assert {0, 2, 5, 8, 9} <= set(frames) and len(replies) == 3, (sorted(frames), sorted(replies))
-    return frames, replies
+    assert set(sections) == set(range(1, 8)), sorted(sections)
+    return frames, replies, sections
 
 
 def unpack(b):
@@ -178,7 +183,7 @@ def crafted(play):
 
 def main():
     out = tempfile.mkdtemp(prefix="twin_fuzz_")
-    frames, replies = record(out)
+    frames, replies, sections = record(out)
     server = socket.create_server(("127.0.0.1", PORT + 2))
     view = start(out, "view", PORT + 1, "--follow", f"tcp:127.0.0.1:{PORT + 2}")
     try:
@@ -227,6 +232,23 @@ def main():
             for i, p in enumerate(pieces):
                 send(frame(9, bytes([len(pieces) - 1 - i]) + pack(p)))
 
+        seq = [0]
+
+        def section(kind, data):
+            """A state frame, numbered on from the last."""
+            t = tick()
+            send(HEAD + bytes([0x0C, kind, seq[0] >> 7 & 0x7F, seq[0] & 0x7F]) + t7(t) + pack(data) + b"\xf7")
+            seq[0] = (seq[0] + 1) % (1 << 14)
+
+        def genuine_sections(what):
+            """Every section as it was recorded is taken, none counted as bad."""
+            live = lambda: command(PORT + 1, "twin")["live"]
+            before = live()
+            for kind, all_ in sections.items():
+                section(kind, all_[-1])
+            wait(lambda: live()["frames"] >= before["frames"] + len(sections), 10, "the state sections after " + what)
+            assert live()["bad"] == before["bad"], (before, live())
+
         def genuine(what):
             """The view takes a good state, whatever came before."""
             before = command(PORT + 1, "twin")["stats"]["feeds"]
@@ -238,6 +260,7 @@ def main():
             wait(shown, 30, "a genuine state after " + what)
 
         genuine("the start")
+        genuine_sections("the start")
         picture = lambda: command(PORT + 1, "screenshot")["data"]
         play = [f for f in states if f[5 + 21] == 4 and f[5 + 21 + 1 + 16 + 4 + 2 + 8] == 0]
         assert play, "no run of REPS recorded"
@@ -263,6 +286,13 @@ def main():
                 feed(f[:keep] + spoil(f[keep:]))
             elif what < 0.65:                                    # pieces out of order
                 send(frame(9, bytes([rnd.randrange(128)]) + pack(spoil(rnd.choice(feeds))[:240])))
+            elif what < 0.80:                                    # a state section, its version kept
+                kind = rnd.choice(list(sections))
+                data = rnd.choice(sections[kind])
+                keep = rnd.choice([0, 1, 1, 1])
+                section(kind if rnd.random() < 0.9 else rnd.randrange(128), data[:keep] + spoil(data[keep:]))
+                if rnd.random() < 0.1:
+                    seq[0] = rnd.randrange(1 << 14)
             elif what < 0.95:                                    # any other frame
                 kind = rnd.choice(kinds)
                 m = rnd.choice(frames[kind])
@@ -278,6 +308,7 @@ def main():
             if n % 500 == 499:
                 honest.set()
                 genuine(f"{n + 1} messages")
+                genuine_sections(f"{n + 1} messages")
         # Without REPS' state the safety net acts on what the CrossPad says of itself; a status
         # frame makes the view ask at once.
         checks = command(PORT + 1, "twin")["stats"]["checks"]
@@ -294,6 +325,7 @@ def main():
             stats = command(PORT + 1, "twin")["stats"]
             assert stats["checks"] > checks + 20 and stats["same"] < stats["checks"], stats
             genuine("all of them")
+            genuine_sections("all of them")
             print("view:", json.dumps(command(PORT + 1, "twin")["stats"]))
     except (BrokenPipeError, ConnectionResetError):
         pass

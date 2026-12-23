@@ -8,6 +8,8 @@
  * styles, app registry, and loads the launcher screen.
  */
 
+#include <string>
+
 #include "lvgl/lvgl.h"
 
 class PcUart;
@@ -68,6 +70,11 @@ void crosspad_app_set_fullscreen_4x3(bool on);
 /// --fullscreen; nothing with the device body). At once with --hires, else by
 /// restarting the simulator. On the LVGL thread.
 void crosspad_app_toggle_fullscreen();
+
+/// The drawn knob, turned and pushed as a CrossPad's was (a view of one).
+void crosspad_app_show_knob(int steps, bool down);
+/// ... and its USB cable.
+void crosspad_app_show_usb(bool in, const std::string& name);
 
 /** The container apps are started in (the launcher's app area). */
 lv_obj_t* crosspad_app_container();

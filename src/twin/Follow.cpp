@@ -13,16 +13,22 @@
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <memory>
 
+#include "DevicePrefs.hpp"
 #include "crosspad_app.hpp"
 #include "fw/PcFirmware.hpp"
 #include "hal/hal.h"
 #include "pc_stubs/pc_platform.h"
 #include "remote/JsonText.hpp"
+#include "stm32_emu/Stm32EmuWindow.hpp"
 #include "twin/BoardLink.hpp"
+#include "twin/LiveView.hpp"
 #include "twin/Lockstep.hpp"
 #include "twin/Port.hpp"
+#include "crosspad/live/BoardModel.hpp"
+#include "crosspad/live/ReadOnly.hpp"
 #include "crosspad-gui/components/ui_toast.h"
 #include "crosspad-gui/design/cp_scale.h"
 #include "crosspad-gui/twin/app_feed.h"
@@ -33,6 +39,8 @@ namespace {
 
 constexpr const char* kArg = "--follow";
 constexpr const char* kTcp = "tcp:";
+constexpr const char* kLookArg = "--look=";       // over the one saved: device, screen
+constexpr const char* kLookDevice = "device";
 #ifdef _WIN32
 constexpr const char* kViewEvent = "Local\\CrossPad.view";
 #endif
@@ -43,6 +51,7 @@ constexpr double kHelloMs = 3000;         // the name on the picture, after each
 
 bool s_active = false;
 bool s_noRemote = false;
+bool s_device = false;                    // all of the CrossPad, not its screen alone
 std::string s_match;
 
 lv_display_t* s_disp = nullptr;
@@ -86,6 +95,9 @@ void say(const std::string& text) {
     lv_obj_set_style_pad_all(s_note, CP_S(10), 0);
     lv_obj_set_style_radius(s_note, CP_S(8), 0);
     lv_obj_center(s_note);
+    if (s_device)                           // on the panel, not on the pads
+        lv_obj_align(s_note, LV_ALIGN_TOP_MID, Stm32EmuWindow::LCD_X + Stm32EmuWindow::LCD_W / 2 - Stm32EmuWindow::WIN_W / 2,
+                     Stm32EmuWindow::LCD_Y + Stm32EmuWindow::LCD_H / 3);
 }
 
 void title(const std::string& t) {
@@ -115,20 +127,36 @@ void lookForPort(double now) {
 
 void parseArgs(int argc, char** argv) {
     bool fullscreen = false, plain = false;
+    std::string look;
     for (int i = 1; i < argc; ++i) {
         if (!strcmp(argv[i], "--fullscreen")) fullscreen = true;
         if (!strcmp(argv[i], "--lcd")) plain = true;
         if (!strcmp(argv[i], "--no-remote")) s_noRemote = true;
+        if (!strncmp(argv[i], kLookArg, strlen(kLookArg))) look = argv[i] + strlen(kLookArg);
         if (strcmp(argv[i], kArg) != 0) continue;
         s_active = true;
         if (i + 1 < argc && argv[i + 1][0] != '-') s_match = argv[i + 1];
     }
     if (!s_active) return;
-    crosspad_app_set_lcd_only(true);
-    if (!plain) crosspad_app_set_hires(true);
-    crosspad_app_set_fullscreen(fullscreen);
+    const std::string profile = pc_platform_resolve_profile_dir() + "/follow";
+    env("CROSSPAD_PROFILE_DIR", profile);
     crosspad_gui::app_feed::setFollowing(true);
-    env("CROSSPAD_PROFILE_DIR", pc_platform_resolve_profile_dir() + "/follow");
+    // The CrossPad writes its card; the copy here is only read.
+    crosspad::live::setCardReadOnly(true);
+    crosspad::live::boardModel().setClock(twin::boardTick);
+    loadDevicePrefs();
+    if (devicePrefs().sdcardPath.empty()) {
+        std::error_code ec;
+        const auto card = std::filesystem::u8path(profile + "/card");
+        std::filesystem::create_directories(card, ec);
+        if (!ec) setDevicePrefs([&](DevicePreferences& p) { p.sdcardPath = card.u8string(); });
+    }
+    s_device = !plain && !fullscreen && (look.empty() ? !devicePrefs().followScreenOnly : look == kLookDevice);
+    if (!s_device) {
+        crosspad_app_set_lcd_only(true);
+        if (!plain) crosspad_app_set_hires(true);
+        crosspad_app_set_fullscreen(fullscreen);
+    }
     env("CROSSPAD_AUDIO", "off");
     env("CROSSPAD_NO_MIDI", "1");
     env("CROSSPAD_NO_SPLASH", "1");
@@ -144,6 +172,7 @@ bool controlPort() { return !s_active || (!s_noRemote && std::getenv("CROSSPAD_R
 void attach(lv_display_t* disp) {
     s_disp = disp;
     twin::attach(sdl_hal_get_mouse(), sdl_hal_get_encoder(), /*viewOnly=*/true);
+    if (s_device) twin::setOrigin(Stm32EmuWindow::LCD_X, Stm32EmuWindow::LCD_Y);
     sdl_hal_ignore_pointer();
     title("CrossPad live");
 }
@@ -157,10 +186,17 @@ void poll() {
     if (locked && !s_wasLocked) s_lockedAt = now;
     s_wasLocked = locked;
     s_seen |= locked;
+    live_view::Link link;
+    link.connected = locked;
+    link.tellsState = s_link.tellsState();
+    if (!s_link.version().empty()) link.board = board();
+    live_view::poll((uint32_t)now, link);
 
     if (locked) {
-        title("CrossPad live: " + board());
-        say(now - s_lockedAt < kHelloMs ? "Showing " + board() : "");
+        const bool live = live_view::state() == live_view::State::Live;
+        title((live ? "CrossPad live: " : "CrossPad: ") + board());
+        // With the device drawn the strip says it, and the picture is left alone.
+        say(s_device || now - s_lockedAt >= kHelloMs ? "" : "Showing " + board() + (live_view::note().empty() ? "" : "\n" + live_view::note()));
     } else if (s_port && now - s_openedAt < kSilentMs) {
         say("Connecting to " + s_name);
     } else if (s_port) {
@@ -174,6 +210,16 @@ void poll() {
                    : "No CrossPad here.\nConnect it with USB: the port by the\npower button.");
         title("CrossPad live: not connected");
     }
+}
+
+void switchLook() {
+    setDevicePrefs([](DevicePreferences& p) { p.followScreenOnly = s_device; });
+    saveDevicePrefs();
+    const std::string now = std::string(kLookArg) + (s_device ? "device" : "screen");
+    const std::string next = std::string(kLookArg) + (s_device ? "screen" : "device");
+    // The display is made for one of the two at the start.
+    if (crosspad_app_fullscreen()) pc_fw::restartSelf("--fullscreen", next.c_str());
+    else                           pc_fw::restartSelf(now.c_str(), next.c_str());
 }
 
 void escape() {
@@ -209,9 +255,13 @@ void request(const uint8_t* d, size_t n) {
 std::string status() {
     using namespace remote::json;
     std::string said = s_said;
+    const auto s = crosspad::live::boardModel().stats();
     for (char& c : said) if (c == '\n') c = ' ';
     return "\"port\":" + json_quote(s_port ? s_name : "") + ",\"version\":" + json_quote(s_link.version()) +
-           ",\"said\":" + json_quote(said);
+           ",\"said\":" + json_quote(said) + ",\"view\":" + json_quote(live_view::stateName()) +
+           ",\"note\":" + json_quote(live_view::note()) + ",\"look\":" + json_quote(s_device ? "device" : "screen") +
+           ",\"live\":{\"frames\":" + std::to_string(s.frames) + ",\"bad\":" + std::to_string(s.bad) +
+           ",\"gaps\":" + std::to_string(s.gaps) + "}";
 }
 
 } // namespace twin_view

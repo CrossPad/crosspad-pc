@@ -64,6 +64,8 @@ public:
     void setVolumeCallback(ActionCallback cb) { onVolume_ = cb; }
     /// F11: between fullscreen and a window.
     void setFullscreenCallback(ActionCallback cb) { onFullscreen_ = cb; }
+    /// Tab: a view of a CrossPad, between the device and its screen alone.
+    void setLookCallback(ActionCallback cb) { onLook_ = cb; }
 
     /// Process Windows messages for global hotkeys (call from a timer or message pump).
     /// Only relevant in Global mode on Windows.
@@ -76,6 +78,7 @@ private:
     ActionCallback onPowerRelease_ = nullptr;
     ActionCallback onVolume_ = nullptr;
     ActionCallback onFullscreen_ = nullptr;
+    ActionCallback onLook_ = nullptr;
 
     /// Map SDL keycode to pad index (0-15), or -1 if unmapped.
     static int keyToPad(int keycode);

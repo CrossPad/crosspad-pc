@@ -21,6 +21,7 @@
 #include "wasm/board/twin_board.h"
 #endif
 #include "crosspad/control/AppName.hpp"
+#include "crosspad/live/BoardModel.hpp"
 #include "crosspad/midi/MidiInputHandler.hpp"
 #include "crosspad/pad/PadManager.hpp"
 #include "crosspad/platform/IClock.hpp"
@@ -106,11 +107,12 @@ struct Touch { bool down; int32_t x, y; };
 Touch s_touch{false, 0, 0};            // the board's sample being read
 int32_t s_encDiff = 0;
 bool s_encDown = false;
+int32_t s_originX = 0, s_originY = 0;  // where the panel is on this display
 
 void ptr_read(lv_indev_t* indev, lv_indev_data_t* d) {
     if (!s_lock) { if (s_ptrOwn) s_ptrOwn(indev, d); return; }
     d->state = s_touch.down ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
-    d->point.x = CP_S(s_touch.x); d->point.y = CP_S(s_touch.y);
+    d->point.x = s_originX + CP_S(s_touch.x); d->point.y = s_originY + CP_S(s_touch.y);
 }
 void enc_read(lv_indev_t* indev, lv_indev_data_t* d) {
     if (!s_lock) { if (s_encOwn) s_encOwn(indev, d); return; }
@@ -208,6 +210,7 @@ void apply_frame(const Frame& f) {
         break;
     case F_ENC:
         s_encDown = f.p[0] != 0; s_encDiff = (int32_t)f.p[1] - 64;
+        crosspad_app_show_knob((int)s_encDiff, s_encDown);
         ++s_st.enc; ++s_st.inputs;
         lv_indev_read(s_enc);
         break;
@@ -372,7 +375,7 @@ void take_telemetry(const char* reply) {
     }
     // The song project: opened here too, and a screen showing it rebuilt once it is.
     const std::string song = field(reply, " song=");
-    if (!song.empty() && song != "-") {
+    if (!song.empty() && song != "-" && !crosspad::live::boardModel().live()) {
         s_boardSong = unescape(song);
         auto* se = crosspad::getPlatformServices().songEngine;
         const std::string cur = twin_song();
@@ -523,6 +526,7 @@ void attach(lv_indev_t* pointer, lv_indev_t* encoder, bool viewOnly) {
     s_freeBase = now_ms(); s_freeTick = s_now;
     lv_tick_set_cb(twin_tick);
 }
+void setOrigin(int32_t x, int32_t y) { s_originX = x; s_originY = y; }
 void setSameSources(bool same) { s_sameSources = same; }
 
 void frame(const uint8_t* d, size_t len) {

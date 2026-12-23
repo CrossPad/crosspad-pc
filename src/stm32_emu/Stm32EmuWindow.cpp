@@ -16,6 +16,8 @@
 #include "crosspad-gui/platform/IGuiPlatform.h"
 #include "crosspad_app.hpp"
 #include "pc_stubs/pc_platform.h"
+#include "twin/Follow.hpp"
+#include "twin/LiveView.hpp"
 
 /* ── SDL event watcher (encoder + keyboard capture) ──────────────────── */
 
@@ -32,6 +34,8 @@ static int sdlEventWatcher(void* userdata, SDL_Event* event)
         if (self->getKeyboardCapture().handleKey(event->key.keysym.sym, pressed, isRepeat))
             return 0;  // consumed — don't pass to LVGL
     }
+
+    if (twin_view::active()) return 1;   // the knob is the CrossPad's own
 
     // Encoder: mouse wheel + middle click. Right button: the power button.
     switch (event->type) {
@@ -89,7 +93,7 @@ lv_obj_t* Stm32EmuWindow::init(lv_obj_t* screen)
 
     // Ensure the LCD container (and its children like the embedded status bar)
     // is drawn above other screen children so it isn't occluded.
-    lv_obj_move_foreground(lcdContainer_);
+    if (!twin_view::active()) lv_obj_move_foreground(lcdContainer_);   // a view's strip dims it
 
     // LED + encoder visual polling timer (~30 fps)
     updateTimer_ = lv_timer_create(onUpdateTimer, 33, this);
@@ -113,13 +117,19 @@ void Stm32EmuWindow::buildLayout()
     lcdContainer_ = buildLcdContainer(screen_);
 
     // Keyboard capture toggle button, beside the device
-    buildKeyboardButton(screen_);
+    if (!twin_view::active()) buildKeyboardButton(screen_);
 
     // Audio/MIDI/USB connectors where the sockets are on the side walls
     jackPanel_.create(screen_);
 
     // The card slot on the bottom wall
     sdCardSlot_.create(screen_);
+#ifndef __EMSCRIPTEN__
+    if (twin_view::active()) {
+        jackPanel_.showUsbOnly();
+        live_view::createStrip(screen_);
+    }
+#endif
 }
 
 /* ── LCD container (320x240 — hosts the actual GUI) ──────────────────── */
@@ -215,6 +225,7 @@ void Stm32EmuWindow::buildKeyboardButton(lv_obj_t* parent)
 
 void Stm32EmuWindow::updateKeyboardButtonVisual()
 {
+    if (!kbButton_) return;
     auto mode = kbCapture_.mode();
 
     switch (mode) {

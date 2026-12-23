@@ -6,9 +6,11 @@
  * and crosspad-gui for the desktop (PC) simulator.
  */
 
+#include <optional>
 #include <cstdint>
 #include <cstdio>
 #include <chrono>
+#include "crosspad/live/BoardModel.hpp"
 #include "crosspad/settings/InfoRowTable.hpp"
 
 #include <string>
@@ -158,13 +160,13 @@ public:
 
     uint16_t getPixelCount() const override { return PIXEL_COUNT; }
 
-    RgbColor getPixelColor(uint16_t idx) {
+    RgbColor getPixel(uint16_t idx) const override {
         std::lock_guard<std::recursive_mutex> guard(mutex_);
         return (idx < PIXEL_COUNT) ? pixels_[idx] : RgbColor(0, 0, 0);
     }
 
 private:
-    std::recursive_mutex mutex_;
+    mutable std::recursive_mutex mutex_;
     static constexpr uint16_t PIXEL_COUNT = 16;
     RgbColor pixels_[PIXEL_COUNT]{};
 };
@@ -283,6 +285,14 @@ private:
 
 static PcMeters s_meters;
 
+/// The meters of the CrossPad this one shows; nothing when it shows none.
+static std::optional<crosspad::live::Meters> boardMeters()
+{
+    const auto& board = crosspad::live::boardModel();
+    if (!board.live()) return std::nullopt;
+    return board.meters();
+}
+
 class PcGuiPlatform : public crosspad_gui::IGuiPlatform {
 public:
     PcGuiPlatform() : start_(std::chrono::steady_clock::now()) {
@@ -318,7 +328,12 @@ public:
 
     crosspad_gui::VoiceMeter getVoiceMeter() override {
         crosspad_gui::VoiceMeter m;
-        // A view has the CrossPad's screen, not its meters: none is better than this computer's.
+        if (const auto b = boardMeters()) {
+            m.active = b->voices; m.streaming = b->streaming; m.limit = b->limit; m.full = b->full;
+            m.unlimited = b->unlimited;
+            return m;
+        }
+        // An older CrossPad does not tell: none is better than this computer's.
         if (!s_meters.voices || crosspad_gui::app_feed::following()) return m;
         const unsigned n = s_meters.voices();
         m.active = (uint8_t)(n > 255 ? 255 : n);
@@ -329,6 +344,12 @@ public:
     crosspad_gui::DspLoad getDspLoad() override {
         crosspad_gui::DspLoad d;
         unsigned avg = 0, gaps = 0;
+        if (const auto b = boardMeters()) {
+            d.avgPct = d.peakPct = b->renderPct;
+            d.overruns = b->overruns;
+            d.measured = true;
+            return d;
+        }
         if (crosspad_gui::app_feed::following() || !s_meters.dspLoad || !s_meters.dspLoad(&avg, &gaps)) return d;
         d.avgPct = (uint8_t)(avg > 255 ? 255 : avg);
         d.peakPct = d.avgPct;
@@ -340,6 +361,13 @@ public:
 
     crosspad_gui::PerfStats getPerfStats() override {
         crosspad_gui::PerfStats ps = {};
+        if (const auto b = boardMeters()) {
+            ps.fps = b->fps; ps.cpu0_pct = b->cpu0; ps.cpu1_pct = b->cpu1;
+            ps.dsp_pct = b->dspPct; ps.dsp_overruns = b->overruns;
+            ps.sram_free_kb = b->sramFreeKb; ps.sram_min_kb = b->sramMinKb;
+            ps.psram_free_kb = b->psramFreeKb; ps.psram_block_kb = b->psramBlockKb;
+            return ps;
+        }
 
         ps.fps = framesPerSecond();
 
@@ -536,7 +564,12 @@ void pc_platform_set_go_home(void (*fn)()) {
 // =============================================================================
 
 crosspad::RgbColor pc_get_led_color(uint16_t idx) {
-    return s_ledStrip.getPixelColor(idx);
+    const auto& board = crosspad::live::boardModel();   // the CrossPad's own, where one is shown
+    if (idx < 16 && board.live()) {
+        const auto leds = board.leds();
+        return {leds.rgb[idx][0], leds.rgb[idx][1], leds.rgb[idx][2]};
+    }
+    return s_ledStrip.getPixel(idx);
 }
 
 // =============================================================================

@@ -7,6 +7,7 @@
 
 #include "pc_stubs/pc_platform.h"
 
+#include <algorithm>
 #include <crosspad/event/EventData.hpp>
 #include <crosspad/event/IEventBus.hpp>
 #include <crosspad/instrument/PitchedInstrument.hpp>
@@ -507,6 +508,41 @@ void sampler_port_unload_kit() {
     if (!instrument_host_owns_engine() && pitched_port_active()) pitched_port_unload();
     s_kitLoader.clearCurrentKit();
     crosspad_sampler::getPadColorManager().loadColorsFromKit(crosspad::KitInfo{});
+}
+
+bool sampler_port_kit_on_card(const std::string& path) {
+    static std::string asked;            // a stat a change, not one a frame
+    static bool there = false;
+    if (path != asked) {
+        std::error_code ec;
+        asked = path;
+        there = !s_sdRoot.empty() && std::filesystem::exists(std::filesystem::u8path(s_sdRoot + path), ec);
+    }
+    return there;
+}
+
+bool sampler_port_follow_kit(const std::string& path, const std::string& name) {
+    if (!s_engineUp || crosspad_sampler::kit_load_task_is_loading()) return false;
+    if (path.empty()) {
+        if (s_kitLoader.getCurrentKit()) sampler_port_unload_kit();
+        return true;
+    }
+    const int id = s_sdRoot.empty() ? -1 : s_kitLoader.addKit(path);
+    if (id >= 0) { sampler_port_load_kit(id); return true; }
+    /* Not on this card: its name, and pads with nothing on them. */
+    sampler_port_unload_kit();
+    crosspad::getPadManager().withPadsHeld([&] {
+        crosspad::KitInfo kit;
+        kit.path = path;
+        kit.name = name;
+        kit.parsed = true;
+        auto& kits = s_kitLoader.kits();
+        const auto at = std::find_if(kits.begin(), kits.end(), [&](const auto& k) { return k.path == path; });
+        const int is = (int)(at - kits.begin());
+        if (at == kits.end()) kits.push_back(kit); else *at = kit;
+        s_kitLoader.setCurrentKitId(is);
+    });
+    return true;
 }
 
 void sampler_port_set_sdcard(const std::string& root) {

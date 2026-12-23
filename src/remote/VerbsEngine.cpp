@@ -34,7 +34,9 @@
 #include <crosspad/instrument/PitchedInstrument.hpp>
 #include <crosspad/instrument/SampleBank.hpp>
 #include <crosspad/sequencer/MetronomeNode.hpp>
+#include <crosspad/live/StateFeed.hpp>
 #include <crosspad/sequencer/PatternSequencer.hpp>
+#include <crosspad/song/ISongEngine.hpp>
 #endif
 
 #include <cstdio>
@@ -193,6 +195,48 @@ static void seq(const Args& a, Reply& r) {
     r["bpm"]     = clock.bpm();
     r["to_bar"]  = clock.framesToBar();
     r["line"]    = crosspad_pc::sequencer_report();
+}
+#endif
+
+#ifdef USE_AUDIO
+/// The engines as the apps see them (in a view of a CrossPad: that one's), and
+/// a song to try them with. For scripts/live_check.py.
+static void live(const Args& a, Reply& r) {
+    auto* song = crosspad::getPlatformServices().songEngine;
+    if (!song) throw Refused("no song engine");
+    const std::string action = a.text("action", "state");
+    bool ok = true;
+    if (action == "demo") {
+        {
+            std::lock_guard<std::recursive_mutex> l(song->songMutex());
+            crosspad::AudioSong& s = song->song();
+            if (!s.addSeqTrack(0, crosspad::SeqSource::Kit, 0)) throw Refused("track 1 is taken");
+            crosspad::SeqNote n;
+            n.pad = 1;
+            n.vel = 100;
+            s.length = 8;
+            s.putSeqTake(0, 0, crosspad::makeSeqPattern(1, {n}), song->framesPerBar());
+            s.armed = -1;
+        }
+        song->commit();
+    }
+    else if (action == "play") ok = song->play(0);
+    else if (action == "stop") song->stop();
+    else if (action == "freeze") ok = song->freezeTrack(0);
+    else if (action == "open") ok = song->requestOpen(a.text("name"));
+    else if (action != "state") throw Refused("unknown action");
+    if (!ok) throw Refused("the engine refused");
+    const crosspad::live::Transport t = crosspad::live::readTransport();
+    r["pattern"]  = t.seqState;
+    r["mode"]     = t.seqMode;
+    r["scene"]    = t.scene;
+    r["progress"] = t.progress;
+    r["bpm"]      = t.bpm;
+    r["playing"]  = t.playing;
+    r["bars"]     = t.bars;
+    r["song"]     = crosspad::live::readSong().name;
+    r["kit"]      = crosspad::live::readKit(false, 0).path;
+    for (uint8_t i = 0; i < 8; ++i) r["freeze"][i] = (int)song->freezeState(i);
 }
 #endif
 
@@ -407,6 +451,7 @@ remote::Verbs remote::engineVerbs() {
         {"smpl_peak", smpl_peak},
         {"smpl_loops", smpl_loops},
         {"seq", seq},
+        {"live", live},
 #endif
         {"settings_get", settings_get},
         {"settings_set", settings_set},

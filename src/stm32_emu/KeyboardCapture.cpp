@@ -153,6 +153,11 @@ bool KeyboardCapture::handleKey(int keycode, bool pressed, bool isRepeat)
         return true;
     }
 
+    if (pressed && keycode == SDLK_TAB && onLook_) {
+        onLook_();
+        return true;
+    }
+
     /* The power button, press and release both: holding the key past 0.5 s is
      * the drawer gesture, tapping it is the contextual back — the same split
      * the hardware button has. A key repeat is dropped above, so a held key

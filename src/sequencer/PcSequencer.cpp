@@ -8,6 +8,7 @@
 #include "crosspad-mixer/AudioMixerEngine.hpp"
 #include "crosspad/audio/NoteTime.hpp"
 #include "crosspad/pad/PadManager.hpp"
+#include "crosspad/live/LiveSequencer.hpp"
 #include "crosspad/platform/PlatformServices.hpp"
 #include "crosspad/sequencer/MetronomeNode.hpp"
 #include "crosspad/sequencer/PatternSequencer.hpp"
@@ -16,6 +17,7 @@
 #include "crosspad/transport/SequencerTransport.hpp"
 #include "crosspad-gui/components/mode_overlay.h"
 #include "pc_stubs/pc_platform.h"
+#include "twin/Follow.hpp"
 
 #include "freertos/task.h"
 
@@ -28,6 +30,8 @@ namespace {
 crosspad::MetronomeNode s_metronome;
 crosspad::PatternSequencer s_sequencer;
 crosspad::SequencerController s_controller;
+/// A view of a CrossPad: that one's transport, over this one's scenes.
+crosspad::live::LiveSequencer s_live(s_sequencer, crosspad::live::boardModel());
 
 /// While a pattern or a count-in runs, well inside the metronome's lead, so
 /// each hit is named before its frame is rendered; idle it only decides how
@@ -53,6 +57,14 @@ void scenes_log(bool warning, const char* msg)
     std::printf("[seq_store]%s %s\n", warning ? " warning:" : "", msg);
 }
 
+/// The pattern on the pads.
+void play_pad(uint8_t pad, uint8_t vel, bool on)
+{
+    auto& pads = crosspad::getPadManager();
+    if (on) pads.handlePadPress(pad, vel, crosspad::EventSource::SequencerCallback);
+    else    pads.handlePadRelease(pad, crosspad::EventSource::SequencerCallback);
+}
+
 /// The scenes as the open song's (core's SongScenes), as on the board.
 crosspad::SongScenes s_scenes(s_sequencer, scenes_log);
 
@@ -73,6 +85,8 @@ crosspad::MetronomeNode& getMetronome() { return s_metronome; }
 crosspad::PatternSequencer& getSequencer() { return s_sequencer; }
 
 namespace crosspad_pc {
+
+void sequencer_follow(uint32_t nowMs) { s_live.follow(s_controller, nowMs); }
 
 void sequencer_kit_changed(const std::string& kitJsonPath) { s_scenes.kitChanged(kitJsonPath); }
 
@@ -108,11 +122,8 @@ void sequencer_init(AudioMixerEngine& mixer, uint8_t audibleOutputs)
         for (uint8_t o = 0; o < audibleOutputs; ++o) mixer.setRouteEnabled(ch, o, true);
     }
     s_sequencer.attach(&s_metronome);
-    s_sequencer.setSink([](void*, uint8_t pad, uint8_t vel, bool on) {
-        auto& pads = crosspad::getPadManager();
-        if (on) pads.handlePadPress(pad, vel, crosspad::EventSource::SequencerCallback);
-        else    pads.handlePadRelease(pad, crosspad::EventSource::SequencerCallback);
-    }, nullptr);
+    s_sequencer.setSink([](void*, uint8_t pad, uint8_t vel, bool on) { play_pad(pad, vel, on); }, nullptr);
+    s_live.setSink(play_pad);
     /* A played pad is recorded; the pattern's own playback is not, or every
      * loop would re-record itself. The board stamps at each input; here the
      * pads have more ways in (mouse grid, keyboard, MIDI, remote), so the
@@ -123,13 +134,16 @@ void sequencer_init(AudioMixerEngine& mixer, uint8_t audibleOutputs)
         if (crosspad_gui::mode_overlay_is_open()) return;
         static std::mutex one;   // a thread per way in; the sequencer's ring takes one writer
         std::lock_guard<std::mutex> lock(one);
-        s_sequencer.noteIn(pad, vel);
+        if (crosspad::live::boardModel().live()) s_live.played(pad, vel);
+        else                                     s_sequencer.noteIn(pad, vel);
     }, nullptr);
     s_controller.setSeqLength(crosspad::SequencerLimits::MAX_SEQ_LENGTH);
-    s_controller.init(s_sequencer);
+    crosspad::ISequencerEngine& engine = twin_view::active() ? static_cast<crosspad::ISequencerEngine&>(s_live)
+                                                             : s_sequencer;
+    s_controller.init(engine);
     s_sequencer.setController(&s_controller);
     crosspad::getPlatformServices().sequencer = &s_controller;
-    crosspad::getPlatformServices().sequencerEngine = &s_sequencer;
+    crosspad::getPlatformServices().sequencerEngine = &engine;
     /* The pattern is the transport's home, as on the board: it holds it until
      * an app takes it and gets it back when that app is left stopped. */
     crosspad::transportSetHome(crosspad::sequencerTransport());

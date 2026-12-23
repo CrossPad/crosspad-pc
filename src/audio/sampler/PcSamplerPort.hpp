@@ -39,4 +39,10 @@ void sampler_port_load_kit(int kitId);
 /// app holds the pitched engine) and the pads' colours cleared.
 void sampler_port_unload_kit();
 
+/// A view of a CrossPad: that one's kit, by its path on the card ("" for
+/// none). One this card has not got shows with its name and empty pads. False:
+/// a load is running, ask again.
+bool sampler_port_follow_kit(const std::string& path, const std::string& name);
+bool sampler_port_kit_on_card(const std::string& path);
+
 } // namespace crosspad_pc

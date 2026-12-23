@@ -21,6 +21,10 @@
 
 namespace twin_view {
 
+#ifdef __EMSCRIPTEN__
+inline bool active() { return false; }   // the browser's twin is not one
+#else
+
 /// `--follow [port]`: part of the MIDI port's name (the first CrossPad without
 /// it), or tcp:<host>:<port>. Sets the process up; before anything else runs.
 void parseArgs(int argc, char** argv);
@@ -36,6 +40,10 @@ void poll();
 /// Escape: out of the fullscreen, then out of the program.
 void escape();
 
+/// Tab: all of the CrossPad, or its screen alone. Kept for the next time; the
+/// view starts again in it.
+void switchLook();
+
 /// Opens a view in a process of its own (Settings), or says that one is open.
 void open();
 /// Windows, where a MIDI port serves one program: a view is open, in any
@@ -49,5 +57,7 @@ void request(const uint8_t* d, size_t n);
 
 /// How the view is doing, as JSON (the control port's `twin`).
 std::string status();
+
+#endif
 
 } // namespace twin_view

@@ -95,6 +95,18 @@ bool crosspad_app_fullscreen() { return s_fullscreen; }
 static bool s_hires = false;
 void crosspad_app_set_hires(bool on) { s_hires = on; if (on) s_lcdOnly = true; }
 bool crosspad_app_hires() { return s_hires; }
+void crosspad_app_show_usb(bool in, const std::string& name)
+{
+    stm32Emu.getJackPanel().setDeviceName(EmuJackPanel::USB, name);
+    stm32Emu.getJackPanel().setConnected(EmuJackPanel::USB, in);
+}
+
+void crosspad_app_show_knob(int steps, bool down)
+{
+    if (steps) stm32Emu.turnKnob(steps);
+    stm32Emu.handleEncoderPress(down);
+}
+
 lv_obj_t* crosspad_app_container() { return app_c; }
 
 // Central MIDI router — distributes pad output to USB + BLE + STM32
@@ -373,6 +385,7 @@ static void boot_finish()
         kb.setPowerCallback(nullptr);
         kb.setPowerReleaseCallback(nullptr);
         kb.setVolumeCallback(nullptr);
+        kb.setLookCallback(twin_view::switchLook);
     }
 #endif
 

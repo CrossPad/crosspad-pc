@@ -48,6 +48,10 @@ public:
     /// Update a jack's device-name label.
     void setDeviceName(JackId id, const std::string& name);
 
+    /// A CrossPad on a cable, whose sockets are not known here but for the USB
+    /// one this computer is on: that alone is drawn.
+    void showUsbOnly();
+
     /// Plug a jack's cable in or take it out.
     void setConnected(JackId id, bool connected);
 
@@ -76,6 +80,7 @@ public:
     void update();
 
 private:
+    bool usbOnly_ = false;
     struct Device {
         std::string name;
         std::string detail;

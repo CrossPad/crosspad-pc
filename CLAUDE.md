@@ -117,15 +117,30 @@ pool (what PSRAM is to the board's UI), FPS the frames drawn.
 
 ### A view of a connected CrossPad (`--follow`)
 
-`bin/CrossPad --follow [port]` shows live what the CrossPad on USB shows: a
-window in the panel's 4:3 (`--fullscreen`: the monitor), sharp at any size;
-F11 switches, Escape closes. Settings -> Window -> *Show the connected
-CrossPad* opens it, and so does the CrossPad itself (REPS: SHOW ON PC) when a
-simulator is running. `port` is a part of the MIDI port's name, or
+`bin/CrossPad --follow [port]` shows live what the CrossPad on USB shows. Two
+looks: the device with its pads' LEDs and a strip on top (the default), or the
+screen only, in the panel's 4:3 and sharp at any size. Tab switches and is
+remembered, `--look=device|screen` decides for one start, `--fullscreen` (F11 in
+the screen look) is the monitor, Escape closes. Settings -> Window -> *Show the
+connected CrossPad* opens it, and so does the CrossPad itself (REPS: SHOW ON PC)
+when a simulator is running. `port` is a part of the MIDI port's name, or
 `tcp:<host>:<port>`. The view is a process of its own (`src/twin/Follow.cpp`):
 read-only, silent, no serial port, no BLE, its settings (the board's) in
 `<profile>/follow`, a control port only when `CROSSPAD_REMOTE_PORT` names one.
 
+- The strip says LIVE, CATCHING UP, DIFFERENT VERSION or NOT CONNECTED. Gone,
+  the CrossPad's last picture stays, dimmed, and nothing changes it: the
+  CrossPad alone decides (`src/twin/LiveView.cpp`).
+- What no input decides comes as state sections (SysEx `1F 0C`, crosspad-core
+  `crosspad/live/`, sent by crosspad-gui `twin/state_feed.h`): transport, song,
+  kit, freeze and bounce, LEDs, meters. In a view the engines are fronts of that
+  model (`LiveSongEngine`, `LiveSequencer`, `LiveSampleTools`), so the apps run
+  unchanged; what would change something is refused. A firmware without
+  `caps=state` in `TWIN_HELLO` is followed by its inputs alone, and the strip
+  says so.
+- Its copy of the card is `<profile>/follow/card`, never written
+  (`setCardReadOnly()`). A kit or a song which is not in it is named on the
+  strip; its files are copied there by hand for now.
 - Nothing of the screen is sent. The board mirrors what its LVGL read
   (crosspad-gui `twin/twin_mirror.h`, firmware v1.1.1 and later) and
   `src/twin/Lockstep.cpp` replays it at the board's ticks; the browser twin
@@ -140,8 +155,7 @@ read-only, silent, no serial port, no BLE, its settings (the board's) in
   twin_fuzz` sends a view rubbish; run it on an `-DASAN=ON` build after a
   change there. A CrossPad's request opens one view at a time, one request in
   5 s counts, and only the CrossPad on the simulator's MIDI input is heard.
-- What inputs do not carry is not followed: the files on the board's card
-  (kits, songs, the tempo of a loaded scene), audio meters. Settings has the
+- Not followed: the files on the board's card. Settings has the
   CrossPad's rows (`twin::realBoard()`); what is on the pages only the board
   has is not shown.
 - On Windows a MIDI port serves one program: a simulator that holds the
@@ -151,7 +165,9 @@ read-only, silent, no serial port, no BLE, its settings (the board's) in
 - Without a board: `CROSSPAD_TWIN_LISTEN=19912 bin/CrossPad --lcd` plays the
   CrossPad with the firmware's own mirror, `bin/CrossPad --follow
   tcp:127.0.0.1:19912` is its view. `python3 scripts/twin_check.py` does both
-  headless and compares them picture by picture.
+  headless and compares them picture by picture; `python3 scripts/live_check.py`
+  (half a minute) plays, freezes and changes the kit on one and looks for it on
+  the other.
 
 ### Runtime apps
 
@@ -172,7 +188,7 @@ The `CrossPad` target gets: `PLATFORM_PC=1`, `USE_LVGL=1`, `CP_LCD_HOR_RES=320`,
 
 ### Core / GUI version gate
 
-`src/crosspad_deps.hpp` declares the crosspad-core / crosspad-gui versions this simulator was written against (today core 2.64.0, gui 2.25.0; major mismatch is `#error`, minor/patch drift a `#warning`). Bump it together with the `lib/` submodules, after building and running against them. Keep the pins in step with what platform-idf's `main` uses.
+`src/crosspad_deps.hpp` declares the crosspad-core / crosspad-gui versions this simulator was written against (today core 2.65.0, gui 2.26.0; major mismatch is `#error`, minor/patch drift a `#warning`). Bump it together with the `lib/` submodules, after building and running against them. Keep the pins in step with what platform-idf's `main` uses.
 
 ## Architecture
 

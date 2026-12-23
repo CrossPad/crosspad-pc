@@ -34,6 +34,8 @@ public:
     void restart();
     /// The board's firmware ("v1.2.1"), "" until it has said.
     const std::string& version() const { return version_; }
+    /// It has the state channel (crosspad/live/); false until it has said.
+    bool tellsState() const { return tellsState_; }
 
 private:
     void request(std::string verb, std::function<void(const std::string&)> onReply);
@@ -51,7 +53,8 @@ private:
     std::deque<Pending> queue_;           // the first one is out when sentAt_ >= 0
     double sentAt_ = -1;
     double keepaliveAt_ = -1e9, checkAt_ = -1e9;
-    bool wasLocked_ = false;
+    bool wasLocked_ = false, lost_ = false, tellsState_ = false;
+    double againAt_ = -1e9;
     std::string settings_, version_;
 };
 
