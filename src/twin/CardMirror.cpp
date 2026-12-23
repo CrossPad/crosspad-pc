@@ -58,7 +58,7 @@ template <class C, class F> void each(const C& sorted, const std::string& path, 
 bool statFile(const std::string& path, uint32_t& size, uint32_t& modified) {
 #ifdef _WIN32
     struct _stat64 st;
-    if (_stat64(path.c_str(), &st) != 0 || !(st.st_mode & _S_IFREG)) return false;
+    if (_wstat64(fs::u8path(path).c_str(), &st) != 0 || !(st.st_mode & _S_IFREG)) return false;
 #else
     struct stat st;
     if (stat(path.c_str(), &st) != 0 || !S_ISREG(st.st_mode)) return false;
@@ -71,7 +71,7 @@ bool statFile(const std::string& path, uint32_t& size, uint32_t& modified) {
 void setModified(const std::string& path, uint32_t t) {
 #ifdef _WIN32
     struct _utimbuf u{(time_t)t, (time_t)t};
-    _utime(path.c_str(), &u);
+    _wutime(fs::u8path(path).c_str(), &u);
 #else
     struct utimbuf u{(time_t)t, (time_t)t};
     utime(path.c_str(), &u);
