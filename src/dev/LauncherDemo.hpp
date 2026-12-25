@@ -9,7 +9,8 @@
  *
  * bin/CrossPad --launcher-home[=<firmwares>[,<word>...]], 12 when no number is
  * given. The words, in any order:
- *   pads, shelf                      the view that is stored (else none is)
+ *   pads, shelf, list                the view that is stored (else none is)
+ *   names                            some with letters no font has, two of a name, very long ones
  *   from-firmware                    opened from a firmware: no countdown
  *   crashed, hung, low-power, damaged   the last firmware did not start
  *   off, checking, up-to-date, no-wifi, update, updates   the update line;

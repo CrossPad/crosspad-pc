@@ -43,6 +43,16 @@ constexpr Kit kKits[] = {
     {"minimal", "Minimal", "1.2.2"},      {"nopic", "Quiet Rooms", "0.1.0"},
     {"pianotiles", "Granular Texture Workstation", "10.12.3-rc1"},
 };
+/// The community's, from the 13th on: with these icons in turn, some without.
+constexpr const char* kNames[] = {
+    "Aurora", "Basement", "Cassette", "Dust", "Echo Lab", "Foghorn", "Glass", "Harbor", "Ivory", "Jupiter", "Kettle", "Lantern", "Marble",
+    "Nightbus", "Orbit", "Paper", "Quartz", "Rust", "Saffron", "Tundra", "Umbra", "Velvet", "Willow", "Xylo", "Yonder", "Zebra",
+};
+/// The word "names": what people may call theirs, from the third on.
+constexpr const char* kOddNames[] = {
+    "Quiet Rooms", "\xC5\x81" "\xC3\xB3" "d\xC5\xBA Nights", "\xE6\x9D\xB1\xE4\xBA\xAC", "808 Kit", "Quiet Rooms", "\xC3\x89" "clair",
+    "The Long and Winding Name of a Firmware", "acid", "ACID",
+};
 
 struct Demo {
     bool active = false;
@@ -50,8 +60,8 @@ struct Demo {
     LauncherView view = kLauncherViewDefault;
     LauncherBegin begin;
     LauncherCause cause = LauncherCause::Crashed;
+    bool odd = false;
     std::string updates;                 // the word, "" = a check that finds one
-    bool look = true;                    // Setup's own row
     std::vector<LauncherFw> fw;
     LauncherModel model;
     std::string toDo;                    // the firmware whose options are open
@@ -80,15 +90,21 @@ void makeFirmwares() {
         } else {   // community ones, with the icons there are
             snprintf(f.id, sizeof f.id, "user%u", static_cast<unsigned>(i));
             if (i % 9 == 5) snprintf(f.name, sizeof f.name, "Somebody's very long idea %u", static_cast<unsigned>(i));
-            else snprintf(f.name, sizeof f.name, "Community %u", static_cast<unsigned>(i));
+            else {
+                const size_t k = i - std::size(kKits), round = k / std::size(kNames);
+                snprintf(f.name, sizeof f.name, round ? "%s %u" : "%s", kNames[k % std::size(kNames)], static_cast<unsigned>(round + 1));
+            }
         }
+        if (d.odd && i >= 2 && i - 2 < std::size(kOddNames)) put(f.name, kOddNames[i - 2]);
         if (!pc_fw::readPackageIcon(pkg).empty()) put(f.pkg, pkg.c_str());   // else the kit's, or its letter
         f.ready = i < 2;
         f.lastUsed = i == 0;
+        f.recent = i < 3 ? static_cast<uint8_t>(i + 1) : 0;
     }
     launcherAssignPads(d.fw.data(), d.fw.size());
     d.model.fw = d.fw.data();
     d.model.count = d.fw.size();
+    d.model.network = d.updates == "no-wifi" ? nullptr : "Studio-Net";
 }
 
 void setUpdates(const std::string& word) {
@@ -122,23 +138,18 @@ void openOptions(const LauncherFw& fw, void*) {
     std::vector<LauncherRow> rows;
     const std::string update = std::string("Update to ") + fw.newVersion, start = std::string("Start ") + fw.version;
     const std::string pad = fw.pad ? std::to_string(fw.pad) : "none";
-    if (fw.newVersion[0]) rows.push_back({update.c_str(), nullptr, false, [](void*) { say("update " + d.toDo); }});
-    rows.push_back({start.c_str(), nullptr, false, startFromOptions});
-    rows.push_back({"Pad", pad.c_str(), true, [](void*) { say("pad of " + d.toDo); }});
-    rows.push_back({"Details and older versions", nullptr, true, [](void*) { say("details " + d.toDo); }});
-    if (!fw.ready) rows.push_back({"Remove from card", nullptr, false, [](void*) { say("remove " + d.toDo); }});
+    if (fw.newVersion[0]) rows.push_back({update.c_str(), "3.4 MB", [](void*) { say("update " + d.toDo); }});
+    rows.push_back({start.c_str(), nullptr, startFromOptions});
+    rows.push_back({"Pad", pad.c_str(), [](void*) { say("pad of " + d.toDo); }});
+    rows.push_back({"Details and older versions", nullptr, [](void*) { say("details " + d.toDo); }});
+    if (!fw.ready) rows.push_back({"Remove from card", nullptr, [](void*) { say("remove " + d.toDo); }});
     launcher_options_open(fw, rows.data(), rows.size());
 }
 
 void openSetup(void*) {
     static const LauncherRow kRows[] = {
-        {"Wi-Fi", "Studio-Net", true, [](void*) { say("wifi"); }},
-        {"Look for updates", "on", false, [](void*) {
-             d.look = !d.look;
-             launcher_page_set_value(1, d.look ? "on" : "off");
-         }},
-        {"Beta versions", "off", false, [](void*) { say("beta"); }},
-        {"About", "1.0.0", true, [](void*) { say("about"); }},
+        {"Wi-Fi", "Studio-Net", [](void*) { say("wifi"); }},
+        {"About", "1.0.0", [](void*) { say("about"); }},
     };
     launcher_setup_open(kRows, std::size(kRows));
 }
@@ -174,7 +185,10 @@ bool understand(const std::string& word) {
         d.count = std::strtoul(word.c_str(), nullptr, 10);
         return d.count <= kLauncherFwMax;
     }
-    if (word == "pads" || word == "shelf") return d.view = word == "pads" ? LauncherView::Pads : LauncherView::Shelf, true;
+    if (word == "pads") return d.view = LauncherView::Pads, true;
+    if (word == "shelf") return d.view = LauncherView::Shelf, true;
+    if (word == "list") return d.view = LauncherView::List, true;
+    if (word == "names") return d.odd = true;
     if (word == "from-firmware") return d.begin.how = LauncherOpened::FromFirmware, true;
     if (word == "crashed") return fails(LauncherCause::Crashed);
     if (word == "hung") return fails(LauncherCause::Hung);
