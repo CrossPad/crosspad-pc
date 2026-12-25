@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """The launcher firmware's home screen in the simulator: its pictures, and what it does.
 
-    scripts/launcher_shots.py OUT_DIR [--icons DIR] [--binary FILE] [--check] [--only PREFIX]
+    scripts/launcher_shots.py OUT_DIR [--icons DIR] [--binary FILE] [--check] [--jobs N] [--only PREFIX]
 
 Runs development builds with --launcher-home (src/dev/LauncherDemo.hpp), each
 headless, silent, on a port and with a profile of its own, and writes the
 screens as 320x240 PNGs: the list with 0 to 120 firmwares, shelf and pad map
-with 0 to 60, the update line, "did not start", the menu, Settings and a
-firmware's options. DIR has the
+with 0 to 60, the update line, "did not start", the menu, Settings, a
+firmware's options, Wi-Fi with a password's keyboard, Updates. DIR has the
 icons, <kit>.png (platform-idf's config/profiles/icons has more than ours).
 
 --check also drives them: everything reached with the encoder alone, nothing
@@ -16,6 +16,7 @@ Exit 1 when something is not as it should be.
 """
 import argparse
 import base64
+import concurrent.futures
 import sys
 import time
 from pathlib import Path
@@ -28,6 +29,9 @@ COUNTS = (0, 1, 12, 13, 60)
 LIST_COUNTS = (0, 1, 3, 8, 9, 23, 60, 120)
 VERSIONS = {"full": "1.2.2", "reps": "0.2.0", "acid": "0.4.1", "grain": "0.2.1", "doom": "1.0.3", "pong": "1.1.0",
             "fxpad": "0.3.2", "drift": "0.3.0", "sdr": "0.1.4", "minimal": "1.2.2", "pianotiles": "10.12.3-rc1"}
+PASSWORD = "groove123"       # the demo's networks have no other
+KEYS = ("1234567890", "qwertyuiop", "asdfghjkl", "\x01zxcvbnm\x02", " \n")    # \x01 the next set, \x02 Del, \n Connect
+KEYS_TOP = 240 - 20 - 5 * 30 - 2
 PLACES = ("Store", "Updates", "Wi-Fi", "Setup")
 
 
@@ -77,6 +81,31 @@ class Home:
         self.sim.cmd("click", x=30, y=18, space="lcd")
         self.sim.wait(0.3)
 
+    def tap(self, x, y):
+        self.sim.cmd("click", x=x, y=y, space="lcd")
+        self.sim.wait(0.3)
+
+    def key(self, sign):
+        """A key of the password's keyboard, by a finger."""
+        row = next(i for i, keys in enumerate(KEYS) if sign in keys)
+        wide = [8 if k in "\x01\x02" else 5 for k in KEYS[row]]
+        at = KEYS[row].index(sign)
+        self.tap(4 + 312 * (sum(wide[:at]) + wide[at] / 2) / sum(wide), KEYS_TOP + 30 * row + 16)
+
+    def turn_to(self, sign, now):
+        """The same with the encoder, from the key at @p now; the place it is at then."""
+        to = "".join(KEYS).index(sign)
+        self.steps(to - now)
+        self.sim.press()
+        return to
+
+    def areas(self, seconds):
+        """How many LVGL was told to draw again on a screen nobody touches."""
+        self.sim.wait(0.6)
+        self.sim.cmd("lvgl_inv")
+        time.sleep(seconds)
+        return self.sim.cmd("lvgl_inv")["count"]
+
     def pad(self, number, held=0.08):
         self.sim.cmd("pad_press", pad=number - 1, velocity=100)
         time.sleep(held)
@@ -84,12 +113,34 @@ class Home:
         time.sleep(0.15)
 
 
+class Jobs:
+    """Several simulators at a time; one that fails does not stop the others."""
+
+    def __init__(self, n):
+        self.pool = concurrent.futures.ThreadPoolExecutor(n)
+        self.all = []
+
+    def add(self, what, *args, **kw):
+        self.all.append(self.pool.submit(what, *args, **kw))
+
+    def wait(self):
+        """What went wrong, as text."""
+        failed = [str(f.exception()) for f in self.all if f.exception()]
+        for text in failed:
+            print("WRONG " + text, flush=True)
+        self.pool.shutdown()
+        return failed
+
+
 def pictures(args):
     out = args.out
+    jobs = Jobs(args.jobs)
 
     def one(name, words, *do, at_once=False):
-        if not name.startswith(args.only):
-            return
+        if name.startswith(args.only):
+            jobs.add(take, name, words, do, at_once)
+
+    def take(name, words, do, at_once):
         with Home(args, words) as h:
             h.sim.wait(0.8)                  # the icons are there
             for step in do:
@@ -126,6 +177,29 @@ def pictures(args):
     one("list_options", "23,list,from-firmware,update", hold)
     one("list_options_card", "23,list,from-firmware", steps(1), hold)
     one("list_options_long_name", "23,list,names,from-firmware", turn(20), steps(-1), hold)
+    row = lambda n: lambda h: h.tap(100, 36 + 46 * n + 20)
+    keys = lambda text: lambda h: [h.key(c) for c in text]
+    wait = lambda s: lambda h: h.sim.wait(s)
+    wifi = (menu, row(2))
+    one("net_wifi", "23,list,from-firmware,up-to-date", *wifi)
+    one("net_wifi_end", "23,list,from-firmware,up-to-date", *wifi, steps(12))
+    one("net_wifi_off", "23,list,from-firmware,up-to-date", *wifi, row(0))
+    one("net_wifi_scanning", "23,list,from-firmware,up-to-date", *wifi, steps(12), press)
+    one("net_wifi_connecting", "23,list,from-firmware,no-wifi", *wifi, steps(1), press)
+    one("net_connected", "23,list,from-firmware,up-to-date", *wifi, steps(1), press)
+    one("net_password", "23,list,from-firmware,no-wifi", *wifi, steps(2), press)
+    one("net_password_typed", "23,list,from-firmware,no-wifi", *wifi, steps(2), press, keys(PASSWORD))
+    one("net_password_signs", "23,list,from-firmware,no-wifi", *wifi, steps(2), press, keys("groove\x01\x01"))
+    one("net_password_long", "23,list,from-firmware,no-wifi", *wifi, steps(5), press, keys("the band plays at midnight but the door is locked 123"))
+    one("net_password_connecting", "23,list,from-firmware,no-wifi", *wifi, steps(2), press, keys(PASSWORD + "\n"))
+    one("net_password_wrong", "23,list,from-firmware,no-wifi", *wifi, steps(2), press, keys("groove12\n"), wait(1.5))
+    for word in ("updates", "up-to-date", "checking", "no-wifi"):
+        one(f"net_updates_{word}", f"23,list,from-firmware,{word}", menu, row(1))
+    one("net_updates_end", "23,list,from-firmware,updates", menu, row(1), steps(9))
+    for word in ("connecting", "loading", "checking", "saving", "done", "failed"):
+        one(f"net_download_{word}", f"23,list,from-firmware,updates,download-{word}")
+    one("net_download_stopping", "23,list,from-firmware,updates,download-loading", press)
+    one("net_download_failed_back", "23,list,from-firmware,updates,download-failed", steps(1))
     pad = lambda n, held=0.08: lambda h: h.pad(n, held)
     for view in ("shelf", "pads"):
         for n in COUNTS:
@@ -144,18 +218,23 @@ def pictures(args):
     one("failed_nothing_else", "1,shelf,crashed")
     one("settings", "12,shelf,from-firmware", pad(16))
     one("options", "12,pads,from-firmware,update", pad(1, 0.8))
+    return jobs.wait()
 
 
 def check(args):
     bad = []
+    jobs = Jobs(args.jobs)
 
     def expect(ok, what):
         print(("ok    " if ok else "WRONG ") + what, flush=True)
         if not ok:
             bad.append(what)
 
-    check_list(args, expect)
-    for view in ("shelf", "pads"):
+    for part in (check_list, check_list_encoder, check_list_finger, check_wifi_encoder, check_updates_encoder, check_net_finger,
+                 check_download_encoder, check_download_finger, check_download_rest):
+        jobs.add(part, args, expect)
+
+    def check_view(view):
         with Home(args, f"60,{view},from-firmware,update") as h:
             s = h.sim
             s.wait(1.0)
@@ -193,7 +272,13 @@ def check(args):
             t = h.texts()
             expect("Setup" in t if view == "shelf" else "Menu" in t, f"{view}: the other view is on the screen")
 
-    def countdown(name, words, do, want, until=11.5):
+    for view in ("shelf", "pads"):
+        jobs.add(check_view, view)
+
+    def countdown(*what):
+        jobs.add(count, *what)
+
+    def count(name, words, do, want, until=11.5):
         with Home(args, words) as h:
             h.at(2)
             do(h)
@@ -228,16 +313,18 @@ def check(args):
     countdown("pads: the encoder's press", "13,pads", lambda h: h.sim.press(), [])
     countdown("pads: pad 2", "13,pads", lambda h: h.pad(2), ["start reps"], 4)
     countdown("pads: pad 12 of 13", "13,pads", lambda h: h.pad(12), [])
-    for view, lit in (("shelf", range(12, 16)), ("pads", range(16)), ("list", ())):
+    def leds(view, lit):
         with Home(args, f"13,{view},from-firmware,up-to-date") as h:
             h.sim.wait(1.0)
             on = [i for i, c in enumerate(h.sim.cmd("led_state")["colors"]) if c != "000000"]
             expect(on == list(lit), f"{view}: pads lit: {[i + 1 for i in on]}")
-    return bad
+    for view, lit in (("shelf", range(12, 16)), ("pads", range(16)), ("list", ())):
+        jobs.add(leds, view, lit)
+    return jobs.wait() + bad
 
 
 def check_list(args, expect):
-    """The list and the pages over it: at rest, by the encoder alone, by a finger alone."""
+    """The list: at rest, from end to end, what it is made of."""
     with Home(args, "120,list,from-firmware,update") as h:
         s = h.sim
         s.wait(1.0)
@@ -259,6 +346,8 @@ def check_list(args, expect):
         objects = len(s.cmd("ui_tree")["nodes"])
         expect(objects < 60, f"list: {objects} widgets on the screen for 120 firmwares")
 
+
+def check_list_encoder(args, expect):
     with Home(args, "23,list,from-firmware,update") as h:
         s = h.sim
         s.wait(0.5)
@@ -284,6 +373,8 @@ def check_list(args, expect):
         s.wait(0.2)
         expect(h.said() == ["options reps"], f"encoder alone: a hold opens the options {h.said()}")
 
+
+def check_list_finger(args, expect):
     with Home(args, "23,list,from-firmware,update") as h:
         s = h.sim
         s.wait(0.5)
@@ -305,6 +396,173 @@ def check_list(args, expect):
         expect(len(h.said()) == 1 and h.said()[0].startswith("start "), f"finger alone: a tap starts {h.said()}")
 
 
+def still(h, expect, what):
+    n = h.areas(3)
+    expect(n == 0, f"{what}: at rest for 3 s, {n} areas drawn again")
+
+
+def check_wifi_encoder(args, expect):
+    """Wi-Fi, a password and the connected network by the encoder alone, and each at rest."""
+    with Home(args, "23,list,from-firmware,no-wifi") as h:
+        s = h.sim
+        s.wait(0.5)
+        press = lambda held=0.08: (s.press(held), s.wait(0.3))
+        h.steps(-1)
+        press()
+        h.steps(2)
+        press()
+        expect("Rehearsal room" in h.texts(), "encoder alone: Wi-Fi")
+        still(h, expect, "Wi-Fi")
+        seen = set(h.texts())
+        for _ in range(8):
+            h.steps(1)
+            seen |= set(h.texts())
+        expect("Scan again" in seen and "Cafe" in seen, "encoder alone: every network, then Scan again")
+        press()
+        expect(h.said()[-1:] == ["scan"], f"encoder alone: scans {h.said()}")
+        s.wait(1.6)
+        h.steps(-5)
+        press()
+        expect("8+ characters" in h.texts(), "encoder alone: a network's password")
+        still(h, expect, "password")
+        place = 0
+        for c in "groove12":
+            place = h.turn_to(c, place)
+        place = h.turn_to("\n", place)
+        s.wait(1.8)
+        t = h.texts()
+        expect("Wrong password" in t and "groove12" in t, "encoder alone: a wrong password, the text is still there")
+        s.press(0.7)
+        s.wait(0.2)
+        left = next((t for t in h.texts() if t and PASSWORD.startswith(t)), "")
+        expect(0 < len(left) < 8, f"encoder alone: a hold deletes, the longer the more ({8 - len(left)})")
+        for c in PASSWORD[len(left):] + "\n":
+            place = h.turn_to(c, place)
+        s.wait(1.8)
+        t = h.texts()
+        expect("connected" in t and "Scan again" not in t[:3] and "8+ characters" not in t, "encoder alone: right, and back at the networks")
+        expect(h.said()[-1:] == ["join Rehearsal room, a new password"], f"encoder alone: joined {h.said()[-1:]}")
+        press()
+        expect("Disconnect" in h.texts(), "encoder alone: the connected network's page")
+        still(h, expect, "network")
+        h.steps(1)
+        press()
+        expect(h.said()[-1:] == ["forget Rehearsal room"], f"encoder alone: forgets it {h.said()[-1:]}")
+        s.wait(0.3)
+        h.steps(-9)
+        press()
+        expect("Get more apps" in h.texts(), "encoder alone: back in the menu")
+        expect("groove" not in s.log.read_text(errors="replace"), "no password in the log")
+
+
+def check_updates_encoder(args, expect):
+    with Home(args, "23,list,from-firmware,updates") as h:
+        s = h.sim
+        s.wait(0.5)
+        press = lambda: (s.press(), s.wait(0.3))
+        h.steps(-1)
+        press()
+        h.steps(1)
+        press()
+        still(h, expect, "updates")
+        expect("CrossPad Studio" in h.texts(), "encoder alone: Updates, the new versions")
+        h.steps(2)
+        for want in ("check", "automatic 0", "beta 1"):
+            h.steps(1)
+            press()
+            expect(h.said()[-1:] == [want], f"encoder alone: {want} {h.said()[-1:]}")
+        h.steps(-9)
+        press()
+        expect("Get more apps" in h.texts(), "encoder alone: back in the menu")
+
+
+def check_net_finger(args, expect):
+    with Home(args, "23,list,from-firmware,no-wifi") as h:
+        s = h.sim
+        s.wait(0.5)
+        row = lambda n: h.tap(100, 36 + 46 * n + 20)
+        h.menu()
+        row(1)
+        expect("Connect to Wi-Fi" in h.texts(), "finger alone: Updates without Wi-Fi")
+        row(0)
+        expect("Rehearsal room" in h.texts(), "finger alone: leads to Wi-Fi")
+        h.tap(100, 36 + 18 + 2 * 46 + 20)
+        if "8+ characters" not in h.texts():
+            expect(False, f"finger alone: a password's page {h.texts()}")
+            return
+        name = h.texts()[0]
+        for c in "groovee":
+            h.key(c)
+        h.key("\x02")
+        for c in "123\n":
+            h.key(c)
+        s.wait(1.8)
+        expect("connected" in h.texts(), f"finger alone: typed, one deleted, joined ({name})")
+        h.tap(30, 18)
+        expect("Connect to Wi-Fi" not in h.texts() and "Check now" in h.texts(), "finger alone: back in Updates, now with Wi-Fi")
+        h.tap(30, 18)
+        h.tap(30, 18)
+        expect("23 apps" in h.texts(), "finger alone: back in the list")
+
+
+def until(h, text, seconds=12):
+    """Whether @p text comes to the screen."""
+    end = time.time() + seconds
+    while time.time() < end:
+        if text in h.texts():
+            return True
+        time.sleep(0.05)
+    return False
+
+
+def check_download(args, expect, who, press, go_back):
+    """@p press(h, x, y): the encoder's press, or a finger at x, y."""
+    with Home(args, "23,list,from-firmware,updates") as h:
+        h.sim.wait(0.5)
+        go_back(h, "menu")
+        press(h, 100, 36 + 46 + 20, 1)
+        press(h, 100, 36 + 20, 0)
+        expect(until(h, "Press or touch: cancel") and h.said() == ["update full"], f"{who}: a download runs {h.said()}")
+        expect(until(h, "10 %"), f"{who}: and gets on")
+        press(h, 160, 120, 0)
+        expect("Stopping..." in h.texts() and h.said()[-1] == "cancel full", f"{who}: cancelled {h.said()[-1:]}")
+        expect(until(h, "Check now", 3), f"{who}: back in Updates")
+        press(h, 100, 36 + 46 + 20, 1)                       # REPS, whose download fails once
+        expect(until(h, "Not installed"), f"{who}: the other one failed, and says why")
+        press(h, 80, 208, 0)
+        expect(h.said()[-1] == "retry reps", f"{who}: tries again {h.said()[-1:]}")
+        expect(until(h, "Do not turn it off"), f"{who}: downloaded")
+        press(h, 160, 120, 0)
+        h.sim.back()
+        expect(h.said()[-1] == "retry reps", f"{who}: the slot's writing is not stopped")
+        expect(until(h, "Installed"), f"{who}: installed")
+        expect(until(h, "Check now", 4), f"{who}: back in Updates by itself")
+        expect(h.said()[-1] == "installed reps" and "0.2.0 to 0.2.3" not in h.texts(), f"{who}: and no new version there any more")
+
+
+def check_download_encoder(args, expect):
+    def press(h, x, y, steps):
+        h.steps(steps)
+        h.sim.press()
+        h.sim.wait(0.2)
+
+    def menu(h, _):
+        h.steps(-1)
+        h.sim.press()
+        h.sim.wait(0.2)
+    check_download(args, expect, "encoder alone", press, menu)
+
+
+def check_download_finger(args, expect):
+    check_download(args, expect, "finger alone", lambda h, x, y, _: h.tap(x, y), lambda h, _: h.menu())
+
+
+def check_download_rest(args, expect):
+    for word in ("loading", "saving", "failed"):
+        with Home(args, f"23,list,from-firmware,updates,download-{word}") as h:
+            still(h, expect, f"download, {word}")
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     p.add_argument("out", type=Path)
@@ -312,13 +570,15 @@ def main():
     p.add_argument("--binary", type=Path)
     p.add_argument("--check", action="store_true", help="drive it too")
     p.add_argument("--no-pictures", action="store_true")
+    p.add_argument("--jobs", type=int, default=5, help="how many simulators at a time")
     p.add_argument("--only", default="", metavar="PREFIX", help="the pictures whose names begin so")
     args = p.parse_args()
     args.icons.append(ROOT / "config/fw_kits/icons")
     args.out.mkdir(parents=True, exist_ok=True)
-    if not args.no_pictures:
-        pictures(args)
-    sys.exit(1 if args.check and check(args) else 0)
+    bad = [] if args.no_pictures else pictures(args)
+    if args.check:
+        bad += check(args)
+    sys.exit(1 if bad else 0)
 
 
 if __name__ == "__main__":

@@ -8,11 +8,14 @@
 #include "fw/PcFirmware.hpp"
 
 #include "crosspad-gui/components/ui_toast.h"
+#include "crosspad-gui/launcher/launcher_download.h"
 #include "crosspad-gui/launcher/launcher_home.h"
+#include "crosspad-gui/launcher/launcher_net.h"
 #include "crosspad-gui/platform/GuiServices.h"
 #include "crosspad/net/WifiTypes.hpp"
 #include "crosspad/status/CrosspadStatus.hpp"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -29,6 +32,11 @@ namespace {
 
 constexpr uint32_t kCheckMs = 3000;     // the made-up check for new versions
 constexpr uint32_t kStartMs = 2000;     // "it runs" before the home is back
+constexpr uint32_t kScanMs = 1500;
+constexpr uint32_t kJoinMs = 1500;
+constexpr uint32_t kLoadTickMs = 100;
+constexpr uint32_t kLoadBytes = 3565158;        // 3.4 MB
+constexpr char kOnlyPassword[] = "groove123";   // of every made-up network that has one
 
 struct Kit {
     const char* id;
@@ -65,6 +73,17 @@ struct Demo {
     std::vector<LauncherFw> fw;
     LauncherModel model;
     std::string toDo;                    // the firmware whose options are open
+    bool wifiOn = true;
+    std::vector<LauncherNet> nets;
+    std::string joining;
+    bool rightPassword = false;
+    LauncherUpdateInfo info;
+    LauncherDownload load;               // the job's
+    std::string loadId;                  // whose, "" = none runs
+    lv_timer_t* loading = nullptr;
+    int waited = 0;
+    bool failedOnce = false;
+    std::string loadWord;                // a stage to stand still in
 };
 Demo d;
 
@@ -104,7 +123,6 @@ void makeFirmwares() {
     launcherAssignPads(d.fw.data(), d.fw.size());
     d.model.fw = d.fw.data();
     d.model.count = d.fw.size();
-    d.model.network = d.updates == "no-wifi" ? nullptr : "Studio-Net";
 }
 
 void setUpdates(const std::string& word) {
@@ -116,6 +134,257 @@ void setUpdates(const std::string& word) {
         if (d.count > 1) put(d.fw[1].newVersion, "0.2.3");
         d.model.launcherNewVersion = "1.1.0";
     }
+}
+
+LauncherNet* netCalled(const std::string& ssid) {
+    for (LauncherNet& n : d.nets)
+        if (ssid == n.ssid) return &n;
+    return nullptr;
+}
+
+void makeNets(bool connected) {
+    static constexpr struct { const char* ssid; LauncherNetState state; bool open; } kNets[] = {
+        {"Studio-Net", LauncherNetState::Saved, false},
+        {"Rehearsal room", LauncherNetState::New, false},
+        {"Phone hotspot", LauncherNetState::New, false},
+        {"Cafe", LauncherNetState::New, true},
+        {"\xC5\xBB\xC3\xB3\xC5\x82ty S\xC5\x82o\xC5\x84", LauncherNetState::New, false},
+        {"A network name of 32 characters.", LauncherNetState::Saved, false},
+    };
+    d.nets.assign(std::size(kNets), LauncherNet{});
+    for (size_t i = 0; i < d.nets.size(); ++i) {
+        put(d.nets[i].ssid, kNets[i].ssid);
+        d.nets[i].state = kNets[i].state;
+        d.nets[i].open = kNets[i].open;
+    }
+    if (connected) d.nets[0].state = LauncherNetState::Connected;
+}
+
+/// The networks as they are now, told to the pages and the home.
+void netChanged(bool scanning = false) {
+    const LauncherNet* up = nullptr;
+    for (const LauncherNet& n : d.nets)
+        if (n.state == LauncherNetState::Connected) up = &n;
+    crosspad::CrosspadStatus& status = platformStatus();   // the corner's; its bars need Wi-Fi allowed in the profile
+    status.wifiState = static_cast<uint8_t>(up ? crosspad::WifiLinkState::Up : crosspad::WifiLinkState::Failed);
+    status.wifiRssi = -55;
+    d.model.network = up ? up->ssid : nullptr;
+    if (!up) d.model.updates = LauncherUpdates::NoWifi;
+    else if (d.model.updates == LauncherUpdates::NoWifi) d.model.updates = LauncherUpdates::Done;
+    d.info.online = up != nullptr;
+    LauncherWifi w;
+    w.on = d.wifiOn;
+    w.scanning = scanning;
+    w.nets = d.wifiOn ? d.nets.data() : nullptr;
+    w.count = d.wifiOn ? d.nets.size() : 0;
+    launcher_wifi_update(w);
+    launcher_updates_update(d.info);
+    launcher_home_update(d.model);
+}
+
+/// Off what is joined or being joined; a password that worked is kept.
+void leaveNets() {
+    d.joining.clear();
+    for (LauncherNet& n : d.nets) {
+        if (n.state == LauncherNetState::Connected) n.state = LauncherNetState::Saved;
+        if (n.state == LauncherNetState::Connecting) n.state = LauncherNetState::New;
+    }
+}
+
+void once(uint32_t ms, lv_timer_cb_t then) { lv_timer_set_repeat_count(lv_timer_create(then, ms, nullptr), 1); }
+
+void joinNet(const char* ssid, const char* password, void*) {
+    LauncherNet* n = netCalled(ssid);
+    if (!n) return;
+    const std::string name = n->ssid;
+    printf("[launcher] join %s, %s\n", n->ssid, password ? "a new password" : "without asking");   // never the password
+    fflush(stdout);
+    d.rightPassword = !password || std::strcmp(password, kOnlyPassword) == 0;
+    leaveNets();
+    d.joining = name;
+    n->state = LauncherNetState::Connecting;
+    netChanged();
+    once(kJoinMs, [](lv_timer_t*) {
+        LauncherNet* to = d.joining.empty() ? nullptr : netCalled(d.joining);
+        if (!to || to->state != LauncherNetState::Connecting) return;
+        to->state = d.rightPassword ? LauncherNetState::Connected : LauncherNetState::WrongPassword;
+        d.joining.clear();
+        netChanged();
+    });
+}
+
+void scanNets(void*) {
+    printf("[launcher] scan\n");
+    fflush(stdout);
+    netChanged(true);
+    once(kScanMs, [](lv_timer_t*) { netChanged(); });
+}
+
+void openWifi(void*) {
+    LauncherWifiHooks h;
+    h.allow = [](bool on, void*) {
+        printf("[launcher] wifi %s\n", on ? "on" : "off");
+        fflush(stdout);
+        d.wifiOn = on;
+        leaveNets();
+        if (on) scanNets(nullptr);
+        else netChanged();
+    };
+    h.scan = scanNets;
+    h.join = joinNet;
+    h.disconnect = [](const char* ssid, void*) {
+        printf("[launcher] disconnect %s\n", ssid);
+        fflush(stdout);
+        leaveNets();
+        netChanged();
+    };
+    h.forget = [](const char* ssid, void*) {
+        printf("[launcher] forget %s\n", ssid);
+        fflush(stdout);
+        LauncherNet* n = netCalled(ssid);
+        leaveNets();
+        if (n) n->state = LauncherNetState::New;
+        netChanged();
+    };
+    LauncherWifi w;
+    w.on = d.wifiOn;
+    w.nets = d.wifiOn ? d.nets.data() : nullptr;
+    w.count = d.wifiOn ? d.nets.size() : 0;
+    launcher_wifi_open(h, w);
+}
+
+void logLine(const std::string& what) {
+    printf("[launcher] %s\n", what.c_str());
+    fflush(stdout);
+}
+
+/// The new version is in: it is nobody's news any more.
+void loaded() {
+    logLine("installed " + d.loadId);
+    if (d.loadId == "launcher") d.model.launcherNewVersion = nullptr;
+    for (LauncherFw& f : d.fw)
+        if (d.loadId == f.id) {
+            put(f.version, f.newVersion);
+            f.newVersion[0] = '\0';
+        }
+    launcher_home_update(d.model);
+}
+
+void endLoad() {
+    if (d.loading) lv_timer_delete(d.loading);
+    d.loading = nullptr;
+}
+
+/// A made-up job: 0.5 s to connect, 4 s of download, a check, the slot. REPS fails once.
+void startLoad(void*) {
+    endLoad();
+    d.load = {};
+    d.waited = 0;
+    d.loading = lv_timer_create([](lv_timer_t*) {
+        LauncherDownload& l = d.load;
+        using Stage = LauncherDownloadStage;
+        if (l.stage == Stage::Download && !l.total) {
+            if (++d.waited < 5) return;
+            d.waited = 0;
+            l.total = kLoadBytes;
+        } else if (l.stage == Stage::Download && l.percent < 100) {
+            l.percent = static_cast<uint8_t>(std::min(100, l.percent + 5));
+            l.done = kLoadBytes / 100 * l.percent;
+            if (d.loadId == "reps" && !d.failedOnce && l.percent > 40) {
+                d.failedOnce = true;
+                l.stage = Stage::Failed;
+                l.why = "the connection was interrupted";
+                endLoad();
+            }
+        } else if (l.stage == Stage::Download) {
+            l.stage = Stage::Check;
+            l.percent = 0;
+        } else if (l.stage == Stage::Check) {
+            if (++d.waited < 10) return;
+            d.waited = 0;
+            l.stage = Stage::Save;
+        } else if (l.percent < 100) {
+            l.percent = static_cast<uint8_t>(std::min(100, l.percent + 5));
+        } else {
+            l.stage = Stage::Done;
+            endLoad();
+            loaded();
+        }
+        launcher_download_update(l);
+    }, kLoadTickMs, nullptr);
+}
+
+void openLoad(const LauncherFw* of) {
+    LauncherFw own;
+    put(own.id, "launcher");
+    put(own.name, "Launcher");
+    put(own.version, d.info.launcherVersion);
+    put(own.newVersion, d.model.launcherNewVersion ? d.model.launcherNewVersion : "");
+    const LauncherFw fw = of ? *of : own;
+    logLine(std::string("update ") + fw.id);
+    d.loadId = fw.id;
+    LauncherDownloadHooks h;
+    h.cancel = [](void*) {
+        logLine("cancel " + d.loadId);
+        endLoad();
+        once(500, [](lv_timer_t*) {              // the network lets go of it
+            d.load.stage = LauncherDownloadStage::Failed;
+            launcher_download_update(d.load);
+        });
+    };
+    h.retry = [](void*) {
+        logLine("retry " + d.loadId);
+        startLoad(nullptr);
+    };
+    startLoad(nullptr);
+    launcher_download_open(h, fw, d.load);
+}
+
+/// The word "download-...": the page as it is at one moment.
+void openStill() {
+    using Stage = LauncherDownloadStage;
+    LauncherDownload l;
+    const std::string& w = d.loadWord;
+    l.stage = w == "checking" ? Stage::Check : w == "saving" ? Stage::Save : w == "done" ? Stage::Done : w == "failed" ? Stage::Failed : Stage::Download;
+    l.percent = w == "connecting" ? 0 : w == "saving" ? 62 : 46;
+    l.total = w == "connecting" ? 0 : kLoadBytes;
+    l.done = kLoadBytes / 100 * l.percent;
+    if (w == "failed") l.why = "the connection was interrupted";
+    LauncherDownloadHooks h;
+    h.cancel = [](void*) { logLine("cancel"); };
+    h.retry = [](void*) { logLine("retry"); };
+    launcher_download_open(h, d.fw[0], l);
+}
+
+void openUpdates(void*) {
+    LauncherUpdatesHooks h;
+    h.update = [](const LauncherFw* fw, void*) { openLoad(fw); };
+    h.check = [](void*) {
+        printf("[launcher] check\n");
+        fflush(stdout);
+        d.model.updates = LauncherUpdates::Checking;
+        launcher_home_update(d.model);
+        once(kCheckMs, [](lv_timer_t*) {
+            if (d.model.updates != LauncherUpdates::Checking) return;
+            d.model.updates = LauncherUpdates::Done;
+            d.info.checked = "just now";
+            launcher_updates_update(d.info);
+            launcher_home_update(d.model);
+        });
+    };
+    h.automatic = [](bool on, void*) {
+        d.info.automatic = on;
+        printf("[launcher] automatic %d\n", on);
+        fflush(stdout);
+        launcher_updates_update(d.info);
+    };
+    h.beta = [](bool on, void*) {
+        d.info.beta = on;
+        printf("[launcher] beta %d\n", on);
+        fflush(stdout);
+        launcher_updates_update(d.info);
+    };
+    launcher_updates_open(h, d.info);
 }
 
 void start(const LauncherFw& fw, const char* how) {
@@ -138,7 +407,10 @@ void openOptions(const LauncherFw& fw, void*) {
     std::vector<LauncherRow> rows;
     const std::string update = std::string("Update to ") + fw.newVersion, start = std::string("Start ") + fw.version;
     const std::string pad = fw.pad ? std::to_string(fw.pad) : "none";
-    if (fw.newVersion[0]) rows.push_back({update.c_str(), "3.4 MB", [](void*) { say("update " + d.toDo); }});
+    if (fw.newVersion[0]) rows.push_back({update.c_str(), "3.4 MB", [](void*) {
+        for (const LauncherFw& f : d.fw)
+            if (d.toDo == f.id) return openLoad(&f);
+    }});
     rows.push_back({start.c_str(), nullptr, startFromOptions});
     rows.push_back({"Pad", pad.c_str(), [](void*) { say("pad of " + d.toDo); }});
     rows.push_back({"Details and older versions", nullptr, [](void*) { say("details " + d.toDo); }});
@@ -147,11 +419,11 @@ void openOptions(const LauncherFw& fw, void*) {
 }
 
 void openSetup(void*) {
-    static const LauncherRow kRows[] = {
-        {"Wi-Fi", "Studio-Net", [](void*) { say("wifi"); }},
+    const LauncherRow rows[] = {
+        {"Wi-Fi", d.model.network ? d.model.network : d.wifiOn ? "Not connected" : "Off", openWifi},
         {"About", "1.0.0", [](void*) { say("about"); }},
     };
-    launcher_setup_open(kRows, std::size(kRows));
+    launcher_setup_open(rows, std::size(rows));
 }
 
 LauncherHooks hooks() {
@@ -163,8 +435,8 @@ LauncherHooks hooks() {
     h.options = openOptions;
     h.reinstall = [](const LauncherFw& fw, void*) { say(std::string("reinstall ") + fw.id); };
     h.store = [](void*) { say("store"); };
-    h.updates = [](void*) { say("updates"); };
-    h.wifi = [](void*) { say("wifi"); };
+    h.updates = openUpdates;
+    h.wifi = openWifi;
     h.setup = openSetup;
     h.getView = [](void*) { return d.view; };
     h.setView = [](LauncherView v, void*) {
@@ -194,6 +466,12 @@ bool understand(const std::string& word) {
     if (word == "hung") return fails(LauncherCause::Hung);
     if (word == "low-power") return fails(LauncherCause::LowPower);
     if (word == "damaged") return fails(LauncherCause::Damaged);
+    if (word.rfind("download-", 0) == 0) {
+        d.loadWord = word.substr(9);
+        for (const char* at : {"connecting", "loading", "checking", "saving", "done", "failed"})
+            if (d.loadWord == at) return true;
+        return false;
+    }
     for (const char* u : {"off", "checking", "up-to-date", "no-wifi", "update", "updates"})
         if (word == u) return d.updates = word, true;
     return false;
@@ -222,12 +500,17 @@ bool active() { return d.active; }
 
 void open() {
     makeFirmwares();
-    crosspad::CrosspadStatus& status = platformStatus();   // the corner's; its bars need Wi-Fi allowed in the profile
-    status.wifiState = static_cast<uint8_t>(d.updates == "no-wifi" ? crosspad::WifiLinkState::Failed : crosspad::WifiLinkState::Up);
-    status.wifiRssi = -55;
+    makeNets(d.updates != "no-wifi");
+    d.info.checked = "2 min ago";
+    d.info.launcherVersion = "1.0.0";
     setUpdates(d.updates.empty() ? "checking" : d.updates);
+    netChanged();
     launcher_home_open(lv_screen_active(), hooks(), d.begin, d.model);
     if (d.begin.how == LauncherOpened::DidNotStart && d.count > 0) launcher_failed_open(d.fw[0].id, d.cause);
+    if (!d.loadWord.empty() && d.count > 0) {
+        openUpdates(nullptr);
+        openStill();
+    }
     if (!d.updates.empty()) return;
     lv_timer_t* found = lv_timer_create([](lv_timer_t*) {
         setUpdates("update");

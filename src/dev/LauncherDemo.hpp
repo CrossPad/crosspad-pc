@@ -15,6 +15,11 @@
  *   crashed, hung, low-power, damaged   the last firmware did not start
  *   off, checking, up-to-date, no-wifi, update, updates   the update line;
  *                                    without one: checking, 3 s later "update"
+ *   download-connecting, -loading, -checking, -saving, -done, -failed
+ *                                    the download page, standing still there
+ *
+ * Every made-up network has the password groove123. Updates "download" in 7 s;
+ * that of REPS fails once.
  *
  * What is chosen is said in a toast and on stdout ("[launcher] start doom").
  * Icons are the kits' (config/fw_kits/icons) and those of the packages on the
