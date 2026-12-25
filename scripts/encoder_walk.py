@@ -100,24 +100,27 @@ def make_card(card):
 
 
 class Sim:
-    def __init__(self, mode="lcd", binary=None, display=None):
+    def __init__(self, mode="lcd", binary=None, display=None, args=(), card=None, prefs=None, env=None):
         self.tmp = tempfile.TemporaryDirectory(prefix="encwalk")
         profile = Path(self.tmp.name)
         make_card(profile / "card")
+        if card:
+            card(profile / "card")
         (profile / "device_preferences.json").write_text(json.dumps(
             {"sdcard_path": str(profile / "card"), "pw_takeover_default": False, "fullscreen_hint_shown": True}))
-        (profile / "preferences.json").write_text('{"cfg_system/usb_autoconn": 0}')   # a real board stays alone
+        (profile / "preferences.json").write_text(json.dumps(
+            {"cfg_system/usb_autoconn": 0, **(prefs or {})}))   # a real board stays alone
         with socket.socket() as s:         # one the system says is free: other walks run on the same computer
             s.bind(("127.0.0.1", 0))
             port = s.getsockname()[1]
         env = dict(os.environ, CROSSPAD_REMOTE_PORT=str(port), CROSSPAD_PROFILE_DIR=str(profile),
                    CROSSPAD_NO_MIDI="1", CROSSPAD_AUDIO="off", CROSSPAD_NO_SPLASH="1", CROSSPAD_REMOTE_REQUIRED="1",
-                   SDL_VIDEODRIVER="dummy", SDL_RENDER_DRIVER="software")
+                   SDL_VIDEODRIVER="dummy", SDL_RENDER_DRIVER="software", **(env or {}))
         if display:
             env.update(SDL_VIDEODRIVER="x11", DISPLAY=display)
         self.log = profile / "log"
-        self.proc = subprocess.Popen([str(binary or ROOT / "bin/CrossPad"), *MODES[mode]], env=env, stdout=open(self.log, "w"),
-                                     stderr=subprocess.STDOUT)
+        self.proc = subprocess.Popen([str(binary or ROOT / "bin/CrossPad"), *MODES[mode], *args], env=env,
+                                     stdout=open(self.log, "w"), stderr=subprocess.STDOUT)
         self.port, self.sock, self.slow = port, None, 1.0
         end = time.time() + 90
         while time.time() < end:

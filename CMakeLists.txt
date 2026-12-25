@@ -1144,6 +1144,11 @@ endif()
 # Dev build flag — exposed to C++ so apps can show dev-only info
 if(BUILD_TESTING)
     target_compile_definitions(CrossPad PRIVATE CROSSPAD_DEV_BUILD=1)
+    # The launcher firmware's home screen with made-up data (src/dev/LauncherDemo.hpp)
+    if(NOT EMSCRIPTEN)
+        target_sources(CrossPad PRIVATE src/dev/LauncherDemo.cpp)
+        target_compile_definitions(CrossPad PRIVATE CROSSPAD_LAUNCHER_DEMO=1)
+    endif()
 endif()
 
 
