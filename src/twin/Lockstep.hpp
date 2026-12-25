@@ -35,6 +35,9 @@ namespace twin {
  *  nothing but a view, out of lockstep too, and takes no input of its own.
  *  LVGL task. */
 void attach(lv_indev_t* pointer, lv_indev_t* encoder, bool viewOnly = false);
+/** Where the CrossPad's panel lies on this display: 0,0 unless its body is
+ *  drawn round it. */
+void setOrigin(int32_t x, int32_t y);
 /** Built from other sources than the board: the widget tree is then not the
  *  same by itself, and only the app, the settings, the focus and the scroll
  *  are put right. */
@@ -52,6 +55,11 @@ void settings(const std::string& text);
 /** The LVGL task's loop: everything that arrived, applied. True in lockstep. */
 bool poll();
 bool locked();
+/** What the app in front shows has come only now (a kit, the card's list): it is
+ *  built again, and goes where the board's is. LVGL task. */
+void reopen();
+/** This side has just been put somewhere: the next check at once. */
+bool wantCheck();
 
 /** Opens the app of that name ("-": the launcher) in the launcher style
  *  @p launcher (0 grid, 1 list, 2 pad map; -1: as it is). LVGL task. */

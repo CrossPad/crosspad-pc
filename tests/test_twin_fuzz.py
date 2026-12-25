@@ -4,13 +4,15 @@
 Records what a simulator that plays the CrossPad sends while REPS runs, then is
 the CrossPad itself: some thousand messages, each a genuine one that was cut
 off, had bytes changed or was given extreme values, inside the packed state of
-REPS too, and the answers to the view's own questions likewise. The view has to
-stay alive and to show the genuine state right after. The same seed every time;
+REPS, the state sections (SysEx 1F 0C) and the card channel (1F 0E) too, and
+the answers to the view's own questions likewise. The view has to stay alive, to
+show the genuine state right after, and to write nothing outside its copy of the
+card. The same seed every time;
 what it finds needs a build with -DASAN=ON to be seen at once.
 
   python3 tests/test_twin_fuzz.py bin/CrossPad [messages] [seed]
 """
-import json, os, random, socket, struct, subprocess, sys, tempfile, threading, time
+import json, os, random, socket, struct, subprocess, sys, tempfile, threading, time, zlib
 
 BINARY = os.path.abspath(sys.argv[1])
 MESSAGES = int(sys.argv[2]) if len(sys.argv) > 2 else 4000
@@ -63,9 +65,15 @@ def messages(sock):
 
 
 def record(out):
-    """Genuine messages: {kind: [message, ...]} of the lockstep frames, and the replies."""
+    """Genuine messages: {kind: [message, ...]} of the lockstep frames, the replies, and
+    {section: [its bytes, ...]} of the state frames."""
+    card = os.path.join(out, "card")
+    os.makedirs(card)
+    os.makedirs(os.path.join(out, "device"))
+    with open(os.path.join(out, "device", "device_preferences.json"), "w") as f:
+        json.dump({"sdcard_path": card}, f)
     p = start(out, "device", PORT, "--lcd", CROSSPAD_TWIN_LISTEN=str(PORT + 2))
-    frames, replies = {}, {}
+    frames, replies, sections = {}, {}, {}
     try:
         with socket.create_connection(("127.0.0.1", PORT + 2)) as s:
             def read():
@@ -73,6 +81,8 @@ def record(out):
                 for m in messages(s):
                     if m[3] == 0x09:
                         frames.setdefault(m[4], []).append(m)
+                    elif m[3] == 0x0C:
+                        sections.setdefault(m[4], []).append(unpack(m[11:-1]))
                     elif m[3] in (0x02, 0x03):
                         text += m[4:-1]
                         if m[3] == 0x03:
@@ -94,6 +104,16 @@ def record(out):
                 keep()
                 time.sleep(0.75)
             command(PORT, "encoder_rotate", delta=1)
+            # Rubbish for inputs: it has to take what is one, and be there after.
+            for n in range(MESSAGES):
+                kind = rnd.choice([0, 1, 1, 2, 3, 4, 5, 6, rnd.randrange(128)])
+                s.sendall(HEAD + bytes([0x0D, kind]) + bytes(rnd.choice([0, 1, 2, rnd.randrange(128)]) if i == 0 else rnd.randrange(128)
+                                                             for i in range(rnd.choice([5, 5, 5, 5, 5, 4, 0, 12]))) + b"\xf7")
+                if n % 50 == 0:
+                    keep()
+                    time.sleep(0.02)
+            time.sleep(0.7)                  # let go of, with nothing from the computer
+            assert not [q for q in command(PORT, "stats")["pads"] if q["pressed"]], "a pad is still held"
             for verb in (b"TWIN_HELLO", b"TWIN_STATE", b"TWIN_SETTINGS 0"):
                 ask(verb)
                 time.sleep(0.4)
@@ -101,7 +121,8 @@ def record(out):
         p.terminate()
         p.wait(timeout=20)
     assert {0, 2, 5, 8, 9} <= set(frames) and len(replies) == 3, (sorted(frames), sorted(replies))
-    return frames, replies
+    assert set(sections) == set(range(1, 11)), sorted(sections)
+    return frames, replies, sections
 
 
 def unpack(b):
@@ -118,6 +139,34 @@ def pack(b):
         out.append(sum((v >> 7) << k for k, v in enumerate(part)))
         out += bytes(v & 0x7F for v in part)
     return bytes(out)
+
+
+CARD = {"/SONGS/a/song.json": b"{}", "/crosspad/kits/k/kit.json": b'{"name":"k","pads":[]}',
+        "/crosspad/kits/k/s.wav": bytes(rnd.randrange(256) for _ in range(90000))}
+TIME = 1750000000
+
+
+def card_answers(message, body):
+    """What a CrossPad with CARD says to a question of the card channel: [(message, payload), ...]."""
+    if message == 1:                                             # List: a folder, its files
+        folder, entries, n = body.decode(), b"", 0
+        for path, data in CARD.items():
+            if folder and not path.startswith(folder + "/"):
+                continue
+            at, name = path.rsplit("/", 1)
+            entries += bytes([0, len(at)]) + at.encode()
+            entries += b"\x01" + struct.pack("<II", len(data), TIME) + bytes([len(name)]) + name.encode()
+            n += 1
+        return [(0x11, entries), (0x13, struct.pack("<BIII", 0, n, 0, 0))]
+    start, length = struct.unpack("<II", body[:8]) if message == 2 else (0, 1 << 30)
+    data = CARD.get(body[8 if message == 2 else 0:].decode())
+    if data is None:
+        return [(0x13, struct.pack("<BIII", 1, 0, 0, 0))]
+    part = data[start:start + length]
+    done = (0x13, struct.pack("<BIII", 0, len(data), TIME, zlib.crc32(part)))
+    if message == 3:
+        return [done]
+    return [(0x12, struct.pack("<I", start + i) + part[i:i + 206]) for i in range(0, len(part), 206)] + [done]
 
 
 def spoil(b, limit=256):
@@ -178,7 +227,7 @@ def crafted(play):
 
 def main():
     out = tempfile.mkdtemp(prefix="twin_fuzz_")
-    frames, replies = record(out)
+    frames, replies, sections = record(out)
     server = socket.create_server(("127.0.0.1", PORT + 2))
     view = start(out, "view", PORT + 1, "--follow", f"tcp:127.0.0.1:{PORT + 2}")
     try:
@@ -193,6 +242,11 @@ def main():
 
         def answer():
             for m in messages(s):
+                if m[3] == 0x0E:
+                    for message, body in card_answers(m[4], unpack(m[7:-1])):
+                        if not honest.is_set() and rnd.random() < 0.2:
+                            body = spoil(body)[:210]
+                        send(HEAD + bytes([0x0E, message]) + m[5:7] + pack(body) + b"\xf7")
                 if m[3] != 0x01:
                     continue
                 verb = m[4:-1].split(b" ")
@@ -227,6 +281,23 @@ def main():
             for i, p in enumerate(pieces):
                 send(frame(9, bytes([len(pieces) - 1 - i]) + pack(p)))
 
+        seq = [0]
+
+        def section(kind, data):
+            """A state frame, numbered on from the last."""
+            t = tick()
+            send(HEAD + bytes([0x0C, kind, seq[0] >> 7 & 0x7F, seq[0] & 0x7F]) + t7(t) + pack(data) + b"\xf7")
+            seq[0] = (seq[0] + 1) % (1 << 14)
+
+        def genuine_sections(what):
+            """Every section as it was recorded is taken, none counted as bad."""
+            live = lambda: command(PORT + 1, "twin")["live"]
+            before = live()
+            for kind, all_ in sections.items():
+                section(kind, all_[-1])
+            wait(lambda: live()["frames"] >= before["frames"] + len(sections), 10, "the state sections after " + what)
+            assert live()["bad"] == before["bad"], (before, live())
+
         def genuine(what):
             """The view takes a good state, whatever came before."""
             before = command(PORT + 1, "twin")["stats"]["feeds"]
@@ -237,7 +308,19 @@ def main():
                 return command(PORT + 1, "twin")["stats"]["feeds"] >= before + 3
             wait(shown, 30, "a genuine state after " + what)
 
+        def genuine_card(what):
+            """The card is taken whole. What the rubbish named is not on it: the card is told to be listed anew."""
+            def here():
+                send(HEAD + bytes([0x0E, 0x14, 0, 0]) + pack(b"\x03\0\0\0\0") + b"\xf7")
+                time.sleep(0.3)
+                c = command(PORT + 1, "twin").get("card", {})
+                return c.get("listed") and c["files"] == len(CARD) and not c["missing"] and all(
+                    open(c["folder"] + p, "rb").read() == data for p, data in CARD.items())
+            wait(here, 40, "the card after " + what)
+
         genuine("the start")
+        genuine_sections("the start")
+        genuine_card("the start")
         picture = lambda: command(PORT + 1, "screenshot")["data"]
         play = [f for f in states if f[5 + 21] == 4 and f[5 + 21 + 1 + 16 + 4 + 2 + 8] == 0]
         assert play, "no run of REPS recorded"
@@ -263,10 +346,25 @@ def main():
                 feed(f[:keep] + spoil(f[keep:]))
             elif what < 0.65:                                    # pieces out of order
                 send(frame(9, bytes([rnd.randrange(128)]) + pack(spoil(rnd.choice(feeds))[:240])))
+            elif what < 0.80:                                    # a state section, its version kept
+                kind = rnd.choice(list(sections))
+                data = rnd.choice(sections[kind])
+                keep = rnd.choice([0, 1, 1, 1])
+                section(kind if rnd.random() < 0.9 else rnd.randrange(128), data[:keep] + spoil(data[keep:]))
+                if rnd.random() < 0.1:
+                    seq[0] = rnd.randrange(1 << 14)
             elif what < 0.95:                                    # any other frame
                 kind = rnd.choice(kinds)
                 m = rnd.choice(frames[kind])
                 send(frame(kind, spoil(m[9:-1], 128)))
+            elif what < 0.97:                                    # the card: a file that is not there, or anything
+                names = [p.encode() for p in CARD] + [b"/SONGS/../../x", b"/SONGS/b/\xff", b"/etc/x", b"/SONGS", b"/crosspad/new.wav"]
+                body = bytes([rnd.randrange(5)]) + struct.pack("<I", rnd.choice([0, 5, 90000, 0xFFFFFFFF])) + rnd.choice(names)
+                send(HEAD + bytes([0x0E, rnd.choice([0x11, 0x12, 0x13, 0x14, 0x14, 0x14]), 0, rnd.randrange(128)]) +
+                     pack(body if rnd.random() < 0.7 else spoil(body)) + b"\xf7")
+            elif what < 0.975:                                   # an input's answer, or an input
+                send(HEAD + bytes([0x0D, rnd.choice([0x11, 0x11, rnd.randrange(128)])]) +
+                     bytes(rnd.randrange(128) for _ in range(rnd.choice([5, 5, 5, 0, 9]))) + b"\xf7")
             elif what < 0.99:                                    # a USB host's message, 8 bits a byte
                 send(frame(4, pack(bytes([rnd.choice([0x90, 0x80, 0xA0, 0xB0, 0xC0, 0xE0, 0xF0])]) +
                                    bytes(rnd.randrange(256) for _ in range(rnd.randrange(12))))))
@@ -278,6 +376,7 @@ def main():
             if n % 500 == 499:
                 honest.set()
                 genuine(f"{n + 1} messages")
+                genuine_sections(f"{n + 1} messages")
         # Without REPS' state the safety net acts on what the CrossPad says of itself; a status
         # frame makes the view ask at once.
         checks = command(PORT + 1, "twin")["stats"]["checks"]
@@ -294,6 +393,13 @@ def main():
             stats = command(PORT + 1, "twin")["stats"]
             assert stats["checks"] > checks + 20 and stats["same"] < stats["checks"], stats
             genuine("all of them")
+            genuine_sections("all of them")
+            genuine_card("all of them")
+            copies = os.listdir(os.path.join(out, "view", "boards"))      # one for every card id it was told
+            assert len(copies) < 12 and all(len(c) == 8 and int(c, 16) >= 0 for c in copies), copies
+            for c in copies:
+                inside = set(os.listdir(os.path.join(out, "view", "boards", c)))
+                assert inside <= {"SONGS", "crosspad", "mirror-of-a-crosspad.txt"}, inside
             print("view:", json.dumps(command(PORT + 1, "twin")["stats"]))
     except (BrokenPipeError, ConnectionResetError):
         pass

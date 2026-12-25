@@ -65,6 +65,10 @@ set(CORE_TEST_SOURCES
     ${PROJECT_SOURCE_DIR}/lib/crosspad-core/src/control/WaveStatus.cpp
     ${PROJECT_SOURCE_DIR}/src/remote/ControlJson.cpp
     ${PROJECT_SOURCE_DIR}/src/DevicePrefs.cpp
+    ${PROJECT_SOURCE_DIR}/src/twin/CardMirror.cpp
+    ${PROJECT_SOURCE_DIR}/lib/crosspad-core/src/live/CardWire.cpp
+    ${PROJECT_SOURCE_DIR}/lib/crosspad-core/src/live/CardServer.cpp
+    ${PROJECT_SOURCE_DIR}/lib/crosspad-core/src/util/Crc32.cpp
 
     # Runtime apps: the parts without a screen
     ${PROJECT_SOURCE_DIR}/src/runtime/AppPackage.cpp
@@ -112,6 +116,7 @@ set(TEST_SOURCES
     test_screenshot_file.cpp
     test_waveform_loader.cpp
     test_runtime_apps.cpp
+    test_card_mirror.cpp
 )
 
 # Child processes (POSIX): the helper and its test
@@ -258,6 +263,18 @@ if(Python3_FOUND)
     add_test(NAME twin_fuzz COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_twin_fuzz.py
         $<TARGET_FILE:CrossPad> 1500)
     set_tests_properties(twin_fuzz PROPERTIES LABELS "gui" TIMEOUT 180)
+    # ... and one told wrong places by its CrossPad, in every app.
+    add_test(NAME twin_places COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_place_fuzz.py
+        $<TARGET_FILE:CrossPad> 20)
+    set_tests_properties(twin_places PROPERTIES LABELS "gui" TIMEOUT 180)
+    # ... and one that writes to its card (scripts/card_check.py). Not beside twin_fuzz's ports.
+    add_test(NAME twin_card COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/scripts/card_check.py
+        --binary $<TARGET_FILE:CrossPad>)
+    set_tests_properties(twin_card PROPERTIES LABELS "gui" TIMEOUT 180)
+    # ... and one operated from the computer alone (scripts/control_check.py).
+    add_test(NAME twin_control COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/scripts/control_check.py
+        --binary $<TARGET_FILE:CrossPad>)
+    set_tests_properties(twin_control PROPERTIES LABELS "gui" TIMEOUT 180)
 endif()
 
 add_test(NAME gui_audio_citest COMMAND gui_tests "[citest]")

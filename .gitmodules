@@ -58,3 +58,12 @@
 [submodule "src/apps/crosspad-reps"]
 	path = src/apps/crosspad-reps
 	url = https://github.com/CrossPad/crosspad-reps.git
+[submodule "src/apps/crosspad-acid"]
+	path = src/apps/crosspad-acid
+	url = https://github.com/CrossPad/crosspad-acid.git
+[submodule "src/apps/crosspad-grain"]
+	path = src/apps/crosspad-grain
+	url = https://github.com/CrossPad/crosspad-grain.git
+[submodule "src/apps/crosspad-drift"]
+	path = src/apps/crosspad-drift
+	url = https://github.com/CrossPad/crosspad-drift.git

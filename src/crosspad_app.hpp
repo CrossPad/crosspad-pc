@@ -8,6 +8,9 @@
  * styles, app registry, and loads the launcher screen.
  */
 
+#include "crosspad/live/LiveState.hpp"
+#include <string>
+
 #include "lvgl/lvgl.h"
 
 class PcUart;
@@ -69,6 +72,14 @@ void crosspad_app_set_fullscreen_4x3(bool on);
 /// restarting the simulator. On the LVGL thread.
 void crosspad_app_toggle_fullscreen();
 
+/// The drawn knob, turned and pushed as a CrossPad's was (a view of one).
+void crosspad_app_show_knob(int steps, bool down);
+/// ... and its USB cable.
+void crosspad_app_show_usb(bool in, const std::string& name);
+
+/// The folder that is the SD card from now on, "" for none; the kits are read anew. Not saved. LVGL thread.
+void crosspad_app_mount_card(const std::string& folder);
+
 /** The container apps are started in (the launcher's app area). */
 lv_obj_t* crosspad_app_container();
 
@@ -87,6 +98,10 @@ void crosspad_app_shutdown();
 
 /// Return to the launcher main screen (destroys running app, reloads launcher)
 void crosspad_app_go_home();
+/// Whether the kit's screens have a top bar (a game's have the whole panel) and
+/// which apps they offer: a view takes both from the CrossPad it shows. Builds
+/// the home screen again when either differs.
+void crosspad_app_set_layout(bool topBar, const crosspad::live::Apps& apps);
 
 /// Rebuild the launcher from the app registry, so an app registered after
 /// the boot gets its tile. LVGL thread only. It destroys the running app:

@@ -77,7 +77,7 @@ jobs:
       - name: Configure
         run: cmake --preset ${{ matrix.preset }} -DCMAKE_POLICY_DEFAULT_CMP0141=NEW -DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded
       - name: Build
-        run: cmake --build --preset ${{ matrix.preset }}
+        run: cmake --build --preset ${{ matrix.preset }} -- -k 0   # every error, not the first
       - name: Test
         run: ctest --preset ${{ matrix.preset }}
 

@@ -79,6 +79,24 @@
       "ref": "main",
       "repo": "https://github.com/CrossPad/crosspad-reps.git",
       "installed_at": "2026-12-22T00:00:00+00:00"
+    },
+    "acid": {
+      "version": "b21daac3",
+      "ref": "main",
+      "repo": "https://github.com/CrossPad/crosspad-acid.git",
+      "installed_at": "2026-12-23T21:00:00+00:00"
+    },
+    "grain": {
+      "version": "507c3d95",
+      "ref": "main",
+      "repo": "https://github.com/CrossPad/crosspad-grain.git",
+      "installed_at": "2026-12-23T21:00:00+00:00"
+    },
+    "drift": {
+      "version": "32a6918f",
+      "ref": "main",
+      "repo": "https://github.com/CrossPad/crosspad-drift.git",
+      "installed_at": "2026-12-23T21:00:00+00:00"
     }
   }
 }

@@ -7,13 +7,16 @@
 
 #include "pc_stubs/pc_platform.h"
 
+#include <algorithm>
 #include <crosspad/event/EventData.hpp>
 #include <crosspad/event/IEventBus.hpp>
 #include <crosspad/instrument/PitchedInstrument.hpp>
 #include <crosspad/kit/IKitManager.hpp>
+#include <crosspad/kit/KitFolders.hpp>
 #include <crosspad/kit/KitInfo.hpp>
 #include <crosspad/kit/KitPathUtils.hpp>
 #include <crosspad/kit/PortableKitLoader.hpp>
+#include <crosspad/live/StateFeed.hpp>
 #include <crosspad/pad/IPadMix.hpp>
 #include <crosspad/pad/PadManager.hpp>
 #include <crosspad/platform/PlatformServices.hpp>
@@ -37,6 +40,9 @@
 
 #include <cstdio>
 #include <filesystem>
+#include <fstream>
+#include <memory>
+#include <sstream>
 #include <string>
 
 namespace crosspad_pc {
@@ -415,7 +421,8 @@ void rescanKits() {
             s_kitLoader.setCurrentKitId(-1);
             return;
         }
-        s_kitLoader.listKits(crosspad_sampler::DEFAULT_KIT_PATH);
+        using crosspad::KitFolders;            // as the board does
+        s_kitLoader.scanKitFolders({std::begin(KitFolders::kAll), std::end(KitFolders::kAll)});
         std::printf("[KitLoader] Discovered %d kits under %s\n",
                     s_kitLoader.getKitCount(), s_sdRoot.c_str());
     });
@@ -507,6 +514,114 @@ void sampler_port_unload_kit() {
     if (!instrument_host_owns_engine() && pitched_port_active()) pitched_port_unload();
     s_kitLoader.clearCurrentKit();
     crosspad_sampler::getPadColorManager().loadColorsFromKit(crosspad::KitInfo{});
+}
+
+bool sampler_port_kit_on_card(const std::string& path) {
+    static std::string asked;            // a stat a change, not one a frame; one that is not here may come
+    static bool there = false;
+    if (path != asked || !there) {
+        std::error_code ec;
+        asked = path;
+        there = !s_sdRoot.empty() && std::filesystem::exists(std::filesystem::u8path(s_sdRoot + path), ec);
+    }
+    return there;
+}
+
+bool sampler_port_follow_kit(const std::string& path, const std::string& name) {
+    if (!s_engineUp || crosspad_sampler::kit_load_task_is_loading()) return false;
+    if (path.empty()) {
+        if (s_kitLoader.getCurrentKit()) sampler_port_unload_kit();
+        return true;
+    }
+    const int id = s_sdRoot.empty() ? -1 : s_kitLoader.addKit(path);
+    if (id >= 0) { sampler_port_load_kit(id); return true; }
+    /* Not on this card: its name, and pads with nothing on them. */
+    sampler_port_unload_kit();
+    crosspad::getPadManager().withPadsHeld([&] {
+        crosspad::KitInfo kit;
+        kit.path = path;
+        kit.name = name;
+        kit.parsed = true;
+        auto& kits = s_kitLoader.kits();
+        const auto at = std::find_if(kits.begin(), kits.end(), [&](const auto& k) { return k.path == path; });
+        const int is = (int)(at - kits.begin());
+        if (at == kits.end()) kits.push_back(kit); else *at = kit;
+        s_kitLoader.setCurrentKitId(is);
+    });
+    return true;
+}
+
+namespace {
+/// A kit as its file would be, to compare.
+std::string kit_text(const crosspad::KitInfo& kit) {
+    static crosspad::PortableKitLoader writer("");
+    const std::string file = pc_platform_resolve_profile_dir() + "/compare_kit.json";
+    if (!writer.writeKitCopy(kit, file)) return {};
+    std::ifstream f(std::filesystem::u8path(file), std::ios::binary);
+    std::stringstream s;
+    s << f.rdbuf();
+    return s.str();
+}
+
+std::string kit_folder(const std::string& path) { return path.substr(0, path.find_last_of('/')); }
+} // namespace
+
+bool sampler_port_kit_came(const std::string& path) {
+    const int id = s_kitLoader.addKit(path);
+    if (id < 0) return !std::filesystem::exists(std::filesystem::u8path(s_sdRoot + path));
+    if (id == s_kitLoader.getCurrentKitId()) return true;      // sampler_port_refresh_kit()
+    crosspad::KitInfo& kit = *s_kitLoader.getKit(id);
+    crosspad::KitInfo card;
+    if (kit.parsed || !s_kitLoader.readKitCopy(path, card)) return true;
+    kit.name = card.name; kit.author = card.author; kit.description = card.description; kit.bpm = card.bpm;
+    return true;
+}
+
+void sampler_port_kit_gone(const std::string& path) {
+    const int id = s_kitLoader.findKitIdByPath(path);
+    if (id >= 0 && id != s_kitLoader.getCurrentKitId()) s_kitLoader.removeKit(id);   // read-only: the list alone
+}
+
+bool sampler_port_refresh_kit(bool waves) {
+    if (crosspad_sampler::kit_load_task_is_loading()) return false;
+    crosspad::KitInfo* kit = s_kitLoader.getCurrentKit();
+    auto card = std::make_unique<crosspad::KitInfo>();
+    if (!kit || !s_kitLoader.readKitCopy(kit->path, *card)) return true;
+    if (waves) crosspad_sampler::waveform_cache_clear();
+    if (kit_text(*kit) != kit_text(*card)) crosspad_sampler::kit_load_task_discard_edits();
+    else if (waves) crosspad_sampler::kit_load_task_start(false);
+    else for (auto& pad : kit->pads) pad.dirtyModified = false;
+    return true;
+}
+
+bool sampler_port_take_draft() {
+    if (crosspad_sampler::kit_load_task_is_loading()) return false;
+    crosspad::KitInfo* kit = s_kitLoader.getCurrentKit();
+    auto card = std::make_unique<crosspad::KitInfo>(), draft = std::make_unique<crosspad::KitInfo>();
+    if (!kit || !s_kitLoader.readKitCopy(kit->path, *card) || !s_kitLoader.readKitCopy(crosspad::live::kDraft, *draft)) return true;
+    draft->path = kit->path;
+    bool any = false;
+    for (int i = 0; i < KIT_PADS; ++i) {
+        crosspad::KitInfo a, b;
+        a.pads[i] = card->pads[i];
+        b.pads[i] = draft->pads[i];
+        any |= draft->pads[i].dirtyModified = kit_text(a) != kit_text(b);
+    }
+    if (!any) draft->pads[0].dirtyModified = true;             // the kit itself was changed
+    crosspad::getPadManager().withPadsHeld([&] { *kit = std::move(*draft); });
+    crosspad_sampler::kit_load_task_start(false);
+    return true;
+}
+
+std::vector<std::string> sampler_port_samples_elsewhere() {
+    std::vector<std::string> out;
+    const crosspad::KitInfo* kit = s_kitLoader.getCurrentKit();
+    if (!kit || crosspad_sampler::kit_load_task_is_loading()) return out;
+    const std::string folder = kit_folder(kit->path) + "/";
+    for (const auto& pad : kit->pads)
+        for (const auto& s : pad.samples)
+            if (!s.sample.empty() && s.sample[0] == '/' && s.sample.compare(0, folder.size(), folder) != 0) out.push_back(s.sample);
+    return out;
 }
 
 void sampler_port_set_sdcard(const std::string& root) {

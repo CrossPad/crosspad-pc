@@ -24,6 +24,7 @@
 #include "crosspad/platform/PlatformCapabilities.hpp"
 #include "crosspad/synth/IAudioInput.hpp"
 
+#include <cstdlib>
 #include <algorithm>
 #include <atomic>
 #include <cstdio>
@@ -141,8 +142,11 @@ static bool openUsb(const std::string& port)
 }
 
 /// A CrossPad by its VID and PID, when nothing is open and Settings allows it.
+/// Not in a test instance: the CrossPad on this computer is somebody's.
 static bool findUsb()
 {
+    static const bool s_leaveBoards = std::getenv("CROSSPAD_NO_MIDI") != nullptr;
+    if (s_leaveBoards) return false;
     if (pc_platform_get_uart().isOpen() || !pc_platform_get_usb_autoconnect()) return false;
     for (const auto& port : PcUart::findPortsByVidPid(PcUart::CROSSPAD_VID, PcUart::CROSSPAD_PID)) {
         if (!openUsb(port)) continue;

@@ -427,7 +427,7 @@ if(EMSCRIPTEN)
     list(APPEND MAIN_SOURCES src/wasm/wasm_bridge.cpp src/wasm/web_io.cpp src/wasm/web_uart.cpp src/wasm/fibers.cpp)
 else()
     # The simulator's own firmware slots and kit packages (a twin's are the board's, TWIN_FW).
-    list(APPEND MAIN_SOURCES src/twin/Follow.cpp src/twin/BoardLink.cpp src/twin/MidiPort.cpp src/twin/TcpPort.cpp
+    list(APPEND MAIN_SOURCES src/twin/Follow.cpp src/twin/Control.cpp src/twin/LiveView.cpp src/twin/LiveCard.cpp src/twin/CardMirror.cpp src/twin/BoardLink.cpp src/twin/MidiPort.cpp src/twin/TcpPort.cpp
          src/twin/SimBoard.cpp
          src/uart/PcUart.cpp src/remote/RemoteControl.cpp src/remote/VerbsUi.cpp
          src/remote/VerbsEngine.cpp src/remote/ControlJson.cpp src/remote/RemoteCursor.cpp
@@ -867,6 +867,17 @@ crosspad_generate_app_registry(
     DIRS    ${CP_APP_DIRS} ${CP_BUILTIN_APP_DIRS}
     EXCLUDE ${_registry_excludes})
 list(APPEND MAIN_SOURCES "${APP_REGISTRY_FILE}")
+# The apps of other kits ("include"): in the program, not on its home screens.
+set(_guest_apps "")
+foreach(_name ${_kit_included})
+    file(GLOB_RECURSE _guest_sources "${CMAKE_SOURCE_DIR}/src/apps/${_name}/src/*.cpp")
+    foreach(_src ${_guest_sources})
+        _crosspad_registry_scan_file(_guest_apps "${_src}")
+    endforeach()
+endforeach()
+list(REMOVE_DUPLICATES _guest_apps)
+list(JOIN _guest_apps "," _guest_apps)
+set_source_files_properties(src/crosspad_app.cpp PROPERTIES COMPILE_DEFINITIONS "CROSSPAD_FW_GUEST_APPS=\"${_guest_apps}\"")
 
 # Custom target to run the executable
 add_custom_target(run COMMAND $<TARGET_FILE:CrossPad> DEPENDS CrossPad)

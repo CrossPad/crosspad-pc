@@ -94,7 +94,8 @@ dragged the last frame follows it stretched, and the screens are built again
 for the new size: continuously where that takes 50 ms or less, else as soon as
 the size rests for 100 ms (`src/hires/PcHires.cpp`). Screens size in pixels, so
 a new area always needs a build; the app in front is started again (its page
-and scroll are not kept).
+and scroll are not kept). Apps drawn dot by dot for 320x240 (`fixed_size_app()`:
+ACID, Drift, GRAIN, DOOM) get a display of that size, magnified to the window.
 
 F11 (or Settings -> Window) switches between fullscreen and a window in
 `--lcd`/`--fullscreen` runs: at once with `--hires` (`sdl_hal_hires_fullscreen()`,
@@ -117,31 +118,76 @@ pool (what PSRAM is to the board's UI), FPS the frames drawn.
 
 ### A view of a connected CrossPad (`--follow`)
 
-`bin/CrossPad --follow [port]` shows live what the CrossPad on USB shows: a
-window in the panel's 4:3 (`--fullscreen`: the monitor), sharp at any size;
-F11 switches, Escape closes. Settings -> Window -> *Show the connected
-CrossPad* opens it, and so does the CrossPad itself (REPS: SHOW ON PC) when a
-simulator is running. `port` is a part of the MIDI port's name, or
+`bin/CrossPad --follow [port]` shows live what the CrossPad on USB shows. Two
+looks: the device with its pads' LEDs and a strip on top (the default), or the
+screen only, in the panel's 4:3 and sharp at any size. Tab switches and is
+remembered, `--look=device|screen` decides for one start, `--fullscreen` (F11 in
+the screen look) is the monitor, Escape closes. The simulator's LIVE button (up
+beside the pads while a CrossPad is on the MIDI input) and Settings -> Window ->
+*Show the connected CrossPad* open it, the strip's *Simulator* button goes back,
+and the CrossPad itself opens it (REPS: SHOW ON PC) when a simulator is running.
+`--auto`, what the Linux application entry starts, is the view when a CrossPad
+is connected and the simulator when none is. `port` is a part of the MIDI port's name, or
 `tcp:<host>:<port>`. The view is a process of its own (`src/twin/Follow.cpp`):
-read-only, silent, no serial port, no BLE, its settings (the board's) in
+silent, no serial port, no BLE, its settings (the board's) in
 `<profile>/follow`, a control port only when `CROSSPAD_REMOTE_PORT` names one.
 
+- The strip says LIVE, CATCHING UP, DIFFERENT VERSION or NOT CONNECTED. Gone,
+  the CrossPad's last picture stays, dimmed, and nothing changes it: the
+  CrossPad alone decides (`src/twin/LiveView.cpp`).
+- The view operates the CrossPad (SysEx `1F 0D`, crosspad-core
+  `live/InputWire.hpp`, firmware with `caps=input`): mouse on the screen, the
+  drawn pads, knob and power button, wheel, the pad keys, and the control port's
+  `click`, `drag`, `pad_*`, `encoder_*`, `power_*`. `Control.cpp` sends them and
+  draws nothing: what the CrossPad did comes back in its mirror. The CrossPad
+  refuses what waits for a hand (its USB question, a text field) and says so in
+  the view; its Settings -> USB -> *Control from computer* turns it off. In a
+  view the CrossPad's copy of the card and its engines stay read-only: a change
+  is made there, by its own apps.
+- What no input decides comes as state sections (SysEx `1F 0C`, crosspad-core
+  `crosspad/live/`, sent by crosspad-gui `twin/state_feed.h`): transport, song,
+  kit, freeze and bounce, LEDs, meters. In a view the engines are fronts of that
+  model (`LiveSongEngine`, `LiveSequencer`, `LiveSampleTools`), so the apps run
+  unchanged; what would change something is refused. A firmware without
+  `caps=state` in `TWIN_HELLO` is followed by its inputs alone, and the strip
+  says so.
+- The CrossPad's card comes over by itself (SysEx `1F 0E`, crosspad-core
+  `live/CardWire.hpp`, firmware with `caps=files`) into
+  `<profile>/boards/<card id>/`, a copy the program keeps: what is changed there
+  by hand is lost, and `setCardReadOnly()` keeps the engines from writing.
+  `CardMirror.cpp` fetches it: what is open first, then what was just written,
+  kits' and songs' `.json`, small files, samples while nothing plays. A sample
+  on the simulator's own card (`sdcard_path`) is recognised by size and CRC and
+  copied from there. `LiveCard.cpp` has the kits, the song, the patterns and the
+  open kit's unsaved edits read again when a file changed. The strip counts what
+  is still to come. A folder without the marker file is left alone.
 - Nothing of the screen is sent. The board mirrors what its LVGL read
   (crosspad-gui `twin/twin_mirror.h`, firmware v1.1.1 and later) and
   `src/twin/Lockstep.cpp` replays it at the board's ticks; the browser twin
   runs on the same file. `BoardLink.cpp` is the conversation (keepalive,
   `TWIN_STATE` as the safety net), `Port.hpp` what carries it (MIDI, or a
   socket). Protocol: platform-idf `docs/subsystems/twin-protocol.md`.
-- An app that is more than its inputs sends its state too (crosspad-gui
-  `twin/app_feed.h`): REPS from 0.2.0. An older REPS is not shown; it says so.
+- A view opened late gets to the CrossPad's page by the app's **place**
+  (crosspad-gui `twin/place.h`: a tab, a tool, a selection; section 8). An app
+  with pages has one; a new page or mode goes into it.
+- An app that is more than its inputs sends its state too, its **feed**
+  (crosspad-gui `twin/app_feed.h`): REPS from 0.2.0 (an older one is not shown;
+  it says so), Mixer, Pad mixer, ACID, GRAIN, Drift, FX Pad. In a view such an
+  app plays, saves and switches nothing (`app_feed::following()`).
+- The view offers what the CrossPad offers (section `Apps`,
+  `crosspad_app_set_layout()`), so an app of another kit shows only when it runs
+  there. REPS and the synths are in the `full` kit for that (`include`) and not
+  in the simulator's own launcher (`offeredAtHome()`).
+- Firmware, *Load App from SD* and the MODE map's *More* belong to the CrossPad:
+  its slots, store and installs are not told, so the view says that and
+  `Control.cpp` (`unseen()`) sends no touch or turn into them.
 - What comes from the port is another program's: every length, index and
   number is checked where it is read, REPS' state field by field
   (`RepsFeed.hpp`), and a state with one wrong is not shown. `ctest -R
   twin_fuzz` sends a view rubbish; run it on an `-DASAN=ON` build after a
   change there. A CrossPad's request opens one view at a time, one request in
   5 s counts, and only the CrossPad on the simulator's MIDI input is heard.
-- What inputs do not carry is not followed: the files on the board's card
-  (kits, songs, the tempo of a loaded scene), audio meters. Settings has the
+- Settings has the
   CrossPad's rows (`twin::realBoard()`); what is on the pages only the board
   has is not shown.
 - On Windows a MIDI port serves one program: a simulator that holds the
@@ -151,7 +197,19 @@ read-only, silent, no serial port, no BLE, its settings (the board's) in
 - Without a board: `CROSSPAD_TWIN_LISTEN=19912 bin/CrossPad --lcd` plays the
   CrossPad with the firmware's own mirror, `bin/CrossPad --follow
   tcp:127.0.0.1:19912` is its view. `python3 scripts/twin_check.py` does both
-  headless and compares them picture by picture.
+  headless and compares them picture by picture; `python3 scripts/live_check.py`
+  (half a minute) plays, freezes and changes the kit on one and looks for it on
+  the other, `python3 scripts/card_check.py` (12 s) edits, saves and records on
+  one and times it on the other, `python3 scripts/control_check.py` (20 s) makes,
+  saves and plays a pattern from the view alone. `CROSSPAD_TWIN_FILES=off` and
+  `CROSSPAD_TWIN_INPUT=off` play a firmware without that channel; the control
+  port's `twin_ask` (`"up":1`) raises a question only a hand may answer.
+- `python3 scripts/view_walk.py [--apps ...]` touches everything on every app's
+  first screen and compares the two, seen from the start and joined late: run it
+  after a change to an app, its place or its feed. The synths and REPS are walked
+  on their kits' binaries (`build-<kit>`). `ctest -R twin_places` sends wrong
+  places to every app (`tests/test_place_fuzz.py <binary> 250` for more, on an
+  `-DASAN=ON` build).
 
 ### Runtime apps
 
@@ -172,7 +230,7 @@ The `CrossPad` target gets: `PLATFORM_PC=1`, `USE_LVGL=1`, `CP_LCD_HOR_RES=320`,
 
 ### Core / GUI version gate
 
-`src/crosspad_deps.hpp` declares the crosspad-core / crosspad-gui versions this simulator was written against (today core 2.64.0, gui 2.25.0; major mismatch is `#error`, minor/patch drift a `#warning`). Bump it together with the `lib/` submodules, after building and running against them. Keep the pins in step with what platform-idf's `main` uses.
+`src/crosspad_deps.hpp` declares the crosspad-core / crosspad-gui versions this simulator was written against (today core 2.65.0, gui 2.26.0; major mismatch is `#error`, minor/patch drift a `#warning`). Bump it together with the `lib/` submodules, after building and running against them. Keep the pins in step with what platform-idf's `main` uses.
 
 ## Architecture
 
@@ -467,7 +525,7 @@ Used by the [crosspad-mcp](https://github.com/CrossPad/crosspad-mcp) simulator t
 | `CROSSPAD_INSTANCE=<id>` | suffix for the PipeWire/Pulse nodes (`crosspad_vin1_<id>`, `crosspad_out_<id>`); defaults to the port when that is not 19840. The pactl fallback's stale-sink cleanup removes only this instance's nodes |
 | `CROSSPAD_AUDIO=on\|isolated\|off` | `on` (default without an id): plain names, and the default-sink takeover when `pw_takeover_default` is on (off in a fresh profile). `isolated` (default with an id): real audio, suffixed names, no takeover. `off`: no audio device, no virtual sinks. Anything but `on` with no id uses id `test`. Only the primary `on` instance ever takes the default sink |
 | `CROSSPAD_PROFILE_DIR` | replaces `~/.crosspad` (preferences, device_preferences, mixer_state, cache; the SD card path comes from its `device_preferences.json`). The updater's version cache still lives under `$HOME` |
-| `CROSSPAD_NO_MIDI=1` | no MIDI ports touched |
+| `CROSSPAD_NO_MIDI=1` | no MIDI ports touched, and no CrossPad's serial port looked for |
 | `CROSSPAD_FAKE_BATTERY=ac\|57\|57+` | replaces the host's power reading (`src/pc_stubs/PcPower.cpp`: `SDL_GetPowerInfo` every 5 s, shown through `IGuiPlatform::getPowerSource()`): `ac` = no battery ("AC" in it), `57` = on battery at 57 %, `57+` = on mains |
 | `SDL_VIDEODRIVER=dummy SDL_RENDER_DRIVER=software` | headless; the control port's screenshot still works |
 

@@ -37,6 +37,8 @@ void startWatch(void (*changed)());
 
 /// The name of the open port, "" when none is.
 std::string openPort(bool isOut);
+/// The open input is a CrossPad's.
+bool hearsCrossPad();
 /// The names of the ports there are. Blocks (100-500 ms on Windows).
 std::vector<std::string> list(bool isOut);
 /// Open the port of this name ("" = none) in place of the open one and save

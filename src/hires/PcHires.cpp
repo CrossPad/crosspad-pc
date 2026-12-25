@@ -2,13 +2,16 @@
 
 #include "PcHiresFonts.hpp"
 #include "crosspad_app.hpp"
+#include "crosspad-gui/components/app_orchestrator.h"
 #include "crosspad-gui/design/cp_scale.h"
+#include "crosspad/control/AppName.hpp"
 #include "hal/hal.h"
 #include "twin/Follow.hpp"
 #include "lvgl/src/drivers/sdl/lv_sdl_private.h"
 
 #include <algorithm>
 #include <cstdio>
+#include <iterator>
 
 namespace {
 
@@ -38,6 +41,19 @@ float scale_for(int32_t hor, int32_t ver)
     // Quarter steps: a window dragged a pixel wider changes nothing.
     const float k = std::max(1.0f, std::min(w, h));
     return (float)(int)(k * 4.0f) / 4.0f;
+}
+
+/* Drawn for the panel's 320x240 dot by dot, so not at any other scale: while
+ * one of these is in front the display is that size and the window magnifies
+ * it. */
+bool fixed_size_app()
+{
+    static constexpr const char* kApps[] = {"Acid", "Drift", "Grain", "Doom"};
+    auto* app = crosspad_gui::AppOrchestrator::getInstance().getRunningApp();
+    if (!app || !app->isStarted()) return false;
+    const char* name = app->getName();
+    return std::any_of(std::begin(kApps), std::end(kApps),
+                       [name](const char* a) { return crosspad::control::appNameMatches(name, a); });
 }
 
 /* What the scale sets; a new size at the same scale needs none of it. */
@@ -105,6 +121,14 @@ void follow(lv_timer_t*)
     // A view of a CrossPad is its panel, whatever the window.
     const bool panel = twin_view::active();
     if (panel) { w = std::min(w, h * 4 / 3); h = std::min(h, w * 3 / 4); }
+    const bool fixed = fixed_size_app();
+    if (fixed && w > 0 && h > 0) {
+        // Whole or large steps stay sharp; in between a dot would be one wide here and two there.
+        const float zoom = std::min((float)w / 320.0f, (float)h / 240.0f);
+        SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, zoom < 3.0f && zoom != (float)(int)zoom ? "linear" : "nearest");
+        w = 320;
+        h = 240;
+    }
     if (w <= 0 || h <= 0 || (w == lv_display_get_horizontal_resolution(s_disp) &&
                              h == lv_display_get_vertical_resolution(s_disp)))
         return;
@@ -125,7 +149,7 @@ void follow(lv_timer_t*)
     /* One display pixel to one of the screen's. The renderer's logical size
      * centres a 4:3 display fullscreen or in a wider window, and brings the
      * mouse, which comes in points, into the display's pixels. */
-    const bool mapped = full || panel || scaled;
+    const bool mapped = full || panel || scaled || fixed;
     SDL_RenderSetLogicalSize(ren, mapped ? w : 0, mapped ? h : 0);
     dsc->ignore_size_chg = 0;
     crosspad_app_rebuild_ui();

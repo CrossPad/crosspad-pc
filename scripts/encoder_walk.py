@@ -67,15 +67,16 @@ Finding = collections.namedtuple("Finding", "app screen kind what")
 
 # ── a simulator ────────────────────────────────────────────────────────────
 
+def tone(path, hz, seconds=0.5, rate=48000):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with wave.open(str(path), "wb") as w:
+        w.setparams((1, 2, rate, 0, "NONE", ""))
+        w.writeframes(b"".join(struct.pack("<h", int(12000 * math.sin(2 * math.pi * hz * i / rate)))
+                               for i in range(int(rate * seconds))))
+
+
 def make_card(card):
     """A card with a drum kit, an instrument, a take and nothing of anybody's."""
-    def tone(path, hz, seconds=0.5, rate=48000):
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with wave.open(str(path), "wb") as w:
-            w.setparams((1, 2, rate, 0, "NONE", ""))
-            w.writeframes(b"".join(struct.pack("<h", int(12000 * math.sin(2 * math.pi * hz * i / rate)))
-                                   for i in range(int(rate * seconds))))
-
     def pads(sample):
         return [{"note": i, "color": 2162448, "color_pressed": 2162448, "choke_group": 0, "volume": 20, "pan": 0,
                  "playbackMode": 1, "cycle": False, "samples": sample(i)} for i in range(16)]
