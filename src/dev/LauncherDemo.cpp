@@ -122,8 +122,8 @@ void openOptions(const LauncherFw& fw, void*) {
     std::vector<LauncherRow> rows;
     const std::string update = std::string("Update to ") + fw.newVersion, start = std::string("Start ") + fw.version;
     const std::string pad = fw.pad ? std::to_string(fw.pad) : "none";
-    rows.push_back({start.c_str(), nullptr, false, startFromOptions});
     if (fw.newVersion[0]) rows.push_back({update.c_str(), nullptr, false, [](void*) { say("update " + d.toDo); }});
+    rows.push_back({start.c_str(), nullptr, false, startFromOptions});
     rows.push_back({"Pad", pad.c_str(), true, [](void*) { say("pad of " + d.toDo); }});
     rows.push_back({"Details and older versions", nullptr, true, [](void*) { say("details " + d.toDo); }});
     if (!fw.ready) rows.push_back({"Remove from card", nullptr, false, [](void*) { say("remove " + d.toDo); }});
