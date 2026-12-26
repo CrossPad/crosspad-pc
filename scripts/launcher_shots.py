@@ -230,7 +230,7 @@ def check(args):
         if not ok:
             bad.append(what)
 
-    for part in (check_list, check_list_encoder, check_list_finger, check_wifi_encoder, check_updates_encoder, check_net_finger,
+    for part in (check_list, check_list_encoder, check_list_finger, check_wifi_encoder, check_updates_encoder, check_net_finger, check_rows_finger,
                  check_download_encoder, check_download_finger, check_download_rest):
         jobs.add(part, args, expect)
 
@@ -503,6 +503,43 @@ def check_net_finger(args, expect):
         h.tap(30, 18)
         h.tap(30, 18)
         expect("23 apps" in h.texts(), "finger alone: back in the list")
+
+
+def check_rows_finger(args, expect):
+    """Every row of Wi-Fi, of the connected network and of Updates the other check does not press."""
+    with Home(args, "23,list,from-firmware,up-to-date") as h:
+        h.sim.wait(0.5)
+        row = lambda n, down=0: h.tap(100, 36 + down + 46 * n + 20)
+        said = lambda want, what: expect(h.said()[-1:] == [want], f"finger alone: {what} {h.said()[-1:]}")
+        h.menu()
+        row(2)
+        row(1, 18)
+        expect("Disconnect" in h.texts(), "finger alone: the connected network's page")
+        row(0)
+        said("disconnect Studio-Net", "disconnects")
+        row(1, 18)
+        h.sim.wait(1.8)
+        row(1, 18)
+        row(1)
+        said("forget Studio-Net", "joins it again, and forgets it")
+        for _ in range(4):
+            h.sim.cmd("drag", x1=160, y1=200, x2=160, y2=60, ms=600, rest_ms=150)
+            h.sim.wait(1.0)
+        h.tap(100, 200)
+        said("scan", "scrolls to Scan again")
+        for _ in range(4):
+            h.sim.cmd("drag", x1=160, y1=60, x2=160, y2=200, ms=600, rest_ms=150)
+            h.sim.wait(1.0)
+        row(0)
+        said("wifi off", "the switch")
+        row(0)
+        expect("wifi on" in h.said()[-2:], f"finger alone: and back {h.said()[-2:]}")
+        h.tap(30, 18)
+        row(1)
+        row(2)
+        said("automatic 0", "Check automatically")
+        row(3)
+        said("beta 1", "Beta versions")
 
 
 def until(h, text, seconds=12):
