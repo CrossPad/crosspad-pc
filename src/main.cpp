@@ -24,6 +24,9 @@
 #include "twin/Follow.hpp"
 #include "twin/SimBoard.hpp"
 #include "runtime/AppPackage.hpp"
+#ifdef CROSSPAD_LAUNCHER_DEMO
+#include "dev/LauncherDemo.hpp"
+#endif
 #endif
 #include "remote/RemoteControl.hpp"
 #include "crosspad-gui/components/touch_gesture.h"
@@ -221,6 +224,11 @@ int main(int argc, char** argv)
     }
 
 #ifndef __EMSCRIPTEN__
+#ifdef CROSSPAD_LAUNCHER_DEMO
+    // --launcher-home: the launcher firmware's home screen with made-up data.
+    if (!launcher_demo::parseArgs(argc, argv)) return 2;
+#endif
+
     // --follow [port]: a view of a connected CrossPad.
     twin_view::parseArgs(argc, argv);
 

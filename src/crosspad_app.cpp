@@ -9,6 +9,9 @@
 #endif
 
 #include "DevicePrefs.hpp"
+#ifdef CROSSPAD_LAUNCHER_DEMO
+#include "dev/LauncherDemo.hpp"
+#endif
 #include "hal/hal.h"
 #include "pc_stubs/GuiThread.hpp"
 #include "pc_stubs/PcApp.hpp"
@@ -392,6 +395,14 @@ static void boot_devices_task(void*)
     s_devicesUp.store(true);
 }
 
+static void load_home()
+{
+#ifdef CROSSPAD_LAUNCHER_DEMO
+    if (launcher_demo::active()) return launcher_demo::open();
+#endif
+    LoadMainScreen(s_lcdContainer);
+}
+
 /// The rest of the boot, on the LVGL thread once the devices are up.
 static void boot_finish()
 {
@@ -414,7 +425,7 @@ static void boot_finish()
     // which app is in front.
     crosspad_pc::song_sounds_start();
 #endif
-    LoadMainScreen(s_lcdContainer);
+    load_home();
 
     /* Wire keyboard shortcuts: Escape→go home, Space/Ctrl→power button
      * (tap = contextual back, hold 0.5 s = quick settings), U→volume overlay.
@@ -631,6 +642,9 @@ bool crosspad_app_tick()
 
 void crosspad_app_go_home()
 {
+#ifdef CROSSPAD_LAUNCHER_DEMO
+    if (launcher_demo::active()) { crosspad_gui::powerBack(); return; }   // it is the home
+#endif
     LoadMainScreen(s_lcdContainer);
 }
 
@@ -653,7 +667,7 @@ void crosspad_app_rebuild_ui()
 {
     if (!s_booted) return;
     initStyles();
-    LoadMainScreen(s_lcdContainer);
+    load_home();
     if (!s_rebuildApp.empty()) crosspad_app_start(s_rebuildApp.c_str());
 }
 
