@@ -156,6 +156,7 @@ void makeNets(bool connected) {
         put(d.nets[i].ssid, kNets[i].ssid);
         d.nets[i].state = kNets[i].state;
         d.nets[i].open = kNets[i].open;
+        d.nets[i].kept = kNets[i].state == LauncherNetState::Saved;
     }
     if (connected) d.nets[0].state = LauncherNetState::Connected;
 }
@@ -208,6 +209,7 @@ void joinNet(const char* ssid, const char* password, void*) {
         LauncherNet* to = d.joining.empty() ? nullptr : netCalled(d.joining);
         if (!to || to->state != LauncherNetState::Connecting) return;
         to->state = d.rightPassword ? LauncherNetState::Connected : LauncherNetState::WrongPassword;
+        to->kept = d.rightPassword;
         d.joining.clear();
         netChanged();
     });
@@ -243,7 +245,10 @@ void openWifi(void*) {
         fflush(stdout);
         LauncherNet* n = netCalled(ssid);
         leaveNets();
-        if (n) n->state = LauncherNetState::New;
+        if (n) {
+            n->state = LauncherNetState::New;
+            n->kept = false;
+        }
         netChanged();
     };
     LauncherWifi w;
