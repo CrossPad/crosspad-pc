@@ -274,6 +274,13 @@ EMSCRIPTEN_KEEPALIVE void wasm_encoder_press(int down) { s_queue.push_back({ENC_
 /** The touch panel, in LCD pixels: st 1 press, 2 drag, 0 release. */
 EMSCRIPTEN_KEEPALIVE void wasm_touch(int st, int x, int y) { s_queue.push_back({TOUCH, st, x, y}); }
 EMSCRIPTEN_KEEPALIVE void wasm_power(int down) { s_queue.push_back({POWER, down ? 1 : 0, 0, 0}); }
+/** The page is done with this firmware and starts another in its place: SDL gives back the
+ *  canvas's and the window's events, and after abort() the runtime drops every timer the tasks
+ *  still have. It throws into the page; nothing here is to be called after it. */
+EMSCRIPTEN_KEEPALIVE void wasm_stop() {
+    SDL_Quit();
+    std::abort();
+}
 /** Follow the board: its running app ("-" = launcher) and launcher style (-1 = unknown). */
 EMSCRIPTEN_KEEPALIVE void wasm_ui_sync(const char* app, int launcher) {
     s_queue.push_back({SYNC, launcher, 0, 0, app ? app : "-"});
