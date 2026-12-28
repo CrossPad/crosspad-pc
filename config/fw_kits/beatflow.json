@@ -1,0 +1,11 @@
+{
+  "kit": "beatflow",
+  "display_name": "Beat Flow",
+  "version": "0.9.9",
+  "apps": [
+    "crosspad-beatflow"
+  ],
+  "standalone": "BeatFlow",
+  "top_bar": false,
+  "description": "A beat in minutes on one loop: a kit, a sliced take, an 808 and a Pitch Play instrument at once. Overdub, undo, saves itself. No radio."
+}
