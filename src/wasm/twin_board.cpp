@@ -100,9 +100,22 @@ void fw_confirm_running(void) {}
 bool fw_rollback_supported(void) { return twin_fw().rollback; }
 bool fw_running_on_trial(void) { return false; }   // TWIN_FW does not say; the board holds its own checks
 
+/* The page may hold more firmwares than this one. Its answer comes after this call: it ends the
+ * program (wasm_stop), and the caller is one of its tasks. */
+bool twin_switch_firmware(const char* id)
+{
+    return EM_ASM_INT({
+        if (!Module["switchFirmware"]) return 0;
+        const to = UTF8ToString($0);
+        setTimeout(() => Module["switchFirmware"](to));
+        return 1;
+    }, id) != 0;
+}
+
 /* fw_flow_overlay.h: whether a flow runs is the board's (TWIN_FW); the twin starts none. */
 bool fw_flow_install_and_restart(const char*, bool) { return false; }
-bool fw_flow_switch_and_restart(bool) { return false; }
+/* A firmware's own way out (a game's QUIT) is a page's to answer, when it can start another. */
+bool fw_flow_switch_and_restart(bool) { return twin_switch_firmware(""); }
 bool fw_flow_active(void) { return twin_fw().flow; }
 usb_mode_t usb_config_manager_get_mode(void) { return twin_fw().usbDefault ? USB_MODE_DEFAULT : USB_MODE_AUDIO; }
 

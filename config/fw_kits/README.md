@@ -16,6 +16,9 @@ file here; the default is `full`.
 | `top_bar` | `false` hides the transport and status bar: the app gets the whole panel (default `true`) |
 | `description` | The kit card's text, written into the package's manifest |
 
+`launcher` is the launcher firmware's home screen, for the browser build alone
+(`src/wasm/web_launcher.hpp`): no app is registered in it, and the page starts what is chosen.
+
 The binary is `bin/CrossPad` for `full` and `bin/CrossPad-<kit>` otherwise;
 `scripts/make_fw_package.py` puts one on the virtual card as a firmware
 package. `icons/<kit>.png` is the kit's icon, 64x64 as platform-idf's profile

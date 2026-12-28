@@ -52,7 +52,13 @@ if(CROSSPAD_FIRMWARE_DIR)
     # The board's lv_conf values (lv_conf.h) and the board's desk and status bar
     # (crosspad_app.cpp) instead of the simulator's.
     add_compile_definitions(CROSSPAD_BOARD_FIRMWARE=1)
-    message(STATUS "Firmware from ${CROSSPAD_FIRMWARE_DIR}")
+    # Another crosspad-gui than the firmware's: the launcher (kit "launcher") is
+    # built before a firmware pins the crosspad-gui that has it.
+    set(CROSSPAD_GUI_DIR "" CACHE PATH "crosspad-gui to build in place of the firmware's (empty: the firmware's)")
+    if(CROSSPAD_GUI_DIR)
+        get_filename_component(CP_GUI_DIR "${CROSSPAD_GUI_DIR}" ABSOLUTE BASE_DIR "${CMAKE_SOURCE_DIR}")
+    endif()
+    message(STATUS "Firmware from ${CROSSPAD_FIRMWARE_DIR}, crosspad-gui from ${CP_GUI_DIR}")
 else()
     set(CP_CORE_DIR "${CMAKE_SOURCE_DIR}/lib/crosspad-core")
     set(CP_GUI_DIR  "${CMAKE_SOURCE_DIR}/lib/crosspad-gui")
@@ -1089,6 +1095,23 @@ if(EMSCRIPTEN)
     endif()
     message(STATUS "Web build -> ${CROSSPAD_WEB_OUT} (assets ${_web_assets})")
     set_target_properties(CrossPad PROPERTIES SUFFIX ".mjs" RUNTIME_OUTPUT_DIRECTORY "${CROSSPAD_WEB_OUT}")
+    if(CROSSPAD_FW_KIT STREQUAL "launcher")
+        # The launcher's home and its firmwares' icons (src/wasm/web_launcher.hpp)
+        if(NOT EXISTS "${CP_GUI_DIR}/include/crosspad-gui/launcher/launcher_home.h")
+            message(FATAL_ERROR "The kit \"launcher\" needs a crosspad-gui with launcher/ (2.27 or newer): set CROSSPAD_GUI_DIR")
+        endif()
+        target_sources(CrossPad PRIVATE src/wasm/web_launcher.cpp)
+        target_compile_definitions(CrossPad PRIVATE CROSSPAD_WEB_LAUNCHER=1)
+        if(CROSSPAD_FIRMWARE_DIR AND _crosspad_python)
+            file(GLOB _icons "${CROSSPAD_FIRMWARE_DIR}/config/profiles/icons/*.png")
+            foreach(_icon ${_icons})
+                get_filename_component(_kit "${_icon}" NAME_WE)
+                execute_process(COMMAND "${_crosspad_python}" "${CMAKE_SOURCE_DIR}/scripts/fw_icon.py" convert "${_icon}"
+                                        -o "${_web_assets}/fwkit_${_kit}.bin"
+                                COMMAND_ERROR_IS_FATAL ANY)
+            endforeach()
+        endif()
+    endif()
     target_link_options(CrossPad PRIVATE
         -sUSE_SDL=2 -sASYNCIFY=1 -sASYNCIFY_STACK_SIZE=524288 -sSTACK_SIZE=4194304
         -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=268435456

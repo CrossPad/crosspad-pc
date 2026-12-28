@@ -6,10 +6,12 @@
  *          board's, so the Library is its packages as TWIN_FW listed them and
  *          nothing is written. The Store's catalog cache, kit texts and icons
  *          stay on the board's card: the Store reads "not checked yet", a
- *          kit card shows no text, tiles keep their letter. Pins, deletes and
+ *          kit card shows no text, tiles keep their letter but for the icons
+ *          this build has (the launcher's: /assets/fwkit_<kit>.bin). Pins, deletes and
  *          the community acknowledgement are the board's to make.
  */
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 
 #include "board/twin_fw.h"
@@ -39,7 +41,7 @@ struct Ctx {
     bool detailWanted = false;
     bool haveDetail = false;
     uint32_t detailGen = 0;
-    uint32_t icons[16] = {};     // tickets asked for: answered "none" on the next poll
+    struct { uint32_t ticket; char kit[crosspad::kFwKitMax]; } icons[16] = {};   // asked for: answered on the next poll
     size_t iconCount = 0;
 } s;
 
@@ -68,6 +70,22 @@ void scan()
     s.seenFw = f.gen;
     s.haveLib = true;
     ++s.libGen;
+}
+
+/// The kit's icon out of this build's assets, for fw_icons_deliver() to keep; nullptr: it has none.
+uint8_t *read_icon(const char *kit)
+{
+    if (!crosspad::fwKitIdValid(kit)) return nullptr;
+    char path[64];
+    snprintf(path, sizeof path, "/assets/fwkit_%s.bin", kit);
+    FILE *f = fopen(path, "rb");
+    if (!f) return nullptr;
+    auto *buf = static_cast<uint8_t *>(malloc(crosspad::kFwIconBytes));
+    const bool whole = buf && fread(buf, 1, crosspad::kFwIconBytes, f) == crosspad::kFwIconBytes;
+    fclose(f);
+    if (whole) return buf;
+    free(buf);
+    return nullptr;
 }
 
 } // namespace
@@ -110,10 +128,10 @@ void fw_view_data_poll(void)
         ++s.detailGen;
     }
     const size_t n = s.iconCount;
-    uint32_t tickets[16];
-    memcpy(tickets, s.icons, n * sizeof tickets[0]);
+    decltype(s.icons) asked;
+    memcpy(asked, s.icons, sizeof asked);
     s.iconCount = 0;
-    for (size_t i = 0; i < n; ++i) fw_icons_deliver(tickets[i], nullptr);
+    for (size_t i = 0; i < n; ++i) fw_icons_deliver(asked[i].ticket, read_icon(asked[i].kit));
 }
 
 void fw_view_data_scan_library(void) { if (s.open) s.scanWanted = true; }
@@ -157,10 +175,12 @@ bool fw_view_data_community_ok(const char *kit)
     return s.open && s.haveLib && crosspad::fwBetaListHas(s.lib.communityOk, kit);
 }
 
-bool fw_view_data_request_icon(uint32_t ticket, const char *, const char *, const char *)
+bool fw_view_data_request_icon(uint32_t ticket, const char *, const char *kit, const char *)
 {
     if (!s.open || s.iconCount >= sizeof s.icons / sizeof s.icons[0]) return false;
-    s.icons[s.iconCount++] = ticket;
+    auto &asked = s.icons[s.iconCount++];
+    asked.ticket = ticket;
+    snprintf(asked.kit, sizeof asked.kit, "%s", kit ? kit : "");
     return true;
 }
 
@@ -168,7 +188,7 @@ void fw_view_data_cancel_icon(uint32_t ticket)
 {
     size_t kept = 0;
     for (size_t i = 0; i < s.iconCount; ++i)
-        if (s.icons[i] != ticket) s.icons[kept++] = s.icons[i];
+        if (s.icons[i].ticket != ticket) s.icons[kept++] = s.icons[i];
     s.iconCount = kept;
 }
 
