@@ -22,6 +22,10 @@ uint32_t    twin_imu_sent();
 /** What TWIN_FW's M line says: the OTA auto-accept preference. */
 bool        twin_fw_auto_accept();
 
+/** Asks the page for another firmware in this one's place: a kit's id, or "" for whatever it goes
+ *  back to (Module.switchFirmware). False: the page has none. */
+bool        twin_switch_firmware(const char *id);
+
 /* Fed by wasm_bridge.cpp as TWIN_STATE comes in. */
 void twin_board_set_ble(const char *state, const char *peer);
 void twin_board_set_imu(uint32_t sent);

@@ -12,6 +12,9 @@
 #ifdef CROSSPAD_LAUNCHER_DEMO
 #include "dev/LauncherDemo.hpp"
 #endif
+#ifdef CROSSPAD_WEB_LAUNCHER
+#include "wasm/web_launcher.hpp"
+#endif
 #include "hal/hal.h"
 #include "pc_stubs/GuiThread.hpp"
 #include "pc_stubs/PcApp.hpp"
@@ -400,6 +403,9 @@ static void load_home()
 #ifdef CROSSPAD_LAUNCHER_DEMO
     if (launcher_demo::active()) return launcher_demo::open();
 #endif
+#ifdef CROSSPAD_WEB_LAUNCHER
+    return web_launcher::open(s_lcdContainer);
+#endif
     LoadMainScreen(s_lcdContainer);
 }
 
@@ -644,6 +650,10 @@ void crosspad_app_go_home()
 {
 #ifdef CROSSPAD_LAUNCHER_DEMO
     if (launcher_demo::active()) { crosspad_gui::powerBack(); return; }   // it is the home
+#endif
+#ifdef CROSSPAD_WEB_LAUNCHER
+    crosspad_gui::powerBack();
+    return;
 #endif
     LoadMainScreen(s_lcdContainer);
 }
