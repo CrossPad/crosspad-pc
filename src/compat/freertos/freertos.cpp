@@ -28,6 +28,8 @@ struct CpTask {
     std::thread::id id;
     char name[16];
     std::condition_variable* waitsFor = nullptr;
+    std::condition_variable notified;
+    uint32_t notifications = 0;
     bool ending = false;   ///< asked to, by who joins it then
     bool done = false;
 };
@@ -168,6 +170,24 @@ void vTaskDelay(TickType_t ms)
     std::condition_variable never;
     Lock lock(s_lock);
     wait(lock, never, ms, [] { return false; });
+}
+
+BaseType_t xTaskNotifyGive(TaskHandle_t task)
+{
+    Lock lock(s_lock);
+    ++task->notifications;
+    task->notified.notify_all();
+    return pdPASS;
+}
+
+uint32_t ulTaskNotifyTake(BaseType_t clear, TickType_t ticks)
+{
+    Lock lock(s_lock);
+    CpTask* self = current();
+    if (!self || !wait(lock, self->notified, ticks, [self] { return self->notifications > 0; })) return 0;
+    const uint32_t was = self->notifications;
+    self->notifications = clear ? 0 : was - 1;
+    return was;
 }
 
 TaskHandle_t xTaskGetCurrentTaskHandle()
