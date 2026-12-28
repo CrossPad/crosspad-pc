@@ -349,7 +349,12 @@ void openLoad(const LauncherFw* of) {
 void openStill() {
     using Stage = LauncherDownloadStage;
     LauncherDownload l;
-    const std::string& w = d.loadWord;
+    std::string w = d.loadWord;
+    const auto noted = w.find("-noted");         // a firmware that keeps the board at power-up
+    if (noted != std::string::npos) {
+        w.erase(noted);
+        l.note = "To return: hold pad 16 at power-on";
+    }
     l.stage = w == "checking" ? Stage::Check : w == "saving" ? Stage::Save : w == "done" ? Stage::Done : w == "failed" ? Stage::Failed : Stage::Download;
     l.percent = w == "connecting" ? 0 : w == "saving" ? 62 : 46;
     l.total = w == "connecting" ? 0 : kLoadBytes;
@@ -473,7 +478,7 @@ bool understand(const std::string& word) {
     if (word == "damaged") return fails(LauncherCause::Damaged);
     if (word.rfind("download-", 0) == 0) {
         d.loadWord = word.substr(9);
-        for (const char* at : {"connecting", "loading", "checking", "saving", "done", "failed"})
+        for (const char* at : {"connecting", "loading", "checking", "saving", "done", "failed", "loading-noted", "done-noted"})
             if (d.loadWord == at) return true;
         return false;
     }

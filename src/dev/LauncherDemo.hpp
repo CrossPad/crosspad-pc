@@ -15,7 +15,8 @@
  *   crashed, hung, low-power, damaged   the last firmware did not start
  *   off, checking, up-to-date, no-wifi, update, updates   the update line;
  *                                    without one: checking, 3 s later "update"
- *   download-connecting, -loading, -checking, -saving, -done, -failed
+ *   download-connecting, -loading, -checking, -saving, -done, -failed,
+ *            -loading-noted, -done-noted
  *                                    the download page, standing still there
  *
  * Every made-up network has the password groove123. Updates "download" in 7 s;

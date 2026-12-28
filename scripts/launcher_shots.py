@@ -196,7 +196,7 @@ def pictures(args):
     for word in ("updates", "up-to-date", "checking", "no-wifi"):
         one(f"net_updates_{word}", f"23,list,from-firmware,{word}", menu, row(1))
     one("net_updates_end", "23,list,from-firmware,updates", menu, row(1), steps(9))
-    for word in ("connecting", "loading", "checking", "saving", "done", "failed"):
+    for word in ("connecting", "loading", "checking", "saving", "done", "failed", "loading-noted", "done-noted"):
         one(f"net_download_{word}", f"23,list,from-firmware,updates,download-{word}")
     one("net_download_stopping", "23,list,from-firmware,updates,download-loading", press)
     one("net_download_failed_back", "23,list,from-firmware,updates,download-failed", steps(1))
