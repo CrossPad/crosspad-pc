@@ -173,6 +173,8 @@ def pictures(args):
     one("list_menu", "23,list,from-firmware,updates", menu)
     one("list_menu_no_wifi", "23,list,from-firmware,no-wifi", menu)
     one("list_menu_corner", "23,list,from-firmware,updates", menu, down(-1))
+    one("list_store", "23,list,from-firmware,updates", menu, press)
+    one("list_store_end", "23,list,from-firmware,updates", menu, press, steps(6))
     one("list_settings", "23,list,from-firmware", menu, down(3), press)
     one("list_options", "23,list,from-firmware,update", hold)
     one("list_options_card", "23,list,from-firmware", steps(1), hold)

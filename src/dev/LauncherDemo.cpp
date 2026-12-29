@@ -436,6 +436,42 @@ void openSetup(void*) {
     launcher_setup_open(rows, std::size(rows));
 }
 
+/// "Get more apps", as the launcher fills it: icons by kit, one without.
+void openStore(void*) {
+    static constexpr struct {
+        const char *id, *name, *version, *sub, *heading;
+    } kApps[] = {
+        {"acid", "ACID", "1.2.3", "2.9 MB", "From CrossPad"},
+        {"drift", "Drift", "1.2.3", "2.8 MB", nullptr},
+        {"fxpad", "FX Pad", "1.2.3", "2.7 MB", nullptr},
+        {"grain", "GRAIN", "1.2.3", "2.9 MB", nullptr},
+        {"pong", "Pong", "1.2.3", "2.6 MB", nullptr},
+        {"nopic", "Quiet Rooms", "0.1.0", "Somebody  -  1.9 MB", "From the community"},
+        {"sdr", "SDR", "0.1.4", "Somebody else  -  2.7 MB", nullptr},
+    };
+    LauncherFw icons[std::size(kApps)] = {};
+    LauncherRow rows[std::size(kApps)];
+    for (size_t i = 0; i < std::size(kApps); ++i) {
+        put(icons[i].id, kApps[i].id);
+        put(icons[i].version, kApps[i].version);
+        for (const Kit& kit : kKits) {   // the pictures are those of the packages on the card
+            const std::string pkg = std::string(kit.id) + "-" + kit.version;
+            if (std::strcmp(kit.id, kApps[i].id) == 0 && !pc_fw::readPackageIcon(pkg).empty()) put(icons[i].pkg, pkg.c_str());
+        }
+        rows[i].text = kApps[i].name;
+        rows[i].value = kApps[i].version;
+        rows[i].sub = kApps[i].sub;
+        rows[i].icon = &icons[i];
+        rows[i].heading = kApps[i].heading;
+        rows[i].hint = "Press: download";
+        rows[i].user = const_cast<char*>(kApps[i].id);
+        rows[i].pressed = [](void* id) { say(std::string("get ") + static_cast<const char*>(id)); };
+    }
+    LauncherFw title{};
+    put(title.name, "Get more apps");
+    launcher_options_open(title, rows, std::size(rows));
+}
+
 LauncherHooks hooks() {
     LauncherHooks h;
     h.start = [](const LauncherFw& fw, bool byItself, void*) {
@@ -444,7 +480,7 @@ LauncherHooks hooks() {
     };
     h.options = openOptions;
     h.reinstall = [](const LauncherFw& fw, void*) { say(std::string("reinstall ") + fw.id); };
-    h.store = [](void*) { say("store"); };
+    h.store = openStore;
     h.updates = openUpdates;
     h.wifi = openWifi;
     h.setup = openSetup;
