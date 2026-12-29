@@ -66,10 +66,13 @@ int encoder_watch(void*, SDL_Event* e)
 
 int sdl_encoder_key_filter(SDL_Event* e)
 {
+    static bool pushed = false;                    // by Enter
     if (e->type != SDL_KEYDOWN && e->type != SDL_KEYUP) return 1;
-    if (e->key.keysym.mod & (KMOD_GUI | KMOD_CTRL | KMOD_ALT)) return 1;   // the system's shortcuts
     const SDL_Keycode k = e->key.keysym.sym;
     const bool down = e->type == SDL_KEYDOWN;
+    // Enter let go with a modifier down by then still lets the encoder go.
+    const bool release = pushed && !down && (k == SDLK_RETURN || k == SDLK_KP_ENTER);
+    if (!release && (e->key.keysym.mod & (KMOD_GUI | KMOD_CTRL | KMOD_ALT))) return 1;   // the system's shortcuts
     int turn = 0;
     if (k == SDLK_UP || k == SDLK_LEFT) turn = -1;
     else if (k == SDLK_DOWN || k == SDLK_RIGHT) turn = 1;
@@ -83,7 +86,8 @@ int sdl_encoder_key_filter(SDL_Event* e)
         out.wheel.y = -turn;                       // the wheel's sense: down is the next one
         out.wheel.which = CROSSPAD_REMOTE_MOUSE_ID;   // exact: a key is not sped up
     } else {
-        if (e->key.repeat) return 0;
+        if (e->key.repeat || (!down && !release)) return 0;
+        pushed = down;
         out.type = down ? SDL_MOUSEBUTTONDOWN : SDL_MOUSEBUTTONUP;
         out.button.windowID = e->key.windowID;
         out.button.which = CROSSPAD_REMOTE_MOUSE_ID;

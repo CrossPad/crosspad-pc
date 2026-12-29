@@ -733,10 +733,12 @@ void pc_platform_set_sdcard_path(const std::string& path) {
         /* The computer's own files where the browsers can reach them: the
          * home folder as /Computer in the card's root, a link, made once.
          * A sample picked there is played from where it lies; one dropped on
-         * the window is copied onto the card instead (DropFiles.cpp). */
+         * the window is copied onto the card instead (DropFiles.cpp). Not in
+         * the copy of a connected CrossPad's card: what is read there is named
+         * over a port (pc_platform_resolve_sdcard_path()). */
         const char* home = std::getenv("HOME");
         const std::string link = s_sdcardRoot + "/Computer";
-        if (home && *home && !fs::exists(fs::symlink_status(link, ec)))
+        if (home && *home && !crosspad_gui::app_feed::following() && !fs::exists(fs::symlink_status(link, ec)))
             fs::create_directory_symlink(home, link, ec);
 #endif
         printf("[SDCard] Mounted: %s\n", s_sdcardRoot.c_str());

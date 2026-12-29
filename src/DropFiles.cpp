@@ -10,16 +10,16 @@
  * (pc_platform_set_sdcard_path()).
  */
 
+#include "DropCopy.hpp"
 #include "hal/hal.h"
 
 #include "crosspad-gui/components/ui_toast.h"
+#include "crosspad/live/ReadOnly.hpp"
 #include "pc_stubs/GuiThread.hpp"
 #include "pc_stubs/pc_platform.h"
 
 #include <SDL.h>
 
-#include <algorithm>
-#include <cctype>
 #include <cstdio>
 #include <filesystem>
 #include <string>
@@ -31,38 +31,13 @@ namespace {
 
 std::vector<std::string> s_dropped;   // since SDL_DROPBEGIN; the filter's thread only
 
-/// What the browsers list as audio (FILTER_AUDIO).
-bool is_audio(const fs::path& p)
-{
-    std::string ext = p.extension().string();
-    std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return (char)std::tolower(c); });
-    return ext == ".wav" || ext == ".mp3";
-}
-
-/// @p from's audio files into @p to, folders kept; how many.
-int copy_audio(const fs::path& from, const fs::path& to)
-{
-    std::error_code ec;
-    if (!fs::is_directory(from, ec)) {
-        if (!is_audio(from)) return 0;
-        fs::create_directories(to, ec);
-        return fs::copy_file(from, to / from.filename(), fs::copy_options::overwrite_existing, ec) ? 1 : 0;
-    }
-    int n = 0;
-    const fs::path into = to / from.filename();
-    for (auto it = fs::recursive_directory_iterator(from, fs::directory_options::skip_permission_denied, ec);
-         !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
-        if (!it->is_regular_file(ec) || !is_audio(it->path())) continue;
-        const fs::path dst = into / fs::relative(it->path(), from, ec);
-        fs::create_directories(dst.parent_path(), ec);
-        if (fs::copy_file(it->path(), dst, fs::copy_options::overwrite_existing, ec)) ++n;
-    }
-    return n;
-}
-
 /// One drop, off the LVGL thread: a folder of samples can take a while.
 void copy_dropped(std::vector<std::string> paths)
 {
+    if (crosspad::live::cardReadOnly()) {   // a view of a CrossPad: the folder is a copy of its card
+        pc_gui::post([] { ui_toast_show("This is the CrossPad's card: nothing is copied onto it", 4000, UI_TOAST_WARNING); });
+        return;
+    }
     const std::string card = pc_platform_get_sdcard_path();
     if (card.empty()) {
         pc_gui::post([] { ui_toast_show("No SD card: insert one first (the card slot)", 4000, UI_TOAST_WARNING); });
@@ -70,7 +45,7 @@ void copy_dropped(std::vector<std::string> paths)
     }
     pc_gui::background([card, paths = std::move(paths)] {
         int n = 0;
-        for (const std::string& p : paths) n += copy_audio(fs::u8path(p), fs::u8path(card) / "Dropped");
+        for (const std::string& p : paths) n += drop_copy::copy_audio(fs::u8path(p), fs::u8path(card) / "Dropped");
         printf("[Drop] %d audio file(s) copied to %s/Dropped\n", n, card.c_str());
         pc_gui::post([n] {
             char msg[96];

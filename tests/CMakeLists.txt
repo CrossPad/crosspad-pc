@@ -117,6 +117,7 @@ set(TEST_SOURCES
     test_waveform_loader.cpp
     test_runtime_apps.cpp
     test_card_mirror.cpp
+    test_drop_copy.cpp
 )
 
 # Child processes (POSIX): the helper and its test

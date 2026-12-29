@@ -144,6 +144,16 @@ void follow(lv_timer_t*)
         w = 320;
         h = 240;
     }
+    /* The same board's size in a window of another shape builds nothing below,
+     * and its place in the window is set all the same. */
+    if (board && w == lv_display_get_horizontal_resolution(s_disp) && h == lv_display_get_vertical_resolution(s_disp)) {
+        int lw = 0, lh = 0;
+        SDL_RenderGetLogicalSize(ren, &lw, &lh);
+        if (lw != w || lh != h) {
+            SDL_RenderSetLogicalSize(ren, w, h);
+            lv_sdl_backend_ops.redraw(s_disp);
+        }
+    }
     if (w <= 0 || h <= 0 || (w == lv_display_get_horizontal_resolution(s_disp) &&
                              h == lv_display_get_vertical_resolution(s_disp)))
         return;
