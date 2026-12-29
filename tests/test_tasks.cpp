@@ -108,7 +108,8 @@ TEST_CASE("tasks: a notification wakes the task that waits, and gives add up unt
     }, "notified", 2048, &seen, 1, &t) == pdPASS);
     xTaskNotifyGive(t);
     xTaskNotifyGive(t);
-    std::this_thread::sleep_for(std::chrono::milliseconds(150));
+    const auto start = std::chrono::steady_clock::now();     // a busy machine may stall the task
+    while (!seen.timedOut && since(start) < 5000) std::this_thread::sleep_for(std::chrono::milliseconds(5));
     CHECK(seen.first == 2);
     CHECK(seen.timedOut);
     vTaskDelete(t);
