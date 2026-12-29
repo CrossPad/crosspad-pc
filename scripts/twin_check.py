@@ -33,6 +33,7 @@ class Sim:
         if card:
             make_card(Path(profile, "card"))
             Path(profile, "device_preferences.json").write_text(json.dumps({"sdcard_path": os.path.join(profile, "card")}))
+        Path(profile, "preferences.json").write_text('{"cfg_system/usb_autoconn": 0}')   # a real board stays alone
         env = dict(os.environ, CROSSPAD_REMOTE_PORT=str(port), CROSSPAD_PROFILE_DIR=profile, CROSSPAD_AUDIO="off",
                    CROSSPAD_NO_MIDI="1", CROSSPAD_NO_SPLASH="1", SDL_VIDEODRIVER="dummy", SDL_RENDER_DRIVER="software",
                    CROSSPAD_ASSETS=os.path.join(ROOT, "bin", "assets"), CROSSPAD_FAKE_BATTERY="57", **env)

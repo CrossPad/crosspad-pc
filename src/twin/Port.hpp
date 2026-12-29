@@ -32,6 +32,8 @@ public:
 /// "MIDI+Serial" of its second USB) whose name contains @p match, any case.
 /// Null when there is none, or with @p busy set when it does not open: Windows
 /// gives a port to one program.
+/// A CrossPad is on a MIDI port now.
+bool midiPortThere();
 std::unique_ptr<Port> openMidiPort(const std::string& match, Port::Receive receive, bool& busy);
 
 /// SysEx messages over a socket, F0 to F7 one after another: a simulator that

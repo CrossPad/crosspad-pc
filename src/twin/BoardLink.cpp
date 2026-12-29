@@ -10,6 +10,9 @@
 
 #include "twin/Lockstep.hpp"
 #include "crosspad-gui/twin/twin_state.h"
+#include "crosspad/live/BoardModel.hpp"
+#include "crosspad/live/CardWire.hpp"
+#include "crosspad/live/InputWire.hpp"
 
 namespace twin {
 
@@ -18,7 +21,7 @@ constexpr uint8_t kRequest = 0x01, kReplyMore = 0x02, kReplyLast = 0x03, kNotify
 constexpr uint8_t kStatusFrame = 8;       // its telemetry moved: the rest too
 constexpr size_t kMaxReply = 2048;        // the board's hold 480
 constexpr size_t kMaxSettings = 16384;    // ... and its settings about 3000, in several
-constexpr double kKeepaliveMs = 2000, kCheckMs = 1000, kReplyMs = 1500, kLockedMs = 1000;
+constexpr double kKeepaliveMs = 2000, kCheckMs = 1000, kReplyMs = 1500, kLockedMs = 1000, kAgainMs = 500;
 double now_ms() {
     return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count();
 }
@@ -40,7 +43,13 @@ void BoardLink::text(uint8_t sub, const std::string& verb) {
 
 void BoardLink::onMessage(const uint8_t* d, size_t n) {
     if (n < 5 || d[0] != 0xF0 || d[1] != 0x7D || d[2] != 0x1F) return;
-    if (d[3] == kLockstep) {
+    if (d[3] == crosspad::live::kStateSub) {
+        crosspad::live::boardModel().apply(d, n);
+    } else if (d[3] == crosspad::live::kCardSub) {
+        if (onCard) onCard(d, n);
+    } else if (d[3] == crosspad::live::kInputSub) {
+        if (onInput) onInput(d, n);
+    } else if (d[3] == kLockstep) {
         frame(d, n);
         std::lock_guard<std::mutex> g(mutex_);
         lastFrame_ = now_ms();
@@ -131,12 +140,30 @@ void BoardLink::poll(double nowMs) {
         checkAt_ = -1e9;
     }
     wasLocked_ = isLocked;
-    if (isLocked && queue_.empty() && (askNow || nowMs - checkAt_ >= kCheckMs)) {
+    /* A frame missing: the CrossPad says everything again, asked for once in a
+     * while, so that a bad cable does not ask it all the time. */
+    lost_ |= crosspad::live::boardModel().takeGap();
+    if (lost_ && isLocked && nowMs - againAt_ >= kAgainMs) {
+        lost_ = false;
+        againAt_ = nowMs;
+        text(kNotify, "STATE");
+    }
+    if (isLocked && queue_.empty() && (askNow || wantCheck() || nowMs - checkAt_ >= kCheckMs)) {
         checkAt_ = nowMs;
         // Asked until it says: a board that has just started answers "not_ready".
         if (version_.empty()) request("TWIN_HELLO", [this](const std::string& r) {
             version_ = value(r, " ver=").substr(0, 40);
             if (version_.empty()) return;
+            const std::string caps = "," + value(r, " caps=") + ",";
+            tellsState_ = caps.find(",state,") != std::string::npos;
+            tellsFiles_ = tellsState_ && caps.find(",files,") != std::string::npos;
+            takesInput_ = caps.find(",input,") != std::string::npos;
+            ++session_;
+            stateBefore_ = crosspad::live::boardModel().revision(crosspad::live::Section::Device);
+            // It may have said its state before this side was in step, or be another one.
+            if (tellsState_) text(kNotify, "STATE");
+            // Firmware from before the state channel: this side's engines, as ever.
+            if (!tellsState_) crosspad::live::boardModel().reset();
             // Never the board's own build here (LVGL 9.5): the tree's hash is no measure.
             setSameSources(false);
             setRealBoard(value(r, " src=") != "simulator");

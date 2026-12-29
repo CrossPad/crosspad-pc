@@ -122,6 +122,7 @@ void startWatch(void (*changed)())
     }, 3000, nullptr);
 }
 
+bool hearsCrossPad() { return s_hearsCrossPad; }
 std::string openPort(bool isOut) { return s_usb.portName(isOut); }
 
 std::vector<std::string> list(bool isOut) { return PcMidi::ports(isOut); }

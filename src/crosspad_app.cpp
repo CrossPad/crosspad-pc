@@ -9,6 +9,12 @@
 #endif
 
 #include "DevicePrefs.hpp"
+#ifdef CROSSPAD_LAUNCHER_DEMO
+#include "dev/LauncherDemo.hpp"
+#endif
+#ifdef CROSSPAD_WEB_LAUNCHER
+#include "wasm/web_launcher.hpp"
+#endif
 #include "hal/hal.h"
 #include "pc_stubs/GuiThread.hpp"
 #include "pc_stubs/PcApp.hpp"
@@ -23,8 +29,12 @@ void fw_view_service_install(void);   // the board's (platform-idf main/fw_view_
 #else
 #include "fw/PcFirmware.hpp"
 #include "fw/PcFwViewService.hpp"
-#include "twin/Follow.hpp"
 #endif
+#include "crosspad/live/BoardModel.hpp"
+#ifndef __EMSCRIPTEN__
+#include "twin/Control.hpp"
+#endif
+#include "twin/Follow.hpp"
 #ifdef USE_AUDIO
 #include "audio/AudioDevices.hpp"
 #include "audio/AudioEngine.hpp"
@@ -95,7 +105,49 @@ bool crosspad_app_fullscreen() { return s_fullscreen; }
 static bool s_hires = false;
 void crosspad_app_set_hires(bool on) { s_hires = on; if (on) s_lcdOnly = true; }
 bool crosspad_app_hires() { return s_hires; }
+void crosspad_app_show_usb(bool in, const std::string& name)
+{
+    stm32Emu.getJackPanel().setDeviceName(EmuJackPanel::USB, name);
+    stm32Emu.getJackPanel().setConnected(EmuJackPanel::USB, in);
+}
+
+void crosspad_app_mount_card(const std::string& folder)
+{
+    pc_platform_set_sdcard_path(folder);
+#ifdef USE_AUDIO
+    crosspad_pc::sampler_port_set_sdcard(folder);
+#endif
+    stm32Emu.getSdCardSlot().setMounted(!folder.empty(), folder);
+}
+
+void crosspad_app_show_knob(int steps, bool down)
+{
+    if (steps) stm32Emu.turnKnob(steps);
+    stm32Emu.handleEncoderPress(down);
+}
+
 lv_obj_t* crosspad_app_container() { return app_c; }
+
+/* The kit's layout: its own firmware's, in a view the followed CrossPad's. */
+static bool s_topBar = CROSSPAD_FW_TOP_BAR;
+static bool offeredAtHome(const char* name);
+static std::vector<std::string> offeredNow()
+{
+    std::vector<std::string> names;
+    for (const auto& app : crosspad_gui::AppOrchestrator::getInstance().getApps())
+        if (app && offeredAtHome(app->getName())) names.emplace_back(app->getName());
+    return names;
+}
+static crosspad::live::Apps s_offered;     // in a view: the CrossPad's own; "" until it has said
+void crosspad_app_set_layout(bool topBar, const crosspad::live::Apps& apps)
+{
+    if (s_topBar == topBar && s_offered.names == apps.names) return;
+    const auto before = offeredNow();
+    const bool bar = s_topBar != topBar;
+    s_topBar = topBar;
+    s_offered = apps;
+    if (bar || offeredNow() != before) crosspad_app_go_home();     // builds the screen again
+}
 
 // Central MIDI router — distributes pad output to USB + BLE + STM32
 static crosspad::MidiInputHandler s_midiHandler;
@@ -191,17 +243,34 @@ static const char* pc_icon_resolver(size_t /*index*/, const char* icon) {
 static crosspad_sampler::KitGateHost kit_gate_host() {
     crosspad_sampler::KitGateHost host;
     host.appContainer = []() { return app_c; };
-    // A view has neither the card nor the kit of the CrossPad it shows.
     host.cardPresent  = []() { return twin_view::active() || !pc_platform_get_sdcard_path().empty(); };
-    host.kitElsewhere = twin_view::active;
+    // It opens what the CrossPad opens, and stops at the kits where that one does.
+    host.kitElsewhere = []() {
+        if (!twin_view::active()) return false;
+        const auto& board = crosspad::live::boardModel();
+        return !board.live() || !board.kit().path.empty();
+    };
     host.log          = [](const char* line) { printf("[sampler] %s\n", line); };
     host.selectorIcon = "notepick.png";
     return host;
 }
 #endif
 
+/// The home screens offer the kit's own apps. One of another kit is in this
+/// program for a view of a CrossPad that runs it; and a view offers what the
+/// CrossPad does (older firmware does not say: not what only the simulator has).
+static bool offeredAtHome(const char* name) {
+    if (!s_offered.names.empty()) return s_offered.has(name);
+    const auto in = [name](const char* list) {
+        const std::string all = std::string(",") + list + ",";
+        return all.find("," + std::string(name) + ",") != std::string::npos;
+    };
+    return !in(CROSSPAD_FW_GUEST_APPS) && !(twin_view::active() && in("AppStore,MLPiano,Serial,CITest,Update"));
+}
+
 static void InitializeOrchestrator() {
     crosspad_gui::OrchestratorConfig config;
+    config.in_launcher = offeredAtHome;
     config.app_factory = crosspad_gui::defaultAppFactory<App>;
     config.icon_resolver = pc_icon_resolver;
 #ifdef USE_AUDIO
@@ -228,7 +297,7 @@ static void LoadMainScreen(lv_obj_t* parent) {
     // REC/DUB/PLAY/STOP live on the transport bar since the mini-daw merge;
     // without it the Sequencer and Arrange cannot take or play anything here.
     // A kit without a top bar (a game) gives its app the whole panel.
-    config.transport_bar  = CROSSPAD_FW_TOP_BAR;
+    config.transport_bar  = s_topBar;
 
 #ifdef USE_AUDIO
     // The rebuild below cleans the whole screen, kit-selector overlay
@@ -238,7 +307,7 @@ static void LoadMainScreen(lv_obj_t* parent) {
 #endif
     auto result = orch.loadMainScreen(parent, config);
     // Built all the same (its drawer and timers keep working), only not shown.
-    if (!CROSSPAD_FW_TOP_BAR && result.status_bar) lv_obj_add_flag(result.status_bar, LV_OBJ_FLAG_HIDDEN);
+    if (!s_topBar && result.status_bar) lv_obj_add_flag(result.status_bar, LV_OBJ_FLAG_HIDDEN);
 
     app_c    = result.app_container;
 
@@ -340,6 +409,17 @@ static void boot_devices_task(void*)
     s_devicesUp.store(true);
 }
 
+static void load_home()
+{
+#ifdef CROSSPAD_LAUNCHER_DEMO
+    if (launcher_demo::active()) return launcher_demo::open();
+#endif
+#ifdef CROSSPAD_WEB_LAUNCHER
+    return web_launcher::open(s_lcdContainer);
+#endif
+    LoadMainScreen(s_lcdContainer);
+}
+
 /// The rest of the boot, on the LVGL thread once the devices are up.
 static void boot_finish()
 {
@@ -362,7 +442,7 @@ static void boot_finish()
     // which app is in front.
     crosspad_pc::song_sounds_start();
 #endif
-    LoadMainScreen(s_lcdContainer);
+    load_home();
 
     /* Wire keyboard shortcuts: Escape→go home, Space/Ctrl→power button
      * (tap = contextual back, hold 0.5 s = quick settings), U→volume overlay.
@@ -377,13 +457,18 @@ static void boot_finish()
     stm32Emu.getKeyboardCapture().setFullscreenCallback(crosspad_app_toggle_fullscreen);
     if (s_fullscreen) fullscreenHint();
 #ifndef __EMSCRIPTEN__
-    if (twin_view::active()) {   // the keys are the board's; these are the window's
+    if (twin_view::active()) {   // the pads and the power button are the board's, the rest the window's
         auto& kb = stm32Emu.getKeyboardCapture();
-        kb.setMode(KeyboardCapture::Mode::Off);
+        kb.setMode(KeyboardCapture::Mode::Focus);
+        kb.setPadCallback([](int pad, bool down) {
+            using crosspad::control::PadInput;
+            twin_control::pad(down ? PadInput::Press : PadInput::Release, (uint8_t)pad, 127);
+        });
         kb.setEscapeCallback(twin_view::escape);
-        kb.setPowerCallback(nullptr);
-        kb.setPowerReleaseCallback(nullptr);
+        kb.setPowerCallback([] { twin_control::powerButton(true); });
+        kb.setPowerReleaseCallback([] { twin_control::powerButton(false); });
         kb.setVolumeCallback(nullptr);
+        kb.setLookCallback(twin_view::switchLook);
     }
 #endif
 
@@ -481,11 +566,7 @@ void crosspad_app_init()
         namespace fs = std::filesystem;
         std::error_code ec;
         if (fs::exists(s_devicePrefs.sdcardPath, ec)) {
-            pc_platform_set_sdcard_path(s_devicePrefs.sdcardPath);
-#ifdef USE_AUDIO
-            crosspad_pc::sampler_port_set_sdcard(s_devicePrefs.sdcardPath);
-#endif
-            stm32Emu.getSdCardSlot().setMounted(true, s_devicePrefs.sdcardPath);
+            crosspad_app_mount_card(s_devicePrefs.sdcardPath);
             printf("[SDCard] Auto-mounted from saved prefs: %s\n", s_devicePrefs.sdcardPath.c_str());
         } else {
             printf("[SDCard] Saved path no longer exists: %s\n", s_devicePrefs.sdcardPath.c_str());
@@ -578,6 +659,13 @@ bool crosspad_app_tick()
 
 void crosspad_app_go_home()
 {
+#ifdef CROSSPAD_LAUNCHER_DEMO
+    if (launcher_demo::active()) { crosspad_gui::powerBack(); return; }   // it is the home
+#endif
+#ifdef CROSSPAD_WEB_LAUNCHER
+    crosspad_gui::powerBack();
+    return;
+#endif
     LoadMainScreen(s_lcdContainer);
 }
 
@@ -600,7 +688,7 @@ void crosspad_app_rebuild_ui()
 {
     if (!s_booted) return;
     initStyles();
-    LoadMainScreen(s_lcdContainer);
+    load_home();
     if (!s_rebuildApp.empty()) crosspad_app_start(s_rebuildApp.c_str());
 }
 

@@ -8,7 +8,9 @@
 
 #include "crosspad-mixer/AudioMixerEngine.hpp"
 #include "crosspad/platform/PlatformServices.hpp"
+#include "crosspad/live/LiveSampleTools.hpp"
 #include "crosspad/sampletools/SampleToolsEngine.hpp"
+#include "twin/Follow.hpp"
 #include "crosspad/synth/IAudioInput.hpp"
 #include "pc_stubs/pc_platform.h"
 
@@ -115,6 +117,9 @@ void sample_tools_init(AudioMixerEngine& mixer, uint8_t audibleOutputs)
         for (uint8_t o = 0; o < audibleOutputs; ++o) mixer.setRouteEnabled(ch, o, true);
     }
     crosspad::getPlatformServices().sampleTools = &tools;
+    if (!twin_view::active()) return;
+    static crosspad::live::LiveSampleTools live(tools, crosspad::live::boardModel());
+    crosspad::getPlatformServices().sampleTools = &live;
 }
 
 void sample_tools_rt_bus(const float* bus, uint32_t frames)

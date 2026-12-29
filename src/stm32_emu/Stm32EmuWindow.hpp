@@ -68,6 +68,7 @@ private:
     EmuSdCardSlot  sdCardSlot_;
     KeyboardCapture kbCapture_;
 
+    lv_obj_t* liveButton_   = nullptr;   ///< shows the connected CrossPad in this window
     lv_obj_t* kbButton_     = nullptr;   ///< 3-state keyboard toggle button
     lv_obj_t* kbIcon_       = nullptr;   ///< keyboard icon label (LV_SYMBOL)
     lv_obj_t* kbModeLabel_  = nullptr;   ///< mode text below icon
@@ -76,6 +77,7 @@ private:
 
     void buildLayout();
     lv_obj_t* buildLcdContainer(lv_obj_t* parent);
+    void buildLiveButton(lv_obj_t* parent);
     void buildKeyboardButton(lv_obj_t* parent);
     void updateKeyboardButtonVisual();
 

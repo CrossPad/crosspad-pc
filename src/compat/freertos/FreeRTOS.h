@@ -50,6 +50,8 @@ void vTaskDelete(TaskHandle_t task);
 void vTaskDelay(TickType_t ms);
 /// Only the calling task (nullptr), until it is ended.
 inline void vTaskSuspend(TaskHandle_t) { vTaskDelay(portMAX_DELAY); }
+BaseType_t xTaskNotifyGive(TaskHandle_t task);
+uint32_t ulTaskNotifyTake(BaseType_t clear, TickType_t ticks);
 TaskHandle_t xTaskGetCurrentTaskHandle();
 /// Every task ended and joined, and no new one from here. Not from a task.
 void vTaskEndScheduler();

@@ -1,8 +1,8 @@
 [Desktop Entry]
 Type=Application
 Name=CrossPad
-Comment=CrossPad device simulator
-Exec=CrossPad
+Comment=The connected CrossPad on the screen, or a simulated one
+Exec=CrossPad --auto
 Icon=CrossPad
 StartupWMClass=CrossPad
 Categories=AudioVideo;Audio;Music;Midi;
@@ -11,4 +11,4 @@ Actions=Fullscreen;
 
 [Desktop Action Fullscreen]
 Name=Fullscreen
-Exec=CrossPad --fullscreen --hires
+Exec=CrossPad --auto --fullscreen --hires

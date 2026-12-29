@@ -55,13 +55,20 @@ int KeyboardCapture::keyToPad(int keycode)
 
 /* ── Pad press/release ────────────────────────────────────────────────── */
 
+void KeyboardCapture::pad(int idx, bool down)
+{
+    if (onPad_)    onPad_(idx, down);
+    else if (down) crosspad::getPadManager().handlePadPress((uint8_t)idx, 127);
+    else           crosspad::getPadManager().handlePadRelease((uint8_t)idx);
+}
+
 void KeyboardCapture::pressPad(int padIdx)
 {
     if (padIdx < 0 || padIdx >= 16) return;
     if (padHeld_[padIdx]) return;  // already held
 
     padHeld_[padIdx] = true;
-    crosspad::getPadManager().handlePadPress((uint8_t)padIdx, 127);
+    pad(padIdx, true);
 }
 
 void KeyboardCapture::releasePad(int padIdx)
@@ -70,7 +77,7 @@ void KeyboardCapture::releasePad(int padIdx)
     if (!padHeld_[padIdx]) return;
 
     padHeld_[padIdx] = false;
-    crosspad::getPadManager().handlePadRelease((uint8_t)padIdx);
+    pad(padIdx, false);
 }
 
 void KeyboardCapture::releaseAllPads()
@@ -78,7 +85,7 @@ void KeyboardCapture::releaseAllPads()
     for (int i = 0; i < 16; i++) {
         if (padHeld_[i]) {
             padHeld_[i] = false;
-            crosspad::getPadManager().handlePadRelease((uint8_t)i);
+            pad(i, false);
         }
     }
 }
@@ -150,6 +157,11 @@ bool KeyboardCapture::handleKey(int keycode, bool pressed, bool isRepeat)
     }
     if (pressed && keycode == SDLK_F11) {
         if (onFullscreen_) onFullscreen_();
+        return true;
+    }
+
+    if (pressed && keycode == SDLK_TAB && onLook_) {
+        onLook_();
         return true;
     }
 

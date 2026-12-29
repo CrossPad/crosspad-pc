@@ -7,7 +7,9 @@
 #include "crosspad-mixer/AudioMixerEngine.hpp"
 #include "crosspad/platform/PlatformServices.hpp"
 #include "crosspad/sequencer/MetronomeNode.hpp"
+#include "crosspad/live/LiveSongEngine.hpp"
 #include "crosspad/song/SongEngine.hpp"
+#include "twin/Follow.hpp"
 #include "pc_stubs/pc_platform.h"
 #include "sequencer/PcSequencer.hpp"
 
@@ -18,8 +20,10 @@
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
 #include <fstream>
 #include <mutex>
+#include <sstream>
 #include <string>
 
 namespace {
@@ -103,6 +107,7 @@ private:
 
 crosspad::SongEngine* s_engine = nullptr;
 PcSongPlatform* s_platform = nullptr;
+crosspad::live::LiveSongEngine* s_live = nullptr;   // in a view of a CrossPad
 
 } // namespace
 
@@ -122,6 +127,36 @@ void song_engine_init(AudioMixerEngine& mixer, uint8_t audibleOutputs, uint8_t c
         for (uint8_t o = 0; o < audibleOutputs; ++o) mixer.setRouteEnabled(ch, o, true);
     }
     crosspad::getPlatformServices().songEngine = &engine;
+    if (!twin_view::active()) return;
+    static crosspad::live::LiveSongEngine live(engine, crosspad::live::boardModel());
+    s_live = &live;
+    crosspad::getPlatformServices().songEngine = &live;
+}
+
+bool song_engine_follow() { return s_live && s_live->follow(); }
+bool song_engine_missing() { return s_live && s_live->songMissing(); }
+void song_engine_reopen() { if (s_live) s_live->reopen(); }
+
+bool song_engine_as_on_card()
+{
+    if (!s_engine) return true;
+    crosspad::AudioSong here, card;
+    {
+        std::lock_guard<std::recursive_mutex> l(s_engine->songMutex());
+        here = s_engine->song();
+    }
+    if (here.dir.empty() || card.load(here.dir) != crosspad::SongLoad::Loaded) return true;
+    /* As the file of each would be. */
+    const std::string dir = pc_platform_resolve_profile_dir() + "/compare_song";
+    std::error_code ec;
+    std::filesystem::create_directories(std::filesystem::u8path(dir), ec);
+    auto text = [&](crosspad::AudioSong& s) {
+        s.dir = dir;
+        std::stringstream out;
+        if (s.save()) out << std::ifstream(std::filesystem::u8path(dir + "/" + crosspad::AudioSong::fileName()), std::ios::binary).rdbuf();
+        return out.str();
+    };
+    return text(here) == text(card);
 }
 
 void song_engine_rt_capture(const float* bus, uint32_t frames)

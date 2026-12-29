@@ -1,6 +1,6 @@
 {
   "kit": "full",
   "display_name": "CrossPad Studio",
-  "include": ["crosspad-reps"],
+  "include": ["crosspad-reps", "crosspad-acid", "crosspad-grain", "crosspad-drift", "crosspad-fxpad"],
   "description": "CrossPad Studio: the Sampler, Sequencer, Arrange, Mixer and the other studio apps in one firmware."
 }

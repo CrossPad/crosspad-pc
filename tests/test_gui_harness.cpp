@@ -410,9 +410,10 @@ TEST_CASE("GUI: Screenshot returns valid image data", "[gui]") {
     int width = json_get_int(resp, "width");
     int height = json_get_int(resp, "height");
 
-    // The whole window: the device's front with the controls round it
-    REQUIRE(width == emu_front::WIN_W);
-    REQUIRE(height == emu_front::WIN_H);
+    // The whole window: the device's front with the controls round it, scaled
+    // down as a whole on a screen without the room for it
+    REQUIRE(width <= emu_front::WIN_W);
+    REQUIRE(std::abs(width * emu_front::WIN_H - height * emu_front::WIN_W) <= emu_front::WIN_H);
 
     std::string format = json_get_string(resp, "format");
     REQUIRE(format == "png");  // RemoteControl now encodes PNG (was BMP)

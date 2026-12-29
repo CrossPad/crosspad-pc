@@ -250,10 +250,21 @@ void EmuJackPanel::createHitArea(Jack& jack, lv_obj_t* parent, int32_t at)
     lv_obj_add_event_cb(jack.hit, hover, LV_EVENT_HOVER_LEAVE, jack.ghost);
 }
 
+void EmuJackPanel::showUsbOnly()
+{
+    usbOnly_ = true;
+    for (Jack& jack : jacks_) {
+        if (jack.id == USB) continue;
+        for (lv_obj_t* o : {jack.cable, jack.ghost, jack.flag, jack.name, jack.label})
+            if (o) lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN);
+    }
+}
+
 /* ── In or out ───────────────────────────────────────────────────────── */
 
 void EmuJackPanel::applyConnected(Jack& jack)
 {
+    if (usbOnly_ && jack.id != USB) return;
     auto show = [](lv_obj_t* o, bool on) {
         if (!o) return;
         if (on) lv_obj_remove_flag(o, LV_OBJ_FLAG_HIDDEN);

@@ -33,6 +33,13 @@ The keyboard maps to the 4x4 pad grid:
 | PageDown  | Focus next widget       |
 | Arrows    | Navigate within widgets |
 
+## A connected CrossPad
+
+With a CrossPad on USB a LIVE button appears above
+the pads: this window becomes that CrossPad. Screen,
+pads, knob and power button work from here, and all of
+it happens on the device. Simulator, at the top, goes back.
+
 ## Encoder
 
 - Mouse wheel: rotate encoder knob

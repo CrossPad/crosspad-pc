@@ -34,6 +34,7 @@ static void eachPref(DevicePreferences& p, F&& f)
     f("pw_takeover_default", p.pwTakeoverDefault);
     f("fullscreen_4x3", p.fullscreen4x3);
     f("hires_board", p.hiresBoard);
+    f("follow_screen_only", p.followScreenOnly);
     f("fullscreen_hint_shown", p.fullscreenHintShown);
     f("pw_prev_default_sink", p.pwPrevDefaultSink);
 }

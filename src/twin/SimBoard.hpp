@@ -20,4 +20,10 @@ namespace sim_board {
 /// LVGL task, once the launcher is there and before the swipes are attached.
 void start();
 
+/// The firmware's question to a hand alone (its USB serial prompt): up until
+/// answered here. LVGL task.
+void ask();
+/// "none", "up", "allowed" or "denied": the last one.
+const char* asked();
+
 } // namespace sim_board

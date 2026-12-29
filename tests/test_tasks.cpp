@@ -8,6 +8,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <thread>
 
 namespace {
 
@@ -92,6 +93,25 @@ TEST_CASE("queues: in order, to the front, full, empty and reset", "[tasks]")
     CHECK(xQueueReceive(q, &v, 30) == pdFALSE);
     CHECK(since(t) >= 30);
     vQueueDelete(q);
+}
+
+TEST_CASE("tasks: a notification wakes the task that waits, and gives add up until taken", "[tasks]")
+{
+    struct Seen { std::atomic<uint32_t> first{0}; std::atomic<bool> timedOut{false}; } seen;
+    TaskHandle_t t = nullptr;
+    REQUIRE(xTaskCreate([](void* p) {
+        auto& s = *static_cast<Seen*>(p);
+        vTaskDelay(30);                                  // both gives land before the take
+        s.first = ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+        s.timedOut = ulTaskNotifyTake(pdTRUE, 10) == 0;
+        vTaskDelay(portMAX_DELAY);
+    }, "notified", 2048, &seen, 1, &t) == pdPASS);
+    xTaskNotifyGive(t);
+    xTaskNotifyGive(t);
+    std::this_thread::sleep_for(std::chrono::milliseconds(150));
+    CHECK(seen.first == 2);
+    CHECK(seen.timedOut);
+    vTaskDelete(t);
 }
 
 TEST_CASE("semaphores: a binary one starts taken and keeps one give, a mutex starts free", "[tasks]")

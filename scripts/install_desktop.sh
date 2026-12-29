@@ -25,5 +25,6 @@ bin=$(cd "$(dirname "$bin")" && pwd)/$(basename "$bin")
 mkdir -p "$(dirname "$desktop")" "$(dirname "$icon")"
 cp "$root/scripts/linux/CrossPad.png" "$icon"
 # Exec= takes a quoted path: a checkout may sit in a folder with spaces.
+# --auto (in the entry): the connected CrossPad, or the simulator without one.
 sed -e "s|^Exec=CrossPad|Exec=\"$bin\"|" "$root/CrossPad.desktop" > "$desktop"
 echo "installed $desktop"

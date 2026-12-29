@@ -30,6 +30,7 @@ struct DevicePreferences {
     std::string pwPrevDefaultSink;
     bool        fullscreen4x3 = false;        ///< --fullscreen at 320x240 instead of 16:9
     bool        hiresBoard = false;           ///< --hires laid out as the board's 320x240, scaled
+    bool        followScreenOnly = false;     ///< a view of a CrossPad shows its screen, not all of it
     bool        fullscreenHintShown = false;  ///< the keys that leave the full screen have been shown
 };
 

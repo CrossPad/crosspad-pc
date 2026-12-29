@@ -1,0 +1,8 @@
+{
+  "kit": "launcher",
+  "display_name": "Launcher",
+  "version": "1.0.0",
+  "apps": ["none"],
+  "top_bar": false,
+  "description": "The home screen of the launcher firmware: the list of firmwares a CrossPad starts with. Browser build only (src/wasm/web_launcher.cpp)."
+}
