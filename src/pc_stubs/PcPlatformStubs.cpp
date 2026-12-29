@@ -37,6 +37,7 @@
 // crosspad-core interfaces (BEFORE Windows.h to avoid ERROR macro conflict)
 #include "crosspad/platform/CrosspadPlatformInit.hpp"
 #include "JsonFile.hpp"
+#include "CardPath.hpp"
 #include "pc_stubs/GuiThread.hpp"
 #include "crosspad_app.hpp"
 #include "crosspad/platform/PlatformServices.hpp"
@@ -733,13 +734,11 @@ void pc_platform_set_sdcard_path(const std::string& path) {
         /* The computer's own files where the browsers can reach them: the
          * home folder as /Computer in the card's root, a link, made once.
          * A sample picked there is played from where it lies; one dropped on
-         * the window is copied onto the card instead (DropFiles.cpp). Not in
-         * the copy of a connected CrossPad's card: what is read there is named
-         * over a port (pc_platform_resolve_sdcard_path()). */
-        const char* home = std::getenv("HOME");
-        const std::string link = s_sdcardRoot + "/Computer";
-        if (home && *home && !crosspad_gui::app_feed::following() && !fs::exists(fs::symlink_status(link, ec)))
-            fs::create_directory_symlink(home, link, ec);
+         * the window is copied onto the card instead (DropFiles.cpp). Not
+         * while a connected CrossPad is followed, nor one an earlier run left:
+         * what is read then is named over a port. */
+        if (crosspad_gui::app_feed::following()) card_path::unlink_home(s_sdcardRoot);
+        else                                     card_path::link_home(s_sdcardRoot);
 #endif
         printf("[SDCard] Mounted: %s\n", s_sdcardRoot.c_str());
     } else {
@@ -758,6 +757,12 @@ std::string pc_platform_get_sdcard_path() {
 
 std::string pc_platform_resolve_sdcard_path(const std::string& virtualPath) {
     const std::string root = pc_platform_get_sdcard_path();
+    // A view of a connected CrossPad has that one's card and nothing of the computer's: what it is
+    // asked to look at came over a port.
+    if (crosspad_gui::app_feed::following()) {
+        static const std::string assets = pc_platform_find_assets();
+        return card_path::followed(root, assets, virtualPath);
+    }
     if (root.empty()) return virtualPath;
 
     // The board's "/" is its card: "/crosspad/..." and whatever else is in
@@ -766,12 +771,6 @@ std::string pc_platform_resolve_sdcard_path(const std::string& virtualPath) {
     // already the computer's passes through.
     if (virtualPath.empty() || virtualPath[0] != '/' || virtualPath.compare(0, root.size(), root) == 0) {
         return virtualPath;
-    }
-    // A view of a connected CrossPad has that one's card and nothing of the computer's: what it is
-    // asked to look at came over a port.
-    static const std::string assets = pc_platform_find_assets();
-    if (crosspad_gui::app_feed::following() && (assets.empty() || virtualPath.compare(0, assets.size(), assets) != 0)) {
-        return root + virtualPath;
     }
     const std::string top = virtualPath.substr(0, virtualPath.find('/', 1));
     std::error_code ec;

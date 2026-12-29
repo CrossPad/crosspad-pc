@@ -118,6 +118,7 @@ set(TEST_SOURCES
     test_runtime_apps.cpp
     test_card_mirror.cpp
     test_drop_copy.cpp
+    test_card_path.cpp
 )
 
 # Child processes (POSIX): the helper and its test
