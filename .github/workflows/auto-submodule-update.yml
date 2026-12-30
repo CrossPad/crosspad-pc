@@ -1,13 +1,15 @@
-# Opens a pull request that moves a shared library's pin; the CI builds it there.
+# Opens one pull request that moves the pins of both shared libraries to the
+# tips of their default branches; the CI builds them there together. A library
+# with nothing new keeps its pin. A newer update replaces the open pull request.
+# When its CI passes the pull request is merged; when it fails it stays open.
 name: Auto Submodule Update
 
 on:
+  # crosspad-core and crosspad-gui send this after a merge or a tag. It only
+  # says that something moved: the commits are read from the libraries.
   repository_dispatch:
     types: [submodule-update]
-
-concurrency:
-  group: auto-submodule-${{ github.event.client_payload.lib }}
-  cancel-in-progress: true
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -15,12 +17,17 @@ permissions:
 jobs:
   update:
     runs-on: ubuntu-latest
+    # One at a time for both libraries. A run that waits may be dropped for a
+    # newer one, which takes the same tips.
+    concurrency:
+      group: auto-submodule-update
+      cancel-in-progress: false
+    outputs:
+      url: ${{ steps.pr.outputs.url }}
+      sha: ${{ steps.pr.outputs.sha }}
+      drops: ${{ steps.pr.outputs.drops }}
 
     env:
-      LIB: ${{ github.event.client_payload.lib }}
-      SHA: ${{ github.event.client_payload.sha }}
-      SHORT_SHA: ${{ github.event.client_payload.short_sha }}
-      REF: ${{ github.event.client_payload.ref }}
       # A token of its own: the push and the pull request have to start the CI,
       # which GITHUB_TOKEN's do not. No code of the repository runs in this job.
       GH_TOKEN: ${{ secrets.SUBMODULE_PAT }}
@@ -29,36 +36,119 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.event.repository.default_branch }}
           token: ${{ secrets.SUBMODULE_PAT }}
           fetch-depth: 0
 
-      - name: Move the pin and open the pull request
+      - name: Move the pins and open the pull request
+        id: pr
         env:
           BASE: ${{ github.event.repository.default_branch }}
         run: |
-          case "$LIB" in crosspad-core|crosspad-gui) ;; *) echo "unknown library: $LIB"; exit 1;; esac
-          [[ "$SHA" =~ ^[0-9a-f]{40}$ && "$SHORT_SHA" =~ ^[0-9a-f]{7,40}$ ]] || { echo "bad commit id"; exit 1; }
-          path="lib/$LIB"
-          git submodule update --init "$path"
-          old=$(git -C "$path" rev-parse HEAD)
-          [ "$old" != "$SHA" ] || exit 0
+          prefix="auto/update-crosspad-"
+          branch="${prefix}libs"
+          title=""
+          body="$RUNNER_TEMP/body.md"
+          : > "$body"
 
-          superseded=$(gh pr list --state open --json number,headRefName \
-            --jq "[.[] | select(.headRefName | startswith(\"auto/update-${LIB}-\"))][0].number // empty")
-          if [ -n "$superseded" ]; then
-            gh pr close "$superseded" --comment "Superseded by update to ${SHORT_SHA}" --delete-branch || true
+          for lib in crosspad-core crosspad-gui; do
+            path="lib/$lib"
+            git submodule update --init "$path"
+            old=$(git -C "$path" rev-parse HEAD)
+            git -C "$path" fetch origin HEAD
+            new=$(git -C "$path" rev-parse FETCH_HEAD)
+            branch+="-${new:0:7}"
+            # Nothing new, or the pin is already ahead of the default branch.
+            if git -C "$path" merge-base --is-ancestor "$new" "$old"; then continue; fi
+
+            git -C "$path" checkout --detach "$new"
+            git add "$path"
+            title+="${title:+, }$lib to ${new:0:7}"
+            {
+              printf '## %s\nUpdated from `%s` to `%s`\n\n' "$lib" "${old:0:7}" "${new:0:7}"
+              if ! git -C "$path" merge-base --is-ancestor "$old" "$new"; then
+                echo "drops=true" >> "$GITHUB_OUTPUT"
+                printf '**The old pin is not on the default branch.** Commits this update leaves behind:\n'
+                git -C "$path" log --format='- %h %s' --max-count=50 "${new}..${old}"
+                printf '\n'
+              fi
+              printf '### Changelog\n'
+              git -C "$path" log --format='- %h %s' --max-count=50 "${old}..${new}"
+              printf '\n'
+            } >> "$body"
+          done
+
+          if [ -z "$title" ]; then
+            echo "Both pins are up to date."
+            exit 0
           fi
 
-          branch="auto/update-${LIB}-${SHORT_SHA}"
-          git checkout -b "$branch"
-          git -C "$path" fetch origin
-          git -C "$path" checkout "$SHA"
-          log=$(git -C "$path" log --oneline "${old}..${SHA}" --max-count=50)
+          open=$(gh pr list --state open --base "$BASE" --limit 100 --json number,headRefName,headRefOid,url,isCrossRepository \
+            --jq ".[] | select((.isCrossRepository | not) and (.headRefName | startswith(\"$prefix\"))) | \"\(.number) \(.headRefName) \(.headRefOid) \(.url)\"")
+          if same=$(grep " $branch " <<< "$open"); then
+            echo "The open pull request already has these commits."
+            read -r _ _ sha url <<< "$same"
+            # Merged only while it holds these two pins and nothing else.
+            git fetch --no-recurse-submodules origin "$sha"
+            if [ -z "$(git diff --name-only "origin/$BASE...$sha" -- . ':!lib/crosspad-core' ':!lib/crosspad-gui')" ] \
+              && git diff --cached --quiet "$sha" -- lib/crosspad-core lib/crosspad-gui; then
+              printf 'sha=%s\nurl=%s\n' "$sha" "$url" >> "$GITHUB_OUTPUT"
+            else
+              echo "::warning::$url has other changes too, it is not merged automatically"
+            fi
+            exit 0
+          fi
+
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git commit -m "chore: update ${LIB} to ${SHORT_SHA}" "$path"
-          git push origin "$branch"
+          git checkout -b "$branch"
+          git commit -m "chore: update $title"
+          # Forced: a run that stopped before its pull request leaves the branch.
+          git push --force origin "$branch"
+          url=$(gh pr create --title "chore: update $title" --body-file "$body" --base "$BASE" --head "$branch")
+          printf 'sha=%s\nurl=%s\n' "$(git rev-parse HEAD)" "$url" >> "$GITHUB_OUTPUT"
 
-          printf '## Submodule update: %s\nUpdated from `%s` to `%s`\n\n### Changelog\n%s\n\nTriggered by: %s\n' \
-            "$LIB" "${old:0:7}" "$SHORT_SHA" "$log" "$REF" > "$RUNNER_TEMP/body.md"
-          gh pr create --title "chore: update ${LIB} to ${SHORT_SHA}" --body-file "$RUNNER_TEMP/body.md" --base "$BASE"
+          # After the new one exists, so a failure above leaves the old one open.
+          for number in $(cut -d' ' -f1 <<< "$open"); do
+            gh pr close "$number" --comment "Superseded by $url" --delete-branch \
+              || echo "::warning::#$number is superseded by $url but could not be closed"
+          done
+
+  # Waits itself: no check is required on the default branch, so GitHub's
+  # auto-merge would not wait for the CI.
+  merge:
+    needs: update
+    # An update that leaves commits of the old pin behind is for a person.
+    if: needs.update.outputs.url != '' && needs.update.outputs.drops != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    # A newer update has closed the pull request this one waits for.
+    concurrency:
+      group: auto-submodule-merge
+      cancel-in-progress: true
+    permissions:
+      actions: read
+      checks: read
+    env:
+      GH_REPO: ${{ github.repository }}
+      URL: ${{ needs.update.outputs.url }}
+      SHA: ${{ needs.update.outputs.sha }}
+    steps:
+      - name: Wait for the CI
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for _ in $(seq 30); do
+            run=$(gh run list --workflow ci.yml --event pull_request --commit "$SHA" --limit 1 --json databaseId --jq '.[].databaseId')
+            [ -z "$run" ] || break
+            sleep 10
+          done
+          [ -n "$run" ] || { echo "::error::no CI run for $URL ($SHA)"; exit 1; }
+          gh run watch "$run" --exit-status --interval 30 > /dev/null \
+            || { echo "::error::the CI did not pass, $URL stays open"; exit 1; }
+
+      - name: Merge
+        env:
+          # Its own token again: a merge by GITHUB_TOKEN starts no CI on the branch.
+          GH_TOKEN: ${{ secrets.SUBMODULE_PAT }}
+        run: gh pr merge "$URL" --squash --delete-branch --match-head-commit "$SHA"
