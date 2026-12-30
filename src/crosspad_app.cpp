@@ -481,7 +481,7 @@ static void boot_finish()
 #endif
         pc_gui::background([] {
             PcUpdater updater;
-            auto info = updater.checkForUpdate();
+            auto info = updater.checkForUpdate(pc_platform_get_show_prereleases());
             pc_updater_set_cached_check_result(info);
             if (info.updateAvailable)
                 printf("[Updater] Update available: v%s\n", info.latestVersion.c_str());

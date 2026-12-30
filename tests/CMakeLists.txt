@@ -70,6 +70,9 @@ set(CORE_TEST_SOURCES
     ${PROJECT_SOURCE_DIR}/lib/crosspad-core/src/live/CardServer.cpp
     ${PROJECT_SOURCE_DIR}/lib/crosspad-core/src/util/Crc32.cpp
 
+    # The updater's reading of versions
+    ${PROJECT_SOURCE_DIR}/lib/crosspad-core/src/fw/Semver.cpp
+
     # Runtime apps: the parts without a screen
     ${PROJECT_SOURCE_DIR}/src/runtime/AppPackage.cpp
     ${PROJECT_SOURCE_DIR}/src/runtime/AppProtocol.cpp
@@ -113,6 +116,7 @@ set(TEST_SOURCES
     test_e2e_scenarios.cpp
     test_control_json.cpp
     test_device_choice.cpp
+    test_release_list.cpp
     test_screenshot_file.cpp
     test_waveform_loader.cpp
     test_runtime_apps.cpp
