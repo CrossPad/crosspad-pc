@@ -95,7 +95,7 @@ for the new size: continuously where that takes 50 ms or less, else as soon as
 the size rests for 100 ms (`src/hires/PcHires.cpp`). Screens size in pixels, so
 a new area always needs a build; the app in front is started again (its page
 and scroll are not kept). Apps drawn dot by dot for 320x240 (`fixed_size_app()`:
-ACID, Drift, GRAIN, DOOM) get a display of that size, magnified to the window.
+ACID, Beat Flow, Drift, GRAIN, DOOM, SDR) get a display of that size, magnified to the window.
 
 F11 (or Settings -> Window) switches between fullscreen and a window in
 `--lcd`/`--fullscreen` runs: at once with `--hires` (`sdl_hal_hires_fullscreen()`,
@@ -230,7 +230,7 @@ The `CrossPad` target gets: `PLATFORM_PC=1`, `USE_LVGL=1`, `CP_LCD_HOR_RES=320`,
 
 ### Core / GUI version gate
 
-`src/crosspad_deps.hpp` declares the crosspad-core / crosspad-gui versions this simulator was written against (today core 2.67.0, gui 2.31.0; major mismatch is `#error`, minor/patch drift a `#warning`). Bump it together with the `lib/` submodules, after building and running against them. Keep the pins in step with what platform-idf's `main` uses.
+`src/crosspad_deps.hpp` declares the crosspad-core / crosspad-gui versions this simulator was written against (today core 2.67.0, gui 2.31.1; major mismatch is `#error`, minor/patch drift a `#warning`). Bump it together with the `lib/` submodules, after building and running against them. Keep the pins in step with what platform-idf's `main` uses.
 
 ## Architecture
 
