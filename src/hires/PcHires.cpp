@@ -48,7 +48,7 @@ float scale_for(int32_t hor, int32_t ver)
  * it. */
 bool fixed_size_app()
 {
-    static constexpr const char* kApps[] = {"Acid", "Drift", "Grain", "Doom"};
+    static constexpr const char* kApps[] = {"Acid", "BeatFlow", "Doom", "Drift", "Grain", "Sdr"};
     auto* app = crosspad_gui::AppOrchestrator::getInstance().getRunningApp();
     if (!app || !app->isStarted()) return false;
     const char* name = app->getName();
