@@ -83,12 +83,19 @@ jobs:
             exit 0
           fi
 
-          open=$(gh pr list --state open --limit 100 --json number,headRefName,headRefOid,url,isCrossRepository \
+          open=$(gh pr list --state open --base "$BASE" --limit 100 --json number,headRefName,headRefOid,url,isCrossRepository \
             --jq ".[] | select((.isCrossRepository | not) and (.headRefName | startswith(\"$prefix\"))) | \"\(.number) \(.headRefName) \(.headRefOid) \(.url)\"")
           if same=$(grep " $branch " <<< "$open"); then
             echo "The open pull request already has these commits."
             read -r _ _ sha url <<< "$same"
-            printf 'sha=%s\nurl=%s\n' "$sha" "$url" >> "$GITHUB_OUTPUT"
+            # Merged only while it holds these two pins and nothing else.
+            git fetch --no-recurse-submodules origin "$sha"
+            if [ -z "$(git diff --name-only "origin/$BASE...$sha" -- . ':!lib/crosspad-core' ':!lib/crosspad-gui')" ] \
+              && git diff --cached --quiet "$sha" -- lib/crosspad-core lib/crosspad-gui; then
+              printf 'sha=%s\nurl=%s\n' "$sha" "$url" >> "$GITHUB_OUTPUT"
+            else
+              echo "::warning::$url has other changes too, it is not merged automatically"
+            fi
             exit 0
           fi
 
