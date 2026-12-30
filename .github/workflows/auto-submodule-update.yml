@@ -121,7 +121,7 @@ jobs:
     # An update that leaves commits of the old pin behind is for a person.
     if: needs.update.outputs.url != '' && needs.update.outputs.drops != 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 180
     # A newer update has closed the pull request this one waits for.
     concurrency:
       group: auto-submodule-merge
@@ -144,8 +144,14 @@ jobs:
             sleep 10
           done
           [ -n "$run" ] || { echo "::error::no CI run for $URL ($SHA)"; exit 1; }
-          gh run watch "$run" --exit-status --interval 30 > /dev/null \
-            || { echo "::error::the CI did not pass, $URL stays open"; exit 1; }
+          until gh run watch "$run" --exit-status --interval 30 > /dev/null; do
+            # ci-retry.yml starts a job again that got no machine.
+            sleep 90
+            if [ "$(gh run view "$run" --json status --jq .status)" = completed ]; then
+              echo "::error::the CI did not pass, $URL stays open"
+              exit 1
+            fi
+          done
 
       - name: Merge
         env:
