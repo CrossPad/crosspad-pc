@@ -122,6 +122,8 @@ else()
     install(FILES scripts/linux/CrossPad.png DESTINATION share/icons/hicolor/256x256/apps COMPONENT app)
     set(CPACK_PACKAGING_INSTALL_PREFIX /usr)
     set(CPACK_DEBIAN_PACKAGE_NAME crosspad)
+    # dpkg sorts 0.4.0-dev.1 above 0.4.0, and 0.4.0~dev.1 below it.
+    string(REPLACE "-" "~" CPACK_DEBIAN_PACKAGE_VERSION "${CP_VERSION}")
     set(CPACK_DEBIAN_PACKAGE_MAINTAINER "CrossPad <https://github.com/CrossPad/crosspad-pc>")
     set(CPACK_DEBIAN_PACKAGE_SECTION sound)
     set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS ON)

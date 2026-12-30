@@ -10,6 +10,7 @@
  */
 
 #include "updater/PcUpdater.hpp"
+#include "updater/ReleaseList.hpp"
 #include "crosspad_pc_version.h"
 #include "pc_stubs/PcExePath.hpp"
 
@@ -49,17 +50,6 @@ bool pc_updater_has_cached_result()
     return s_hasCachedResult;
 }
 
-/* ── Helper: strip version prefix ────────────────────────────────────── */
-
-static std::string stripVersionPrefix(const std::string& tag)
-{
-    std::string t = tag;
-    // Strip leading 'v': "v0.3.1-RC1" → "0.3.1-RC1"
-    if (!t.empty() && (t[0] == 'v' || t[0] == 'V'))
-        t = t.substr(1);
-    return t;
-}
-
 /* ── Platform asset matching ─────────────────────────────────────────── */
 
 static bool matchPlatformAsset(const char* name)
@@ -82,7 +72,7 @@ static bool parseReleaseJson(JsonObject rel, ReleaseInfo& out, const char* curre
     if (strlen(tag) == 0) return false;
 
     out.tagName = tag;
-    out.version = stripVersionPrefix(tag);
+    out.version = release_list::version(rel);
     out.releaseName = rel["name"] | "";
     out.releaseNotes = rel["body"] | "";
     out.isCurrent = (out.version == currentVersion);
@@ -118,10 +108,13 @@ UpdateInfo PcUpdater::checkForUpdate(bool includePrereleases)
         return info;
     }
 
+    // Who runs a development build goes on getting them.
+    includePrereleases = includePrereleases || release_list::isPrerelease(info.currentVersion);
+
     crosspad::HttpRequest req;
     // /releases/latest skips prereleases; to include them, fetch the list
     if (includePrereleases) {
-        req.url = "https://api.github.com/repos/CrossPad/crosspad-pc/releases?per_page=1";
+        req.url = "https://api.github.com/repos/CrossPad/crosspad-pc/releases?per_page=10";
     } else {
         req.url = "https://api.github.com/repos/CrossPad/crosspad-pc/releases/latest";
     }
@@ -149,14 +142,13 @@ UpdateInfo PcUpdater::checkForUpdate(bool includePrereleases)
         return info;
     }
 
-    // /releases?per_page=1 returns an array, /releases/latest returns an object
-    JsonObject releaseObj;
+    // /releases returns an array, /releases/latest returns an object
+    JsonObjectConst releaseObj;
     if (includePrereleases) {
-        JsonArray arr = doc.as<JsonArray>();
-        if (arr.size() == 0) { info.errorMessage = "No releases found"; return info; }
-        releaseObj = arr[0].as<JsonObject>();
+        releaseObj = release_list::newest(doc.as<JsonArrayConst>());
+        if (releaseObj.isNull()) { info.errorMessage = "No releases found"; return info; }
     } else {
-        releaseObj = doc.as<JsonObject>();
+        releaseObj = doc.as<JsonObjectConst>();
     }
 
     const char* tagName = releaseObj["tag_name"] | "";
@@ -165,11 +157,11 @@ UpdateInfo PcUpdater::checkForUpdate(bool includePrereleases)
         return info;
     }
 
-    info.latestVersion = stripVersionPrefix(tagName);
+    info.latestVersion = release_list::version(releaseObj);
     info.releaseNotes = releaseObj["body"] | "";
 
-    JsonArray assets = releaseObj["assets"].as<JsonArray>();
-    for (JsonObject asset : assets) {
+    JsonArrayConst assets = releaseObj["assets"].as<JsonArrayConst>();
+    for (JsonObjectConst asset : assets) {
         const char* name = asset["name"] | "";
         if (matchPlatformAsset(name)) {
             info.downloadUrl = asset["browser_download_url"] | "";
