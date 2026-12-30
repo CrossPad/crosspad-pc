@@ -1,8 +1,8 @@
 # Installing CrossPad on a computer
 
 Get the file for your system from the
-[latest release](https://github.com/CrossPad/crosspad-pc/releases/latest). To try
-a pull request, take the `CrossPad-<system>` artifact from its CI run (GitHub
+[latest release](https://github.com/CrossPad/crosspad-pc/releases/latest), or a
+[development build](#development-builds). To try a pull request, take the `CrossPad-<system>` artifact from its CI run (GitHub
 asks you to sign in, and wraps it in a zip).
 
 The packages are not signed with a paid certificate yet, so Windows and macOS
@@ -45,6 +45,22 @@ updates itself from the Update app.
 Debian package, with a menu entry; update it by installing the newer one:
 
     sudo apt install ./CrossPad-Linux-x86_64.deb
+
+## Development builds
+
+Every change of `master` that passes the tests replaces the files of the
+[release "dev"](https://github.com/CrossPad/crosspad-pc/releases/tag/dev). The
+links stay the same:
+
+| System | File |
+|---|---|
+| Windows | [CrossPad-Windows-x64-Setup.exe](https://github.com/CrossPad/crosspad-pc/releases/download/dev/CrossPad-Windows-x64-Setup.exe), [CrossPad-Windows-x64.zip](https://github.com/CrossPad/crosspad-pc/releases/download/dev/CrossPad-Windows-x64.zip) |
+| macOS | [CrossPad-macOS-universal.dmg](https://github.com/CrossPad/crosspad-pc/releases/download/dev/CrossPad-macOS-universal.dmg) |
+| Linux | [CrossPad-Linux-x86_64.AppImage](https://github.com/CrossPad/crosspad-pc/releases/download/dev/CrossPad-Linux-x86_64.AppImage), [CrossPad-Linux-x86_64.deb](https://github.com/CrossPad/crosspad-pc/releases/download/dev/CrossPad-Linux-x86_64.deb) |
+
+A development build (`0.4.0-dev.12`) is offered the next one in the Update app,
+and the finished release when it is newer. A release offers them with
+pre-releases turned on there.
 
 ## Adding apps
 

@@ -39,7 +39,7 @@ struct UpdateInfo {
 
 struct ReleaseInfo {
     std::string version;           // e.g. "0.2.7"
-    std::string tagName;           // e.g. "v0.2.7"
+    std::string tagName;           // e.g. "v0.2.7"; "dev" for the development build
     std::string releaseName;       // e.g. "CrossPad PC v0.2.7"
     std::string downloadUrl;       // browser_download_url for the zip
     std::string releaseNotes;      // full markdown body
@@ -55,7 +55,7 @@ public:
     /// Check GitHub Releases API for the latest version (synchronous)
     UpdateInfo checkForUpdate();
 
-    /// Check with option to include pre-releases
+    /// Check with option to include pre-releases (a pre-release always does)
     UpdateInfo checkForUpdate(bool includePrereleases);
 
     /// Fetch list of available releases from GitHub (synchronous)
