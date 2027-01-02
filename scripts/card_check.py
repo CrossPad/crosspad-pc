@@ -111,6 +111,12 @@ def main():
         before = copied()["bytes"]
         view.stop()
         view.log.close()
+        # the home folder's link in the card's root, as a run that followed nothing leaves it (POSIX alone)
+        home, stale = Path(out, "home"), folder / "Computer"
+        home.mkdir()
+        (home / "mine.txt").write_text("mine")
+        if os.name != "nt":
+            stale.symlink_to(home, target_is_directory=True)
         kept, shutil.rmtree = shutil.rmtree, lambda *x, **k: None       # its profile stays
         made, os.makedirs = os.makedirs, lambda p, *x, **k: made(p, exist_ok=True)
         try:
@@ -118,6 +124,8 @@ def main():
         finally:
             shutil.rmtree, os.makedirs = kept, made
         within(10, lambda: copied().get("listed") and not copied()["missing"], "back again: the card is here", copied)
+        check(not os.path.lexists(stale), "a link out of the card is gone")
+        check((home / "mine.txt").read_text() == "mine", "... and what it led to is not")
         check(copied()["bytes"] < 1000, "... without sending it", f"{copied()['bytes']} bytes, {before} before")
         within(4, lambda: kit(view) == "Walk drums" and at(view)["events"] == at(device)["events"], "... and what is open is shown")
     finally:

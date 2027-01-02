@@ -48,6 +48,17 @@ lv_indev_t * sdl_hal_get_encoder(void);
 lv_indev_t * sdl_encoder_create(lv_display_t * disp);
 /* Turns and presses LVGL has not read yet: 0 once the UI has had them all. */
 int sdl_encoder_pending(void);
+/* The arrow keys turn the encoder (up and left back, down and right on) and
+ * Enter pushes it: the key event is made into the wheel or middle-button
+ * event the control port sends (remote/VerbsUi.cpp), so the drawn knob turns
+ * too and LVGL's keyboard never gets them -- its group is the default one,
+ * every widget made lands in it, and an arrow there moved a focus nobody
+ * sees. An SDL event filter's verdict: 0 drops the event. */
+union SDL_Event;
+int sdl_encoder_key_filter(union SDL_Event * e);
+/* Files and folders dropped on the window: their samples copied onto the
+ * card (DropFiles.cpp; not in the browser build). The same verdict. */
+int sdl_drop_filter(union SDL_Event * e);
 
 /* The mouse, as the board's touch panel (see hal.c). */
 lv_indev_t * sdl_hal_get_mouse(void);

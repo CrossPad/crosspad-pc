@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "PcKitLoad.hpp"
+#include "pc_stubs/pc_platform.h"
+#include "crosspad-gui/twin/app_feed.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -23,6 +25,7 @@ std::string native_sampler_fs_path(const char* path) {
     if (!path || !path[0]) return {};
     std::string p(path);
     for (char& c : p) { if (c == '\\') c = '/'; }
+    if (crosspad_gui::app_feed::following()) return pc_platform_resolve_sdcard_path(p);   // the card's alone
     std::lock_guard<std::mutex> lk(s_rootMu);
     if (s_root.empty()) return p;
     if (p.compare(0, s_root.size(), s_root) == 0) return p;
